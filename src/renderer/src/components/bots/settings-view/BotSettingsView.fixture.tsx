@@ -258,6 +258,10 @@ export const lookAround = at('panel', 'look-around')
 export const tidyUp = at('panel', 'tidy-up')
 export const soul = at('panel', 'soul')
 export const memory = at('panel', 'memory')
+export const externalMemory = at('panel', 'external-memory', 380, {
+  ...builder,
+  externalMemory: { on: true, protocol: 'mcp', endpoint: 'npx viking-memory' }
+})
 export const connectors = at('panel', 'connectors')
 export const whoCanAsk = at('panel', 'who-can-ask')
 export const tools = at('panel', 'tools')

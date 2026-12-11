@@ -13,6 +13,7 @@ import {
 import { botMembersFullError, planBotMemberAdds } from '../bots/bot-member-capacity'
 import { BotTakeOverSchema } from '../bots/bot-take-over'
 import { botLookAround, patchLookAround } from '../bots/bot-look-around'
+import { botExternalMemory, patchExternalMemory } from '../bots/bot-external-memory'
 import { withBotOfferAnswer } from '../bots/bot-offer-answers'
 import { type BotCancelledWait, withBotCancelledWait } from '../bots/bot-cancelled-waits'
 import { withUnrecordedBotHomeAgents } from '../bots/bot-home-of'
@@ -222,6 +223,7 @@ export function applyBotUpdates(bot: Bot, updates: BotHostUpdates): Bot {
     addMembers,
     lookAround,
     tidyUp,
+    externalMemory,
     offerAnswer,
     cancelledWait,
     lookAtRevision,
@@ -255,6 +257,9 @@ export function applyBotUpdates(bot: Bot, updates: BotHostUpdates): Bot {
   }
   if (tidyUp) {
     next.tidyUp = patchTidyUp(botTidyUp(bot), tidyUp, Date.now())
+  }
+  if (externalMemory) {
+    next.externalMemory = patchExternalMemory(botExternalMemory(bot), externalMemory)
   }
   next.members = applyBotMemberUpdates(next.members, { removeMember, removeMembers, addMembers })
   // `slack` and `linear` mirror the first of their lists, for readers that know one workspace.

@@ -3,6 +3,7 @@ import { useTranslate } from '@/i18n/use-translate'
 import type { Bot } from '../../../../../shared/bot-types'
 import type { BotUpdateParams } from '../../../../../shared/rpc-contract/bots-params'
 import { BotConnectorsSection } from '../../settings/bots/BotConnectorsSection'
+import { BotExternalMemorySection } from '../../settings/bots/BotExternalMemorySection'
 import { BotAgentSettings, BotPermissionSettings } from '../../settings/bots/BotGeneralSettings'
 import type { BotHome } from '../../settings/bots/bot-home-files'
 import { openBotHomeFileTab } from '../../settings/bots/bot-home-file-open'
@@ -75,6 +76,8 @@ export function BotSettingsSubpage({
       ) : (
         <NoHome bot={bot} />
       )
+    case 'external-memory':
+      return <BotExternalMemorySection bot={bot} update={update} />
     case 'connectors':
       return <BotConnectorsSection bot={bot} />
     case 'who-can-ask':

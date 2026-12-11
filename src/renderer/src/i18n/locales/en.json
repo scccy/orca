@@ -2116,7 +2116,27 @@
       },
       "noDiscordBots": "No bots on Discord yet",
       "noTelegramBots": "No bots on Telegram yet",
-      "noLarkBots": "No bots on Feishu / Lark yet"
+      "noLarkBots": "No bots on Feishu / Lark yet",
+      "externalMemory": {
+        "off": "Off",
+        "protocols": {
+          "http": "HTTP",
+          "mcp": "MCP"
+        },
+        "title": "External memory",
+        "description": "Keep the memory of {{name}} in a service outside Orca.",
+        "enable": "Use external memory",
+        "enableDescription": "Once Orca connects to it, MEMORY.md and its topic files are no longer put in chats.",
+        "protocol": "Protocol",
+        "protocolDescriptionHttp": "HTTP talks to a memory service that already runs somewhere else.",
+        "protocolDescriptionMcp": "MCP starts the memory service, or joins one this computer already runs.",
+        "endpoint": "Endpoint",
+        "endpointPlaceholderHttp": "https://memory.example.com",
+        "endpointPlaceholderMcp": "Server name or start command, such as npx openviking-mcp",
+        "endpointDescriptionHttp": "Optional. The URL Orca would call, or leave empty for the service’s default.",
+        "endpointDescriptionMcp": "Optional. An MCP server name, or the command that starts one, or leave empty for the service’s default.",
+        "notWired": "Orca saves this choice for now and does not connect to it yet. Until it does, every chat keeps using MEMORY.md."
+      }
     },
     "windowMaterial": {
       "description": "What shows behind translucent terminals. Requires restart.",

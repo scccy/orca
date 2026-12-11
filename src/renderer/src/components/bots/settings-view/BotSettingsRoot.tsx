@@ -5,6 +5,7 @@ import {
   BookOpen,
   Bot as BotIcon,
   Brain,
+  Cloud,
   Eye,
   Laptop,
   Moon,
@@ -26,6 +27,7 @@ import { useAppStore } from '@/store'
 import { useBotPermissionRowValue } from '../../settings/bots/BotGeneralSettings'
 import { botMembersFrom, tidyUpSupported, type Bot } from '../../../../../shared/bot-types'
 import { botLookAround, lookAroundSupported } from '../../../../../shared/bots/bot-look-around'
+import { botExternalMemory } from '../../../../../shared/bots/bot-external-memory'
 import { botTidyUp } from '../../../../../shared/bots/bot-tidy-up'
 import type { BotUpdateParams } from '../../../../../shared/rpc-contract/bots-params'
 import { folderWorkspaceKey } from '../../../../../shared/workspace/identity/workspace-scope'
@@ -40,6 +42,7 @@ import { ACCOUNT_CONNECTORS, useBotConnectorState } from '../bot-connectors'
 import { botAgentLabel } from '../bot-presentation'
 import {
   countValue,
+  externalMemoryValue,
   lookAroundValue,
   memoryValue,
   tidyUpValue,
@@ -130,9 +133,11 @@ function ScheduleGroup({
 }
 
 function SoulAndMemoryGroup({
+  bot,
   home,
   open
 }: {
+  bot: Bot
   home: BotHome
   open: (page: BotSettingsPage) => void
 }): React.JSX.Element {
@@ -152,6 +157,13 @@ function SoulAndMemoryGroup({
         value={memoryValue(topicFiles)}
         page="memory"
         onOpen={() => open('memory')}
+      />
+      <SettingsInsetRow
+        icon={<Cloud />}
+        title={t('settings.bots.externalMemory.title', 'External memory')}
+        value={externalMemoryValue(botExternalMemory(bot))}
+        page="external-memory"
+        onOpen={() => open('external-memory')}
       />
     </SettingsInsetGroup>
   )
@@ -368,7 +380,7 @@ export function BotSettingsRoot({
       <BotProjectBindingGroup bot={bot} update={update} />
       {tidyUpSupported(bot.agent) ? <ScheduleGroup bot={bot} update={update} open={open} /> : null}
       <BotItemsSettingsGroup bot={bot} update={update} />
-      {home ? <SoulAndMemoryGroup home={home} open={open} /> : null}
+      {home ? <SoulAndMemoryGroup bot={bot} home={home} open={open} /> : null}
       <AccessGroup bot={bot} open={open} />
       <BotSharingGroup bot={bot} open={open} />
       <NotificationsGroup bot={bot} update={update} />
