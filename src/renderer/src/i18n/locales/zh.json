@@ -1394,7 +1394,20 @@
       "muteNotificationsDescription": "不再发送系统通知。未读圆点仍会显示",
       "teamDisabled": "你的团队已关闭 Bots",
       "askRemoveAccess": "移除访问权限前询问",
-      "askRemoveAccessDescription": "在与你共享 bot 的人失去访问权限之前进行确认"
+      "askRemoveAccessDescription": "在与你共享 bot 的人失去访问权限之前进行确认",
+      "externalMemory": {
+        "off": "关闭",
+        "title": "外接记忆",
+        "description": "让这个机器人把记忆放在一个 MCP 服务器里，代替本地的 MEMORY.md。",
+        "enable": "使用外接记忆",
+        "enableDescription": "开启后，这个机器人的记忆存放在下面选择的服务器里；本地 MEMORY.md 不再注入。",
+        "system": "记忆系统",
+        "noServers": "请先在 设置 › AI 能力 › MCP 服务器 里添加一个。",
+        "serverGone": "这个服务器已不存在。请换一个。",
+        "noneSelected": "未选择",
+        "none": "不使用",
+        "notConnected": "本版本只保存设置。通过服务器读写记忆、停用本地 MEMORY.md 都会在下一步实现。"
+      }
     },
     "automaticUpdates": {
       "title": "自动更新",
@@ -1717,6 +1730,17 @@
         "remoteHostUnsupported": "请更新此主机上的 Orca 或设置 <baseUrlEnv>{{baseUrlEnv}}</baseUrlEnv> 以配置 Gitea 服务器 URL。",
         "loadFailed": "无法加载此主机保存的 Gitea 服务器 URL。",
         "retryLoad": "重试"
+      }
+    },
+    "memorySystems": {
+      "title": "记忆系统",
+      "description": "每个机器人把记忆放在哪个 MCP 服务器里。每个机器人选一个。",
+      "botSaveFailed": "无法保存 {{name}} 的记忆设置。",
+      "forBot": {
+        "title": "该机器人",
+        "description": "选择一个机器人，再选它用来代替本地 MEMORY.md 记忆的 MCP 服务器。",
+        "pickBot": "机器人",
+        "noBots": "还没有机器人。先创建一个，再回到这里选择。"
       }
     }
   },

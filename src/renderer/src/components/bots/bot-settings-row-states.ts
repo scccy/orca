@@ -3,7 +3,6 @@ import { translate } from '@/i18n/i18n'
 import { uiDateTimeFormat } from '@/i18n/ui-intl-formatters'
 import type { BotTools } from '../../../../shared/bot-tools'
 import type { BotLookAround, LookAroundEvery } from '../../../../shared/bots/bot-look-around'
-import type { BotExternalMemory } from '../../../../shared/bots/bot-external-memory'
 import {
   botLookAroundLine,
   botTidyUpLine,
@@ -55,16 +54,6 @@ export function memoryValue(topicFiles: number | null): string | null {
         count: topicFiles + 1,
         defaultValue_one: '{{count}} file'
       })
-}
-
-/** "MCP" or "HTTP" while it is on; "Off" while it is not. */
-export function externalMemoryValue(setting: BotExternalMemory): string {
-  if (!setting.on) {
-    return translate('settings.bots.externalMemory.off', 'Off')
-  }
-  return setting.protocol === 'http'
-    ? translate('settings.bots.externalMemory.protocols.http', 'HTTP')
-    : translate('settings.bots.externalMemory.protocols.mcp', 'MCP')
 }
 
 const LOOK_AROUND_SHORT: Record<LookAroundEvery, () => string> = {

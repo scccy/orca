@@ -9,6 +9,7 @@ import { OrchestrationPane } from '../orchestration/OrchestrationPane'
 import { VoicePane } from '../voice/VoicePane'
 import { SettingsSection } from '../section-layout/SettingsSection'
 import { McpServersSettings } from '../mcp-servers/McpServersSettings'
+import { MemorySystemsPane } from '../memory-systems/MemorySystemsPane'
 import { SettingsHostScopeUnavailableNotice } from '../host-scope/SettingsHostScopePicker'
 import { LOCAL_SETTINGS_HOST_SCOPE } from '../host-scope/settings-host-scope'
 import { wslHostDistroForTarget } from '@/runtime/provider-accounts/ownership/wsl-host-account-owner'
@@ -141,6 +142,26 @@ export function renderAccountsSettingsSection(
           accountOwnerPlatform={terminal.windowsTerminalCapabilities.hostPlatform}
         />
       )}
+    </SettingsSection>
+  )
+}
+
+export function renderMemorySystemsSettingsSection(
+  context: SettingsRenderContext,
+  t: Translate = translate
+): React.JSX.Element {
+  const { navigation, view } = context
+  return (
+    <SettingsSection
+      id="memory-systems"
+      title={t('settings.memorySystems.title', 'Memory systems')}
+      description={t(
+        'settings.memorySystems.description',
+        'The MCP server each bot keeps its memory in. Each bot picks one.'
+      )}
+      searchEntries={navigation.getSectionSearchEntries('memory-systems')}
+    >
+      {view.isSectionMounted('memory-systems') ? <MemorySystemsPane /> : null}
     </SettingsSection>
   )
 }

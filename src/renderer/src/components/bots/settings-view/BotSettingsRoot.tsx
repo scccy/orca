@@ -33,6 +33,7 @@ import type { BotUpdateParams } from '../../../../../shared/rpc-contract/bots-pa
 import { folderWorkspaceKey } from '../../../../../shared/workspace/identity/workspace-scope'
 import type { BotHome } from '../../settings/bots/bot-home-files'
 import { useBotMemoryTopicCount } from '../../settings/bots/use-bot-memory-topics'
+import { useBotMemoryServers } from '../../settings/bots/BotExternalMemoryFields'
 import { useBotNotificationToggles } from '../../settings/bots/use-bot-notification-toggles'
 import { botSkillSourceNames, useBotOwnSkills } from '../../settings/bots/use-bot-skill-projects'
 import { useBotPictureSetting } from '../../settings/bots/use-bot-picture-setting'
@@ -42,7 +43,6 @@ import { ACCOUNT_CONNECTORS, useBotConnectorState } from '../bot-connectors'
 import { botAgentLabel } from '../bot-presentation'
 import {
   countValue,
-  externalMemoryValue,
   lookAroundValue,
   memoryValue,
   tidyUpValue,
@@ -143,6 +143,12 @@ function SoulAndMemoryGroup({
 }): React.JSX.Element {
   const t = useTranslate()
   const topicFiles = useBotMemoryTopicCount(home)
+  const { servers } = useBotMemoryServers(bot)
+  const setting = botExternalMemory(bot)
+  // The chosen server's name once it is on; Off until then, as its switch says.
+  const externalMemory =
+    (setting.on && servers.find((server) => server.id === setting.serverId)?.name) ||
+    t('settings.bots.externalMemory.off', 'Off')
   return (
     <SettingsInsetGroup title={t('bots.settingsView.soulAndMemory', 'Soul and memory')}>
       <SettingsInsetRow
@@ -161,7 +167,7 @@ function SoulAndMemoryGroup({
       <SettingsInsetRow
         icon={<Cloud />}
         title={t('settings.bots.externalMemory.title', 'External memory')}
-        value={externalMemoryValue(botExternalMemory(bot))}
+        value={externalMemory}
         page="external-memory"
         onOpen={() => open('external-memory')}
       />

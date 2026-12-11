@@ -188,7 +188,7 @@ export const BotUpdate = lazyZodSchema(() =>
         projectSecretGrants: z.array(z.string().min(1).max(128)).max(100).optional(),
         // Only the changed fields; the host merges them into the saved setting.
         lookAround: BotLookAroundSchema.omit({ since: true }).partial().optional(),
-        /** The outside memory service its owner picked: saved as sent, no runtime reads it yet. */
+        /** The MCP server its memory would live in: saved as sent, no runtime reads it yet. */
         externalMemory: BotExternalMemorySchema.optional(),
         // Only the changed fields, like Look around.
         tidyUp: z

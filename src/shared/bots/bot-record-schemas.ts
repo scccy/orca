@@ -239,7 +239,7 @@ export const BotSchema = lazyZodSchema(() =>
     /** Look around, once changed; absent is on with the defaults. Older hosts drop it. */
     // A malformed value reads as unset rather than losing the whole bot.
     lookAround: BotLookAroundSchema.optional().catch(undefined),
-    /** The outside memory service its owner picked, once changed; absent is off. Older hosts drop it. */
+    /** The MCP server its memory would live in, once its owner picked one; absent is off. Older hosts drop it. */
     externalMemory: BotExternalMemorySchema.optional().catch(undefined),
     /** Nightly Tidy-up of its memory, once turned off (by its owner, or after it kept failing);
      *  absent is on. Older hosts drop it. */

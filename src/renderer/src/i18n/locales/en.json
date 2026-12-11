@@ -2119,23 +2119,16 @@
       "noLarkBots": "No bots on Feishu / Lark yet",
       "externalMemory": {
         "off": "Off",
-        "protocols": {
-          "http": "HTTP",
-          "mcp": "MCP"
-        },
         "title": "External memory",
-        "description": "Keep the memory of {{name}} in a service outside Orca.",
+        "description": "Let this bot keep its memory in an MCP server instead of its own MEMORY.md.",
         "enable": "Use external memory",
-        "enableDescription": "Once Orca connects to it, MEMORY.md and its topic files are no longer put in chats.",
-        "protocol": "Protocol",
-        "protocolDescriptionHttp": "HTTP talks to a memory service that already runs somewhere else.",
-        "protocolDescriptionMcp": "MCP starts the memory service, or joins one this computer already runs.",
-        "endpoint": "Endpoint",
-        "endpointPlaceholderHttp": "https://memory.example.com",
-        "endpointPlaceholderMcp": "Server name or start command, such as npx openviking-mcp",
-        "endpointDescriptionHttp": "Optional. The URL Orca would call, or leave empty for the service’s default.",
-        "endpointDescriptionMcp": "Optional. An MCP server name, or the command that starts one, or leave empty for the service’s default.",
-        "notWired": "Orca saves this choice for now and does not connect to it yet. Until it does, every chat keeps using MEMORY.md."
+        "enableDescription": "The bot’s memory then lives in the server below. MEMORY.md is no longer put in chats.",
+        "system": "Memory system",
+        "noServers": "Add one in Settings › AI capabilities › MCP servers first.",
+        "serverGone": "That server is gone. Pick another one.",
+        "noneSelected": "Not selected",
+        "none": "Not used",
+        "notConnected": "This version only saves the setting. Memory reads and writes through the server, and turning off the local MEMORY.md, come in a later step."
       }
     },
     "windowMaterial": {
@@ -3012,6 +3005,17 @@
           "startup": "startup"
         }
       }
+    },
+    "memorySystems": {
+      "botSaveFailed": "Couldn’t save {{name}}’s memory settings.",
+      "forBot": {
+        "title": "This bot",
+        "description": "Pick a bot, then the MCP server its memory lives in instead of its own MEMORY.md.",
+        "pickBot": "Bot",
+        "noBots": "No bots yet. Make one, then choose here."
+      },
+      "title": "Memory systems",
+      "description": "The MCP server each bot keeps its memory in. Each bot picks one."
     }
   },
   "menu": {

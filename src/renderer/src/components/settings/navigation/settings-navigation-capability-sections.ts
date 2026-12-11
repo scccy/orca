@@ -7,6 +7,7 @@ import { getIntegrationsPaneSearchEntries } from '@/components/settings/integrat
 import { getLinearAgentSkillPaneSearchEntries } from '@/components/settings/skills/linear/linear-agent-skill-search'
 import { getMcpServersPaneSearchEntries } from '@/components/settings/mcp-servers/mcp-servers-search'
 import { getMobileSettingsPaneSearchEntries } from '@/components/settings/mobile/mobile-settings-search'
+import { getMemorySystemsPaneSearchEntries } from '@/components/settings/memory-systems/memory-systems-search'
 import { getOrcaAccountSettingsSearchEntries } from '@/components/settings/accounts/orca/orca-account-settings-search'
 import { OrcaLogoSettingsIcon } from '@/components/settings/page/orca-logo-settings-icon'
 import { getOrchestrationPaneSearchEntries } from '@/components/settings/orchestration/orchestration-search'
@@ -20,6 +21,7 @@ import {
   Bot,
   BrushCleaning,
   CircleUserRound,
+  Database,
   Mic,
   MousePointerClick,
   Network,
@@ -74,6 +76,17 @@ export function buildCapabilitySettingsSections(
           }
         ]
       : []),
+    {
+      id: 'memory-systems',
+      title: t('settings.memorySystems.title', 'Memory systems'),
+      description: t(
+        'settings.memorySystems.description',
+        'The MCP server each bot keeps its memory in. Each bot picks one.'
+      ),
+      icon: Database,
+      searchEntries: getMemorySystemsPaneSearchEntries(t),
+      group: 'capabilities'
+    },
     {
       id: 'accounts',
       title: t('auto.hooks.useSettingsNavigationMetadata.f70ac54d38', 'AI Provider Accounts'),
