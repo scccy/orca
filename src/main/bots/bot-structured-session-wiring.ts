@@ -1,6 +1,13 @@
 // A host's structured-session wiring for bots: preambles, own tools, the turn context, and look-around turns.
 import type { Bot } from '../../shared/bot-types'
+import { botNativeMemoryOn } from '../../shared/memory-providers/memory-provider-schemas'
 import { BoundedMap } from '../../shared/collections/bounded-map'
+import type { MemoryRuntimeCoordinator } from '../memory-providers/memory-runtime-coordinator'
+import {
+  buildMemoryCoordinatorWiringHooks,
+  mergeSessionMemoryTools,
+  sessionMemoryRoleOf
+} from '../memory-providers/memory-session-wiring'
 import type { KnownPairedBotRoster } from './paired-bot-rosters'
 import type { StructuredAgentSessionRuntimeDeps } from '../runtime/agent-session/installation/structured-agent-session-runtime-contract'
 import { botHomeFolder, localBotHomeFilesystem } from './bot-home'
@@ -23,24 +30,15 @@ import type { BotRecentChatsSection } from './bot-recent-chats'
 import { botSessionAgent } from './bot-preamble'
 import { botFirstRun } from './bot-first-run'
 import { botOwnSkillFolders, linkBotOwnSkills } from './bot-own-skills'
+import { createWiredBotLinkedSkills } from './bot-linked-skills-wiring'
 import { botSessionInstructions } from './bot-session-instructions'
 import { createBotSessionMentions } from './bot-session-mentions'
 import type { BotController } from './bot-controller'
 import type { BotWorkRecord } from './bot-work-record'
-import {
-  botLinkedSkillsFolder,
-  linkedSkillListing,
-  linkedSkillProjects
-} from './bot-skill-projects'
-import { linkedSkillsSection, NO_LINKED_SKILLS } from '../native-chat/native-chat-skill-roots'
+import { NO_LINKED_SKILLS } from '../native-chat/native-chat-skill-roots'
 import type { Repo } from '../../shared/repository/repo-types'
 import type { AgentSessionRecord } from '../../shared/agent-session/lifecycle/agent-session-record'
-import {
-  getBotProjectDisabledSkills,
-  mergeBotEffectiveSkillRepoIds,
-  resolveBotSessionEnv,
-  type BotProjectRuntimeEnvStore
-} from './bot-project-runtime-env'
+import { resolveBotSessionEnv, type BotProjectRuntimeEnvStore } from './bot-project-runtime-env'
 import {
   appendBotBoundProjectInstructions,
   getBotMcpWorkspaceKey
@@ -83,6 +81,8 @@ export function botStructuredSessionWiring(deps: {
   clientName?: (installationId: string) => string | null
   /** Moves saved values an older Orca left behind out of reach; a launch waits for it. */
   scrubToolSecrets?: (bot: Bot) => Promise<void>
+  /** External memory SPI runtime coordinator for recall, MCP injection, and DSH anti-double-hook guard. */
+  memoryCoordinator?: MemoryRuntimeCoordinator
 }): Required<
   Pick<
     StructuredAgentSessionRuntimeDeps,
@@ -100,9 +100,12 @@ export function botStructuredSessionWiring(deps: {
     | 'quietTurnEnd'
     | 'isBotHome'
   >
-> {
+> &
+  Pick<StructuredAgentSessionRuntimeDeps, 'resolveSessionMemoryGuard'> {
   const lookup = createBotLookupIndex(() => deps.store().getBots?.() ?? [])
   const botById = (botId: string): Bot | undefined => lookup.byId(botId)
+  const sessionRoleOf = (sessionId: string) => sessionMemoryRoleOf(deps.lookAround, sessionId)
+  const memoryHooks = buildMemoryCoordinatorWiringHooks(deps.memoryCoordinator, sessionRoleOf)
   /** The projects & disabled skills each session's launch scanned, so a later change is detected. */
   const launchScans = new Map<
     string,
@@ -118,46 +121,24 @@ export function botStructuredSessionWiring(deps: {
   }
   /** Chats whose agent loaded the bot's folder and rereads it: a change needs only the names. */
   const liveSkills = new Set<string>()
+  const wiredLinkedSkills = createWiredBotLinkedSkills({
+    store: deps.store,
+    botById,
+    liveSkills,
+    launchScans
+  })
   const turnContext = createBotTurnContext(
     localBotHomeFilesystem,
     botFirstRun(botById, (botId) => deps.bots.endFirstRun(botId)),
     deps.chats,
     (sessionId, message) => deps.work.turnNote(sessionId, message),
     deps.bots.memory,
-    {
-      projects: (botId) => {
-        const bot = botById(botId)
-        const ids = bot ? mergeBotEffectiveSkillRepoIds(bot, deps.store()) : []
-        return ids.length > 0 ? ids : null
-      },
-      launchScanned: (sessionId) => launchScans.get(sessionId)?.ids ?? null,
-      disabledSkills: (id) => {
-        const bot = botById(id)
-        return bot ? getBotProjectDisabledSkills(bot, deps.store()) : undefined
-      },
-      launchDisabledSkills: (sessionId) => launchScans.get(sessionId)?.disabled,
-      listed: async (botId, projects, sessionId) => {
-        const store = deps.store()
-        const repos = store.getRepos()
-        const bot = botById(botId)
-        const disabled = bot ? getBotProjectDisabledSkills(bot, store) : undefined
-        if (!liveSkills.has(sessionId)) {
-          const linked = await linkedSkillListing(projects, repos, disabled)
-          return linkedSkillsSection(linked, linked)
-        }
-        // The running agent rereads the folder, so it is brought up to date before the names go.
-        const linked = await linkedSkillProjects(
-          { skillProjects: [...projects] },
-          repos,
-          botLinkedSkillsFolder(botId),
-          disabled
-        )
-        return linkedSkillsSection(linked.projects, [], true)
-      }
-    },
+    wiredLinkedSkills.turnLinkedSkills,
     deps.recentChats,
     deps.unansweredQuestionNote,
-    (botId) => botById(botId)?.name ?? null
+    (botId) => botById(botId)?.name ?? null,
+    undefined,
+    (botId) => botNativeMemoryOn(botById(botId))
   )
   // The host's bots at install move their saved values out now, not when each next launches.
   const scrub = deps.scrubToolSecrets
@@ -175,19 +156,6 @@ export function botStructuredSessionWiring(deps: {
   }
   const botOfRecord = (record: AgentSessionRecord): Bot | null =>
     lookup.byHome(record.location.workspaceId)
-  /** The bot's linked-skills folder brought up to date; rejects when it can't be. */
-  const syncLinkedSkills = async (bot: Bot) => {
-    const store = deps.store()
-    const ids = mergeBotEffectiveSkillRepoIds(bot, store)
-    const disabled = getBotProjectDisabledSkills(bot, store)
-    const linked = await linkedSkillProjects(
-      { ...bot, skillProjects: ids },
-      store.getRepos(),
-      botLinkedSkillsFolder(bot.id),
-      disabled
-    )
-    return { linked, ids, disabled }
-  }
   const mentions = createBotSessionMentions({
     botById,
     botChats: deps.botChats,
@@ -242,7 +210,11 @@ export function botStructuredSessionWiring(deps: {
       } else {
         launchedBotIds.delete(record.sessionId)
       }
-      return tools
+      return mergeSessionMemoryTools(deps.memoryCoordinator, record, launchDirectory, tools, {
+        relays,
+        spawnToken,
+        sessionRole: sessionRoleOf(record.sessionId)
+      })
     },
     launchTools: {
       changed: async (id) => {
@@ -269,33 +241,25 @@ export function botStructuredSessionWiring(deps: {
     },
     prepareSessionLinkedSkills: async (record) => {
       const bot = botOfRecord(record)
-      return bot ? (await syncLinkedSkills(bot)).linked : NO_LINKED_SKILLS
+      return bot ? (await wiredLinkedSkills.syncLinkedSkills(bot)).linked : NO_LINKED_SKILLS
     },
     resolveSessionLinkedSkills: async (record) => {
       const bot = botOfRecord(record)
       if (!bot) {
         return NO_LINKED_SKILLS
       }
-      try {
-        const { linked, ids, disabled } = await syncLinkedSkills(bot)
-        launchScans.set(record.sessionId, { ids: ids.length > 0 ? ids : null, disabled })
-        if (LIVE_SKILLS_PROVIDERS.has(record.provider)) {
-          liveSkills.add(record.sessionId)
-        } else {
-          liveSkills.delete(record.sessionId)
-        }
-        return linked
-      } catch (error) {
-        // The chat starts without the folder; its turns list the skills instead.
-        console.warn('[bots] linked project skills could not be prepared', bot.id, error)
-        launchScans.delete(record.sessionId)
-        liveSkills.delete(record.sessionId)
-        return NO_LINKED_SKILLS
-      }
+      return wiredLinkedSkills.resolveBotLinkedSkills(
+        bot,
+        record.sessionId,
+        LIVE_SKILLS_PROVIDERS.has(record.provider)
+      )
     },
     turnContext: {
       ...turnContext,
       mentions,
+      ...(memoryHooks.externalMemoryRecall
+        ? { externalMemoryRecall: memoryHooks.externalMemoryRecall }
+        : {}),
       handedOver: (sessionId, message) => {
         deps.work.handedOver(sessionId, message)
         turnContext.handedOver?.(sessionId, message)
@@ -319,6 +283,9 @@ export function botStructuredSessionWiring(deps: {
           : null,
     quietTurnEnd: (sessionId, outcome, usageLimited) =>
       deps.lookAround.lookTurnIsQuiet(sessionId, outcome, usageLimited === true),
-    isBotHome: (workspaceId) => lookup.byHome(workspaceId) !== null
+    isBotHome: (workspaceId) => lookup.byHome(workspaceId) !== null,
+    ...(memoryHooks.resolveSessionMemoryGuard
+      ? { resolveSessionMemoryGuard: memoryHooks.resolveSessionMemoryGuard }
+      : {})
   }
 }

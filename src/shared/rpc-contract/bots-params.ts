@@ -222,6 +222,7 @@ export function applyBotUpdates(bot: Bot, updates: BotHostUpdates): Bot {
     addMembers,
     lookAround,
     tidyUp,
+    externalMemory,
     offerAnswer,
     cancelledWait,
     lookAtRevision,
@@ -255,6 +256,11 @@ export function applyBotUpdates(bot: Bot, updates: BotHostUpdates): Bot {
   }
   if (tidyUp) {
     next.tidyUp = patchTidyUp(botTidyUp(bot), tidyUp, Date.now())
+  }
+  if (externalMemory === null) {
+    delete next.externalMemory
+  } else if (externalMemory !== undefined) {
+    next.externalMemory = externalMemory
   }
   next.members = applyBotMemberUpdates(next.members, { removeMember, removeMembers, addMembers })
   // `slack` and `linear` mirror the first of their lists, for readers that know one workspace.

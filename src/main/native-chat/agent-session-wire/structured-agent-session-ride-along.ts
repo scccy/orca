@@ -73,6 +73,7 @@ export function structuredAgentSessionRideAlong(
   let plan: Awaited<ReturnType<typeof readPlan>> = null
   let results: AutomationResultNote[] = []
   let mentions: string | null = null
+  let externalMemory: string | null = null
   /** The provider context the plan was read against; its receipt lands only in that one. */
   let context: string | null = null
   let held: string | null | undefined
@@ -104,14 +105,22 @@ export function structuredAgentSessionRideAlong(
       }
       context = record ? agentSessionInstructionsContext(record) : null
       held = record ? (record.instructionsKey ?? null) : undefined
-      const [read, named] = await Promise.all([
+      const [read, named, recalled] = await Promise.all([
         readPlan(scope),
         agentSessionSendDeliversStoppedHistory(submission, body)
           ? ctx.turnContext?.mentions?.(ctx.sessionId, body).catch(() => null)
+          : null,
+        ctx.turnContext?.externalMemoryRecall &&
+        scope.kind === 'thread' &&
+        body.role === 'user' &&
+        Array.isArray(body.blocks) &&
+        !isPromptCommand(body)
+          ? ctx.turnContext.externalMemoryRecall(ctx.sessionId, body).catch(() => null)
           : null
       ])
       plan = read
       mentions = named ?? null
+      externalMemory = recalled ?? null
       results = await carriedAutomationResults(ctx.journal, scope, submission, body)
       await markAutomationResultsRead(ctx.journal, results, submission.clientMessageId, fence)
     },
@@ -145,7 +154,9 @@ export function structuredAgentSessionRideAlong(
     outgoing: (sent, handoff) => {
       // A plan may only vouch for what the launch gave, with nothing to say.
       const text = plan?.text || null
-      const ahead = [handoff, catchUp?.text, mentions].filter((part): part is string => !!part)
+      const ahead = [handoff, catchUp?.text, externalMemory, mentions].filter(
+        (part): part is string => !!part
+      )
       if (!carried && text) {
         // One context block ahead of the words: merging them would glue it on with a single `\n`.
         return {

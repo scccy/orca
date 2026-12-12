@@ -3,6 +3,16 @@ import type { ValidDiscoveredPlugin } from '../../discovery/plugin-discovery'
 import type { PluginWorkerSpawnSpec } from '../worker-supervision/plugin-worker-startup'
 import { pluginNeedsResidentWorker } from './plugin-resident-worker'
 
+function memoryProviderIdleReapMs(plugin: ValidDiscoveredPlugin): number | undefined {
+  const configured = plugin.manifest.contributes.memoryProviders
+    .map((entry) => entry.idleReapMs)
+    .filter((value): value is number => value !== undefined)
+  if (configured.length === 0) {
+    return undefined
+  }
+  return configured.includes(0) ? 0 : Math.max(...configured)
+}
+
 export function buildPluginWorkerSpawnSpec(
   plugin: ValidDiscoveredPlugin,
   grantedCapabilities: readonly PluginCapabilityKind[]
@@ -10,6 +20,7 @@ export function buildPluginWorkerSpawnSpec(
   if (!plugin.manifest.main) {
     throw new Error(`plugin ${plugin.pluginKey} has no worker entry`)
   }
+  const idleReapMs = memoryProviderIdleReapMs(plugin)
   return {
     pluginKey: plugin.pluginKey,
     rootDir: plugin.rootDir,
@@ -19,7 +30,10 @@ export function buildPluginWorkerSpawnSpec(
     // Why not a dev folder's consent hash: that names only its manifest and recipes, not its code.
     reviewedContentHash: plugin.contentHash,
     ...(plugin.isDev ? { devRevision: plugin.devRevision ?? null, allowProposed: true } : {}),
-    ...(pluginNeedsResidentWorker(plugin.manifest) ? { keepWarm: true as const } : {}),
+    ...(pluginNeedsResidentWorker(plugin.manifest) || idleReapMs === 0
+      ? { keepWarm: true as const }
+      : {}),
+    ...(idleReapMs !== undefined && idleReapMs > 0 ? { idleReapMs } : {}),
     grantedCapabilities
   }
 }

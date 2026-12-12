@@ -223,6 +223,26 @@ export class SessionMcpTools {
       skipped: [...skipped]
     }
   }
+
+  /** Appends an extra relayed server (e.g., an external memory provider MCP) without exposing secrets. */
+  withAppendedServer(
+    server: BotToolServer,
+    envAdditions: Readonly<Record<string, string>> = {},
+    commandEnvAdditions: Readonly<Record<string, string>> = {},
+    frontOverride?: string | null
+  ): SessionMcpTools {
+    const filtered = this.servers.filter((entry) => entry.name !== server.name)
+    return new SessionMcpTools(
+      [...filtered, server],
+      { ...this.env, ...envAdditions },
+      { ...this.commandEnv, ...commandEnvAdditions },
+      true,
+      this.hostNames,
+      this.front ?? frontOverride ?? null,
+      this.botId,
+      this.hostMcpConfigAbsent
+    )
+  }
 }
 
 const isRelayedServer = (server: BotToolServer): boolean =>

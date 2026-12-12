@@ -761,6 +761,19 @@ import {
   McpServerUpdate,
   McpServersList
 } from './mcp-servers-params'
+import {
+  MemoryProvidersDescribeBotScopesParams,
+  MemoryProvidersDiagnoseParams,
+  MemoryProvidersListParams,
+  MemoryProvidersListProjectKbsParams,
+  MemoryProvidersProvisionBotKeyParams,
+  MemoryProvidersSetDelegationParams,
+  MemoryProvidersSetEnabledParams,
+  MemoryProvidersSyncProjectKbParams,
+  MemoryProvidersTestRecallParams,
+  MemoryProvidersUpdateAdminConfigParams,
+  MemoryProvidersUpdateBotSecretsParams
+} from './memory-providers-params'
 import { NativeChatSession, NativeChatUnsubscribe } from './native-chat/native-chat-params'
 import {
   NotificationGetMissedSinceParams,
@@ -2182,6 +2195,18 @@ export const RPC_PARAMS_BY_METHOD = {
   'mcpServers.signIn.wait': McpServerSignInWait,
   'mcpServers.signOut': McpServerTarget,
   'mcpServers.update': McpServerUpdate,
+  'memoryProviders.describeBotScopes': MemoryProvidersDescribeBotScopesParams,
+  'memoryProviders.diagnose': MemoryProvidersDiagnoseParams,
+  'memoryProviders.getDelegation': null,
+  'memoryProviders.list': MemoryProvidersListParams,
+  'memoryProviders.listProjectKbs': MemoryProvidersListProjectKbsParams,
+  'memoryProviders.provisionBotKey': MemoryProvidersProvisionBotKeyParams,
+  'memoryProviders.setDelegation': MemoryProvidersSetDelegationParams,
+  'memoryProviders.setEnabled': MemoryProvidersSetEnabledParams,
+  'memoryProviders.syncProjectKb': MemoryProvidersSyncProjectKbParams,
+  'memoryProviders.testRecall': MemoryProvidersTestRecallParams,
+  'memoryProviders.updateAdminConfig': MemoryProvidersUpdateAdminConfigParams,
+  'memoryProviders.updateBotSecrets': MemoryProvidersUpdateBotSecretsParams,
   'mobileRelay.hosts.list': null,
   'mobileRelay.hosts.unwatchRows': null,
   'mobileRelay.hosts.worktrees': MobileRelayHostWorktreesParamsSchema,

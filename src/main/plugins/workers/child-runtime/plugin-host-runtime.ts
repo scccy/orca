@@ -44,6 +44,7 @@ import {
 } from '../../../../shared/plugins/workers/plugin-worker-orca-api'
 import { withTimeout } from '../../../../shared/concurrency/promise-timeout-fallback'
 import { createPluginWorkerPendingHostCalls } from './plugin-worker-pending-host-calls'
+import { handleWorkerMemoryProviderCall } from './plugin-worker-memory-provider'
 
 export type PluginWorkerRuntimeOptions = {
   send: (message: PluginEnvelope) => void
@@ -133,7 +134,14 @@ export function createPluginWorkerRuntime(
     await activate(orca)
     // Only after activation: a parent lost mid-activation must not run deactivate alongside it.
     deactivate = deactivateExport === undefined ? null : () => deactivateExport()
-    send(pluginEvent(WORKER_EVENTS.ready, { commands: [...commandHandlers.keys()] }))
+    send(
+      pluginEvent(WORKER_EVENTS.ready, {
+        commands: [...commandHandlers.keys()],
+        ...(tables.memoryProviders.size > 0
+          ? { memoryProviders: [...tables.memoryProviders.keys()] }
+          : {})
+      })
+    )
   }
 
   async function handleRequest(request: PluginRequest): Promise<void> {
@@ -187,6 +195,16 @@ export function createPluginWorkerRuntime(
         }
       }
       send(pluginResult(request.id, null))
+      return
+    }
+    if (request.method === WORKER_METHODS.callMemoryProvider) {
+      await handleWorkerMemoryProviderCall({
+        request,
+        providers: tables.memoryProviders,
+        withCancelSignal,
+        send,
+        toErrorMessage: toWorkerErrorMessage
+      })
       return
     }
     send(

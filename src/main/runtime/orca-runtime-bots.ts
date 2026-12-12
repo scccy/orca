@@ -19,7 +19,11 @@ import {
 import { botsRootFolder, localBotHomeFilesystem } from '../bots/bot-home'
 import { journaledItemsNotice } from '../bots/bot-memory-journal-runtime'
 import { botMemoryEditorSave } from '../bots/bot-memory-editor-save'
-import { hostSalvageStore } from '../bots/bot-memory-salvage-store'
+import {
+  computeNextProjectBoundBotMcpScopes,
+  createBotItemDispatchHolds,
+  forgetRuntimeBotResources
+} from '../bots/runtime-bot-forget'
 import type { BotSharePicksStore } from '../bots/sharing/bot-share-picks-store'
 import type { BotShareDownloadPolicy } from '../bots/sharing/bot-share-receive'
 import type { BotShareService } from '../bots/sharing/bot-share-service'
@@ -42,10 +46,11 @@ import { botItemOfReport } from '../bots/bot-item-report-fact'
 import { botItemOwnerOfMail } from '../bots/bot-item-owner-admission'
 import { UnsettledBotSessions } from '../bots/bot-unsettled-sessions'
 import {
-  diffProjectBoundBotMcpScopes,
   snapshotProjectBoundBotMcpScopes,
   type ProjectBoundBotMcpScopesSnapshot
 } from '../bots/bot-project-session-context'
+import type { MemoryProviderService } from '../memory-providers/memory-provider-service'
+import { createRuntimeMemoryProviderService } from '../memory-providers/runtime-memory-providers'
 
 export abstract class OrcaRuntimeWithBots extends OrcaRuntimeWithBotTeamShare {
   /** Set at construction (orcad: as its account installs); a profile switch publishes another
@@ -120,31 +125,24 @@ export abstract class OrcaRuntimeWithBots extends OrcaRuntimeWithBotTeamShare {
     botsRoot: () => botsRootFolder(),
     slackIconsRoot: () => join(getProfileUserDataPath(), 'bot-slack-icons'),
     filesystem: localBotHomeFilesystem,
-    accountUserId: () =>
-      this.servedOrcaProfileId
-        ? profileAccountUserId(this.servedOrcaProfileId, getProfileUserDataPath())
-        : null,
-    forgetBot: async (botId) => {
-      void this.botSharePicks()
-        .then((picks) => picks.forget(botId))
-        .catch(() => undefined)
-      this.lookAround.forget(botId)
-      this.unsettledBotSessions.forget(botId)
-      void this.botWork.forgetBot(botId)
-      await this.botItems.forgetBot(botId)
-      this.bots.memory.removed(botId)
-      void hostSalvageStore()
-        .forget(botId)
-        .catch(() => undefined)
-      await this.forgetSharedBot(botId)
-      void (
-        this.telegramHost
-          ? this.telegramHost.forgetBot(botId)
-          : this.ensureTelegramHost?.().then((host) => host?.forgetBot(botId))
-      )?.catch(() => undefined)
-      void this.larkHost?.forgetBot(botId).catch(() => undefined)
-      void this.bots.slackIcons.forget(botId).catch(() => undefined)
-    }
+    accountUserId: () => this.readAccountUserId(),
+    forgetBot: (botId) =>
+      forgetRuntimeBotResources({
+        botId,
+        botSharePicks: () => this.botSharePicks(),
+        lookAround: this.lookAround,
+        unsettledBotSessions: this.unsettledBotSessions,
+        botWork: this.botWork,
+        botItems: this.botItems,
+        bots: this.bots,
+        forgetSharedBot: (id) => this.forgetSharedBot(id),
+        forgetTelegram: (id) =>
+          this.telegramHost
+            ? this.telegramHost.forgetBot(id)
+            : this.ensureTelegramHost?.().then((host) => host?.forgetBot(id)),
+        forgetLark: (id) => this.larkHost?.forgetBot(id),
+        forgetMemoryProviders: (id) => this.memoryProvidersInstance?.forgetBot(id)
+      })
   })
 
   private readonly shareServices = new LazyBotShareServices({
@@ -253,25 +251,7 @@ export abstract class OrcaRuntimeWithBots extends OrcaRuntimeWithBotTeamShare {
 
   protected override structuredMailItemOwner = botItemOwnerOfMail(() => this.bots.list())
 
-  protected readonly botItemDispatchHolds = {
-    writeRevision: () => this.botItems.itemWrites.value,
-    readHeldDispatches: async (dispatchIds: readonly string[]) => {
-      try {
-        const store = await this.botItems.existingStore(false)
-        if (!store) {
-          return new Set<string>()
-        }
-        const holds = await store.activeCleanupHolds({
-          dispatches: dispatchIds,
-          prs: [],
-          automations: []
-        })
-        return holds.verified ? new Set(holds.dispatches) : ('unverified' as const)
-      } catch {
-        return 'unverified' as const
-      }
-    }
-  }
+  protected readonly botItemDispatchHolds = createBotItemDispatchHolds(() => this.botItems)
 
   abstract deleteAutomation(id: string): Promise<{ removed: boolean; id: string }>
   abstract updateAutomation(id: string, updates: { agentId: Bot['agent'] }): Promise<unknown>
@@ -320,10 +300,10 @@ export abstract class OrcaRuntimeWithBots extends OrcaRuntimeWithBotTeamShare {
       this.lastProjectBoundBotMcpScopes = null
       return
     }
-    const next = snapshotProjectBoundBotMcpScopes(this.bots.list(), this.store ?? undefined)
-    const { changedBotIds, homeKeysChanged } = diffProjectBoundBotMcpScopes(
+    const { next, changedBotIds, homeKeysChanged } = computeNextProjectBoundBotMcpScopes(
       this.lastProjectBoundBotMcpScopes,
-      next
+      this.bots.list(),
+      this.store ?? undefined
     )
     this.lastProjectBoundBotMcpScopes = next
     if (homeKeysChanged) {
@@ -381,5 +361,27 @@ export abstract class OrcaRuntimeWithBots extends OrcaRuntimeWithBotTeamShare {
     } else {
       this.botChangeNotices.changed({ kinds: ['workers'] })
     }
+  }
+
+  private memoryProvidersInstance: MemoryProviderService | null = null
+
+  private readAccountUserId(): string | null {
+    return this.servedOrcaProfileId
+      ? profileAccountUserId(this.servedOrcaProfileId, getProfileUserDataPath())
+      : null
+  }
+
+  /** External memory SPI registry, scope resolver, keychain credential vault, and runtime coordinator. */
+  get memoryProviders(): MemoryProviderService {
+    return (this.memoryProvidersInstance ??= createRuntimeMemoryProviderService({
+      userDataPath: getProfileUserDataPath(),
+      host: {
+        bots: this.bots,
+        getStore: () => this.store,
+        getExistingOrchestrationDb: () => this.getExistingOrchestrationDb()
+      },
+      botsRoot: () => botsRootFolder(),
+      defaultActorId: () => this.readAccountUserId()
+    }))
   }
 }

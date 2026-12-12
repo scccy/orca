@@ -14,7 +14,7 @@ import {
   tidyUpChangeCount
 } from '../../shared/bots/bot-tidy-up'
 import type { BotMemoryHistoryRow } from '../../shared/bots/bot-memory-history'
-import { tidyUpSupported, type Bot } from '../../shared/bot-types'
+import { botNativeMemoryOn, tidyUpSupported, type Bot } from '../../shared/bot-types'
 import { lookAroundSupported } from '../../shared/bots/bot-look-around'
 import { nativeChatProseToMarkdown } from '../../shared/native-chat/transcript/row-content/native-chat-prose'
 import { fenceQuotedText } from '../../shared/quoted-text-fence'
@@ -147,17 +147,18 @@ export function tidyUpStartOffset(botId: string): number {
 
 /** The bot's scheduled tidy-up is due: on, and owed a night it was on for. */
 export function tidyUpOwed(
-  bot: Pick<Bot, 'id' | 'tidyUp' | 'createdAt'>,
+  bot: Pick<Bot, 'id' | 'tidyUp' | 'createdAt'> & Partial<Pick<Bot, 'nativeMemory'>>,
   state: BotTidyUpState,
   now: number
 ): boolean {
   const setting = botTidyUp(bot)
-  // Offered during tonight's window: its first run is the next night's, even while this one is open.
-  if ((state.offeredAt ?? 0) > tidyUpSlot(now)) {
-    return false
-  }
   const onSince = Math.max(setting.since ?? bot.createdAt, state.offeredAt ?? 0)
-  return setting.on && tidyUpDue(state, now, setting.every, onSince, tidyUpStartOffset(bot.id))
+  return (
+    botNativeMemoryOn(bot) &&
+    (state.offeredAt ?? 0) <= tidyUpSlot(now) &&
+    setting.on &&
+    tidyUpDue(state, now, setting.every, onSince, tidyUpStartOffset(bot.id))
+  )
 }
 
 /** Until every agent could tidy, only Look around's agents could; a bot on another agent that never
@@ -193,25 +194,16 @@ export function tidyUpRunSummary(
 
 /** Why Tidy now won't start a run; null when it will. */
 export function tidyNowRefusal(
-  bot: Pick<Bot, 'agent' | 'paused'> | undefined,
+  bot: (Pick<Bot, 'agent' | 'paused'> & Partial<Pick<Bot, 'nativeMemory'>>) | undefined,
   at: { running: boolean; busy: boolean }
 ): TidyNowRefusal | null {
   if (!bot) {
     return 'not_found'
   }
-  if (!tidyUpSupported(bot.agent)) {
+  if (!tidyUpSupported(bot.agent) || !botNativeMemoryOn(bot)) {
     return 'unsupported'
   }
-  if (bot.paused) {
-    return 'paused'
-  }
-  if (at.running) {
-    return 'running'
-  }
-  if (at.busy) {
-    return 'busy'
-  }
-  return null
+  return bot.paused ? 'paused' : at.running ? 'running' : at.busy ? 'busy' : null
 }
 
 export function beginTidyUp(state: BotTidyUpState, sessionId: string, now: number): BotTidyUpState {

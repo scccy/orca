@@ -246,6 +246,12 @@ export {
   type PluginEventContribution,
   type PluginEventName
 } from '../contributions/plugin-event-contribution'
+export {
+  DEFAULT_MEMORY_RECALL_TIMEOUT_MS,
+  DEFAULT_MEMORY_RETAIN_TIMEOUT_MS,
+  PLUGIN_MEMORY_PROVIDER_LIMIT,
+  type PluginMemoryProviderContribution
+} from '../contributions/plugin-memory-provider-contribution'
 
 export {
   isSafePluginId,

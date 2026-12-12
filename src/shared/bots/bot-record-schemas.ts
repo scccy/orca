@@ -21,6 +21,13 @@ import { DISCORD_SNOWFLAKE_PATTERN } from '../connector-bot-discord-contract'
 import { BOT_AGENTS } from './bot-agents'
 import { TELEGRAM_NUMERIC_ID_PATTERN } from '../connector-bot-telegram-contract'
 import { LarkRegionSchema } from '../connector-bot-lark-contract'
+import {
+  BotExternalMemorySchema,
+  BotNativeMemorySchema,
+  botNativeMemoryOn,
+  type BotExternalMemory,
+  type BotNativeMemory
+} from '../memory-providers/memory-provider-schemas'
 
 export { BOT_AGENTS, BOT_HELD_BACK_AGENTS } from './bot-agents'
 
@@ -243,6 +250,10 @@ export const BotSchema = lazyZodSchema(() =>
     /** Nightly Tidy-up of its memory, once turned off (by its owner, or after it kept failing);
      *  absent is on. Older hosts drop it. */
     tidyUp: BotTidyUpSchema.optional().catch(undefined),
+    /** Local MEMORY.md / memory/ native memory toggle; absent defaults to on. */
+    nativeMemory: BotNativeMemorySchema.optional().catch(undefined),
+    /** External memory plugin binding and non-secret per-bot configuration. */
+    externalMemory: BotExternalMemorySchema.optional().catch(undefined),
     /** Days an untouched item waits before it moves to Stale, or never;
      *  absent is 5. Older hosts drop it. */
     itemsStale: BotItemsStaleSchema.optional().catch(undefined),
@@ -308,3 +319,10 @@ export type BotLinearLink = z.infer<typeof BotLinearLinkSchema>
 export type BotDiscordLink = z.infer<typeof BotDiscordLinkSchema>
 export type BotTelegramLink = z.infer<typeof BotTelegramLinkSchema>
 export type BotLarkLink = z.infer<typeof BotLarkLinkSchema>
+export {
+  BotExternalMemorySchema,
+  BotNativeMemorySchema,
+  botNativeMemoryOn,
+  type BotExternalMemory,
+  type BotNativeMemory
+}

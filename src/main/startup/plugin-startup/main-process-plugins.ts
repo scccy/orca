@@ -236,6 +236,9 @@ export async function initializeMainProcessPlugins(core: DesktopCore, store: Sto
   })
   // Bound here, not in the IPC handlers: a headless serve never opens a window to register them.
   const pluginDelegate = bindPluginRuntime(pluginService, runtime, agentHookServer)
+  const { adaptPluginServiceForMemoryProviders } =
+    await import('../../memory-providers/runtime-memory-providers')
+  runtime.memoryProviders.bindPluginService(adaptPluginServiceForMemoryProviders(pluginService))
   bindPluginRpcServices(store, pluginService, ensureMarketplaceServices)
   bindPluginDesktopViews(state.isServeMode, pluginService, () => state.mainWindow)
   // Initialization discovers manifests only; workers/panel reads wait for explicit triggers.

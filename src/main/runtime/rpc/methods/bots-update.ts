@@ -21,6 +21,7 @@ import { normalizeBotProjectUpdate } from '../../../../shared/bots/bot-project-c
 import { sameBotAgentSetup } from '../../../../shared/bots/bot-agent-setup'
 import type { Bot } from '../../../../shared/bot-types'
 import { BOT_TELEGRAM_OFF } from '../../../../shared/connector-bot-telegram-contract'
+import { stripSecretConfigFields } from '../../../../shared/memory-providers/memory-provider-schemas'
 import { telegramConnectorOn } from '../../../telegram/telegram-switch'
 
 export async function updateBot(params: BotUpdateParams, context: RpcContext) {
@@ -79,6 +80,22 @@ export async function updateBot(params: BotUpdateParams, context: RpcContext) {
   const bot = await context.runtime.bots.update(params.botId, (current) => {
     prior.setup = { agent: current.agent, ...(current.launch ? { launch: current.launch } : {}) }
     const normalized = normalizeBotProjectUpdate(current.projectId, params.updates)
+    if (normalized.externalMemory?.botConfig) {
+      const targetProviderId =
+        normalized.externalMemory.providerId ?? current.externalMemory?.providerId ?? null
+      const descriptor = targetProviderId
+        ? context.runtime.memoryProviders.registry.getProvider(targetProviderId)?.descriptor
+        : undefined
+      if (descriptor) {
+        normalized.externalMemory = {
+          ...normalized.externalMemory,
+          botConfig: stripSecretConfigFields(
+            normalized.externalMemory.botConfig,
+            descriptor.botConfigSchema
+          )
+        }
+      }
+    }
     projectChanged =
       params.updates.projectId !== undefined && current.projectId !== normalized.projectId
     return normalized
@@ -115,6 +132,12 @@ export async function updateBot(params: BotUpdateParams, context: RpcContext) {
     const home = botHomeFolder(bot)
     advanceBotToolsEpoch(home)
     await botToolRelay.revokeHostMcp(bot.id, home)
+    context.runtime.notifyMcpServersChanged()
+  } else if (
+    params.updates.externalMemory !== undefined ||
+    params.updates.nativeMemory !== undefined
+  ) {
+    advanceBotToolsEpoch(botHomeFolder(bot))
     context.runtime.notifyMcpServersChanged()
   }
   if (params.updates.agent !== undefined) {
