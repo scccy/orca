@@ -1,0 +1,90 @@
+{
+  "manifestVersion": 2,
+  "execution": "trusted-worker",
+  "id": "orca-memory-hindsight",
+  "name": "Hindsight",
+  "version": "0.1.0",
+  "description": "Benchmark external memory provider for Orca using Hindsight Memory Banks, native Linked Knowledge Banks, and managed pages.",
+  "engines": {
+    "orca": ">=1.4.291"
+  },
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "secrets:own"
+    },
+    {
+      "kind": "settings:own"
+    }
+  ],
+  "contributes": {
+    "memoryProviders": [
+      {
+        "id": "hindsight",
+        "name": "Hindsight",
+        "capabilities": {
+          "autoInject": true,
+          "autoRetain": true,
+          "sharedKnowledgeBase": true,
+          "autoProvisionBotKey": true,
+          "deepReflect": true,
+          "managedPages": true,
+          "nativeAclIsolation": false,
+          "degradedFallback": true
+        },
+        "adminConfigSchema": [
+          {
+            "key": "endpoint",
+            "title": "Hindsight Endpoint",
+            "type": "url",
+            "default": "http://127.0.0.1:8888",
+            "required": true
+          },
+          {
+            "key": "adminToken",
+            "title": "Admin API Token",
+            "type": "string",
+            "secret": true,
+            "required": false
+          },
+          {
+            "key": "reflectTimeoutMs",
+            "title": "Reflect Timeout (ms)",
+            "type": "string",
+            "default": "5000",
+            "required": false
+          },
+          {
+            "key": "extractionMode",
+            "title": "Extraction Mode",
+            "type": "select",
+            "options": ["concise", "verbose", "verbatim", "chunks"],
+            "default": "concise",
+            "required": false
+          }
+        ],
+        "botConfigSchema": [
+          {
+            "key": "botKey",
+            "title": "Bot Scoped Key",
+            "type": "string",
+            "secret": true,
+            "required": false
+          },
+          {
+            "key": "autoInjectMode",
+            "title": "Auto-Inject Mode",
+            "type": "select",
+            "options": ["auto", "pages", "recall", "off"],
+            "default": "auto",
+            "required": false
+          }
+        ]
+      }
+    ]
+  }
+}
