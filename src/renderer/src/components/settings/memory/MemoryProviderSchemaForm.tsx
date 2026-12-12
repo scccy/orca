@@ -94,7 +94,13 @@ export function MemoryProviderSchemaForm({
     await runWithFinally(
       async () => {
         try {
-          const payload = buildSchemaSavePayload(schema, values, secretDrafts, clearedSecrets)
+          const payload = buildSchemaSavePayload(
+            schema,
+            values,
+            secretDrafts,
+            clearedSecrets,
+            savedValues
+          )
           await onSave(payload)
           setSecretDrafts({})
           setClearedSecrets({})

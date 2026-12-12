@@ -45,6 +45,7 @@ export async function updateBot(params: BotUpdateParams, context: RpcContext) {
     throw new Error(BOT_TELEGRAM_OFF)
   }
   if (
+    u.allowedPeerBotIds !== undefined ||
     u.members !== undefined ||
     u.addMembers !== undefined ||
     u.removeMember !== undefined ||

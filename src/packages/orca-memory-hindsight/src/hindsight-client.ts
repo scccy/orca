@@ -7,6 +7,8 @@ import {
 } from './hindsight-transport.js'
 import type {
   HindsightBankConfigResponse,
+  HindsightBankListResponse,
+  HindsightBankSummary,
   HindsightKnowledgeBankResponse,
   HindsightKnowledgeDocumentListResponse,
   HindsightKnowledgeIngestItem,
@@ -24,7 +26,7 @@ import type {
   HindsightRetainRequest,
   HindsightRetainResponse
 } from './hindsight-types.js'
-import { HindsightUnsupportedCapabilityError } from './hindsight-types.js'
+import { HindsightHttpError, HindsightUnsupportedCapabilityError } from './hindsight-types.js'
 
 export type { HindsightClientOptions, RequestOptions }
 
@@ -35,6 +37,19 @@ export class HindsightHttpClient extends HindsightTransport {
 
   private bankPath(bankId: string, suffix = ''): string {
     return `/v1/default/banks/${encodeURIComponent(bankId)}${suffix}`
+  }
+
+  async listBanks(opts: RequestOptions = {}): Promise<HindsightBankSummary[]> {
+    const res = await this.requestJson<HindsightBankListResponse | HindsightBankSummary[]>(
+      'GET',
+      '/v1/default/banks',
+      undefined,
+      opts
+    )
+    if (res.status === 404 || !res.data) {
+      return []
+    }
+    return Array.isArray(res.data) ? res.data : (res.data.banks ?? [])
   }
 
   async ensureMemoryBank(bankId: string, name?: string, opts: RequestOptions = {}): Promise<void> {
@@ -89,6 +104,14 @@ export class HindsightHttpClient extends HindsightTransport {
       payload,
       opts
     )
+    if (res.status === 404 || res.data?.success === false) {
+      throw new HindsightHttpError(
+        'POST',
+        this.bankPath(bankId, '/memories'),
+        res.status,
+        res.rawText
+      )
+    }
     return res.data ?? {}
   }
 
@@ -152,14 +175,15 @@ export class HindsightHttpClient extends HindsightTransport {
     bankId: string,
     documentId: string,
     opts: RequestOptions = {}
-  ): Promise<void> {
+  ): Promise<boolean> {
     this.guard(bankId, 'write')
-    await this.requestJson(
+    const res = await this.requestJson<{ success?: boolean }>(
       'DELETE',
       this.bankPath(bankId, `/documents/${encodeURIComponent(documentId)}`),
       undefined,
       opts
     )
+    return res.status !== 404 && res.data?.success !== false
   }
 
   async clearMemories(bankId: string, opts: RequestOptions = {}): Promise<void> {
@@ -239,6 +263,10 @@ export class HindsightHttpClient extends HindsightTransport {
       opts
     )
     return !res || res.status === 404 ? null : res.data
+  }
+
+  listKnowledgeBanks(opts?: RequestOptions): Promise<HindsightKnowledgeBankResponse[]> {
+    return this.kb.listKnowledgeBanks(opts)
   }
 
   getKnowledgeBank(

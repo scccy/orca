@@ -17,6 +17,14 @@ export function handleKnowledgeBankRoute(
   send: (status: number, payload: unknown) => void
 ): void {
   const rest = pathname.slice('/v1/default/knowledge-banks'.length)
+  if (method === 'GET' && (rest === '' || rest === '/')) {
+    const items = [...knowledgeBanks.entries()].map(([bank_id, docs]) => ({
+      bank_id,
+      document_count: docs.length,
+      passage_count: docs.length
+    }))
+    return send(200, { knowledge_banks: items })
+  }
   if (method === 'POST' && (rest === '' || rest === '/')) {
     const kbId = String(body?.bank_id ?? '')
     if (knowledgeBanks.has(kbId)) {
@@ -61,4 +69,35 @@ export function handleKnowledgeBankRoute(
     return send(200, { document_ids, operation_ids: [], unchanged_document_ids })
   }
   return send(404, { detail: 'Not Found' })
+}
+
+export function handlePagesRoute(
+  sub: string[],
+  url: URL,
+  pages: { id: string; name: string; description?: string; snippet?: string }[],
+  isLegacyPages: boolean,
+  send: (status: number, payload: unknown) => void
+): void {
+  if (sub[1] === 'tree') {
+    return send(200, {
+      roots: pages.map((p) => ({
+        id: p.id,
+        kind: 'page',
+        name: p.name,
+        description: p.description ?? null
+      }))
+    })
+  }
+  if (sub[1] === 'search') {
+    const q = (url.searchParams.get('q') ?? '').toLowerCase()
+    const hits = pages.filter(
+      (p) => !q || p.name.toLowerCase().includes(q) || (p.snippet ?? '').toLowerCase().includes(q)
+    )
+    return send(200, { results: hits, total: hits.length })
+  }
+  const pageId = isLegacyPages && sub[1] === 'pages' ? sub[2] : sub[1]
+  const hit = pages.find((p) => p.id === pageId)
+  return hit
+    ? send(200, { id: hit.id, name: hit.name, markdown: hit.snippet ?? '' })
+    : send(404, { detail: 'Not Found' })
 }

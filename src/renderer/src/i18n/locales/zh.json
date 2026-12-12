@@ -32483,6 +32483,13 @@
       "renameThreadNeedsHostUpdate": "需要先更新 {{host}} 上的 Orca，才能重命名话题",
       "pickLocalBot": "选择本机上的 bot"
     },
+    "peerAccess": {
+      "title": "Bot 协作",
+      "limit": "只允许选中的 Bot",
+      "detail": "仅限制其他 Bot 发来的消息。未选择时不允许任何其他 Bot 提问，不影响人类用户。",
+      "empty": "这台电脑上没有其他可选的 Bot。",
+      "save": "保存"
+    },
     "settingsView": {
       "project": "项目",
       "boundProject": "绑定项目",

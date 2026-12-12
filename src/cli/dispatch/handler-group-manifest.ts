@@ -265,5 +265,16 @@ export const HANDLER_GROUPS: readonly HandlerGroup[] = [
     name: 'ports',
     keys: ['ports'],
     load: async () => (await import('../workspace-ports/ports.js')).PORTS_HANDLERS
+  },
+  {
+    name: 'memory',
+    keys: [
+      'memory install',
+      'memory uninstall',
+      'memory status',
+      'memory bridge',
+      'memory bridge-mcp'
+    ],
+    load: async () => (await import('../memory/cli-handlers.js')).MEMORY_HANDLERS
   }
 ]

@@ -1,21 +1,49 @@
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import {
+  createPluginWorkerApiTables,
+  createPluginWorkerOrcaApi
+} from '../../../shared/plugins/workers/plugin-worker-orca-api.js'
 import { MockHindsightServer } from './__fixtures__/mock-hindsight-server.js'
 import {
   BotScopeViolationError,
   BotToolRelayScopeGuard,
   HindsightMemoryProvider,
-  HindsightUnsupportedCapabilityError
+  HindsightUnsupportedCapabilityError,
+  activateWorker,
+  type MemoryScopeContext
 } from './index.js'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+function makeScope(overrides: Partial<MemoryScopeContext> = {}): MemoryScopeContext {
+  return {
+    botId: 'reviewer',
+    botName: 'Reviewer',
+    actorId: 'actor-1',
+    projectKey: 'orca-app',
+    projectName: 'Orca App',
+    sessionId: 'sess-42',
+    lineageRootId: 'sess-42',
+    sessionRole: 'bot-chat',
+    permissions: {
+      botPrivate: 'rw',
+      botProject: 'rw',
+      projectShared: 'ro',
+      sessionScratch: 'rw'
+    },
+    ...overrides
+  }
+}
+
 describe('orca-memory-hindsight plugin', () => {
   let server: MockHindsightServer
   let endpoint: string
+  let tempDirs: string[] = []
 
   beforeEach(async () => {
     server = new MockHindsightServer()
@@ -24,9 +52,24 @@ describe('orca-memory-hindsight plugin', () => {
 
   afterEach(async () => {
     await server.stop()
+    for (const dir of tempDirs) {
+      rmSync(dir, { recursive: true, force: true })
+    }
+    tempDirs = []
   })
 
-  it('declares valid v2 trusted-worker manifest with Hindsight SPI contract', () => {
+  function makeRepoDir(files: Record<string, string>): string {
+    const dir = mkdtempSync(join(tmpdir(), 'hs-repo-'))
+    tempDirs.push(dir)
+    for (const [rel, content] of Object.entries(files)) {
+      const full = join(dir, rel)
+      mkdirSync(resolve(full, '..'), { recursive: true })
+      writeFileSync(full, content, 'utf8')
+    }
+    return dir
+  }
+
+  it('declares valid v2 trusted-worker manifest aligned with Core MemoryProvider descriptor contract', () => {
     const manifestPath = resolve(import.meta.dirname, '../orca-plugin.json')
     const manifest: unknown = JSON.parse(readFileSync(manifestPath, 'utf8'))
     if (!isRecord(manifest) || !isRecord(manifest.contributes)) {
@@ -46,6 +89,8 @@ describe('orca-memory-hindsight plugin', () => {
       autoRetain: true,
       sharedKnowledgeBase: true,
       autoProvisionBotKey: true,
+      hierarchicalRead: true,
+      uriGuard: false,
       deepReflect: true,
       managedPages: true,
       nativeAclIsolation: false,
@@ -63,74 +108,100 @@ describe('orca-memory-hindsight plugin', () => {
       'reflectTimeoutMs',
       'extractionMode'
     ])
+    expect(adminFields[0]).toMatchObject({
+      label: 'Hindsight Endpoint',
+      defaultValue: 'http://127.0.0.1:8888'
+    })
     expect(botFields.map((f) => f.key)).toEqual(['botKey', 'autoInjectMode'])
   })
 
-  it('maps 3-layer Hindsight scopes accurately in describeScopes without forcing 4 layers', () => {
+  it('maps 3-layer Hindsight scopes accurately in describeScopes using Core MemoryScopeBinding', async () => {
     const provider = new HindsightMemoryProvider({ adminConfig: { endpoint } })
-    const scopes = provider.describeScopes({
-      botId: 'reviewer',
-      projectKey: 'orca-app',
-      sessionId: 'sess-42'
-    })
+    const scopes = await provider.describeScopes(makeScope())
 
     expect(scopes).toHaveLength(3)
-    expect(scopes.map((s) => s.layer)).toEqual(['L1+L2', 'L3', 'L4'])
+    expect(scopes.map((s) => s.id)).toEqual([
+      'l1-l2-memory-bank',
+      'l3-project-kb',
+      'l4-session-staging'
+    ])
     expect(scopes[0]).toMatchObject({
-      bankId: 'orca::bot::reviewer',
-      permission: 'rw',
-      tags: ['scope:private', 'project:orca-app'],
-      observationScopes: 'per_tag'
+      id: 'l1-l2-memory-bank',
+      label: 'L1+L2 Merged Memory Bank',
+      permission: 'rw'
     })
+    expect(scopes[0].location).toContain('orca::bot::reviewer')
+    expect(scopes[0].location).toContain('project:orca-app')
     expect(scopes[1]).toMatchObject({
-      kbId: 'kb::proj::orca-app',
-      linkedToBankId: 'orca::bot::reviewer',
-      permission: 'ro',
-      active: true
+      id: 'l3-project-kb',
+      label: 'L3 Linked Knowledge Bank (RO)',
+      permission: 'ro'
     })
+    expect(scopes[1].location).toContain('kb::proj::orca-app')
     expect(scopes[2]).toMatchObject({
-      permission: 'local',
-      active: true
+      id: 'l4-session-staging',
+      label: 'L4 Orca Local Staging',
+      permission: 'local'
     })
   })
 
-  it('creates project KB, deduplicates docs by SHA-256, and natively links KB for single-reflect', async () => {
+  it('creates project KB from repoRoot docs, deduplicates by SHA-256, links RO, and reflects', async () => {
+    const repoRoot = makeRepoDir({
+      'README.md': 'Use pnpm check:changed before PR handoff.',
+      'docs/arch.md': 'Memory banks isolate per-bot recall and retain.'
+    })
     const provider = new HindsightMemoryProvider({ adminConfig: { endpoint } })
-    const kb = await provider.sharedKnowledge.ensureProjectKB({ projectKey: 'orca' })
+    const kb = await provider.sharedKnowledge.ensureProjectKB({ projectKey: 'orca', repoRoot })
     expect(kb).toEqual({ kbId: 'kb::proj::orca', created: true })
 
-    const kbSecond = await provider.sharedKnowledge.ensureProjectKB({ projectKey: 'orca' })
+    const kbSecond = await provider.sharedKnowledge.ensureProjectKB({
+      projectKey: 'orca',
+      repoRoot
+    })
     expect(kbSecond).toEqual({ kbId: 'kb::proj::orca', created: false })
 
-    const firstIngest = await provider.sharedKnowledge.ingestProjectDocs(kb.kbId, [
-      { documentId: 'arch', content: 'Use pnpm check:changed before PR handoff.' }
+    const firstIngest = await provider.sharedKnowledge.ingestProjectDocs({
+      projectKey: 'orca',
+      kbId: kb.kbId,
+      repoRoot
+    })
+    expect(firstIngest).toEqual({ ingestedCount: 2, skippedCount: 0 })
+
+    const secondIngest = await provider.sharedKnowledge.ingestProjectDocs({
+      projectKey: 'orca',
+      kbId: kb.kbId,
+      repoRoot
+    })
+    expect(secondIngest).toEqual({ ingestedCount: 0, skippedCount: 2 })
+
+    const linkRes = await provider.sharedKnowledge.linkBotToProjectKB({
+      botId: 'coder',
+      projectKey: 'orca',
+      kbId: kb.kbId,
+      permission: 'ro'
+    })
+    expect(linkRes).toEqual({ ok: true })
+    expect(await provider.sharedKnowledge.listLinkedKBs({ botId: 'coder' })).toMatchObject([
+      {
+        projectKey: 'orca',
+        kbId: kb.kbId,
+        linkedBotIds: ['coder']
+      }
     ])
-    expect(firstIngest.ingestedDocumentIds).toEqual(['arch'])
-    expect(firstIngest.skippedUnchangedDocumentIds).toEqual([])
 
-    const secondIngest = await provider.sharedKnowledge.ingestProjectDocs(kb.kbId, [
-      { documentId: 'arch', content: 'Use pnpm check:changed before PR handoff.' }
-    ])
-    expect(secondIngest.ingestedDocumentIds).toEqual([])
-    expect(secondIngest.skippedUnchangedDocumentIds).toEqual(['arch'])
+    const turn = await provider.beforeTurn({
+      ctx: makeScope({ botId: 'coder', projectKey: 'orca' }),
+      userText: 'pre-handoff checks',
+      timeoutMs: 2000
+    })
+    expect(turn?.formattedContext).toContain('Use pnpm check:changed before PR handoff.')
+    expect(turn?.items[0]?.metadata).toMatchObject({ strategyUsed: 'reflect', degraded: false })
 
-    const linkRes = await provider.sharedKnowledge.linkBotToProjectKB(
-      { botId: 'coder' },
-      kb.kbId,
-      'ro'
-    )
-    expect(linkRes).toEqual({ bankId: 'orca::bot::coder', linkedKBIds: [kb.kbId] })
-    expect(await provider.sharedKnowledge.listLinkedKBs({ botId: 'coder' })).toEqual([kb.kbId])
-
-    const turn = await provider.beforeTurn(
-      { botId: 'coder', projectKey: 'orca' },
-      { prompt: 'pre-handoff checks', timeoutMs: 2000 }
-    )
-    expect(turn?.strategyUsed).toBe('reflect')
-    expect(turn?.context).toContain('Use pnpm check:changed before PR handoff.')
-    expect(turn?.degraded).toBe(false)
-
-    await provider.sharedKnowledge.unlinkBotFromProjectKB({ botId: 'coder' }, kb.kbId)
+    await provider.sharedKnowledge.unlinkBotFromProjectKB({
+      botId: 'coder',
+      projectKey: 'orca',
+      kbId: kb.kbId
+    })
     expect(await provider.sharedKnowledge.listLinkedKBs({ botId: 'coder' })).toEqual([])
   })
 
@@ -149,75 +220,84 @@ describe('orca-memory-hindsight plugin', () => {
 
     // 1) reflect 500 -> falls back to pages
     server.behavior.reflectStatus = 500
-    const pagesHit = await provider.beforeTurn(
-      { botId: 'alpha' },
-      { prompt: 'oxlint', timeoutMs: 1000 }
-    )
-    expect(pagesHit?.strategyUsed).toBe('pages')
-    expect(pagesHit?.degraded).toBe(true)
-    expect(pagesHit?.fallbackChain).toEqual(['reflect', 'pages'])
-    expect(pagesHit?.context).toContain('Build Rules')
+    const pagesHit = await provider.beforeTurn({
+      ctx: makeScope({ botId: 'alpha' }),
+      userText: 'oxlint',
+      timeoutMs: 1000
+    })
+    expect(pagesHit?.items[0]?.metadata).toMatchObject({
+      strategyUsed: 'pages',
+      degraded: true,
+      fallbackChain: ['reflect', 'pages']
+    })
+    expect(pagesHit?.formattedContext).toContain('Build Rules')
 
     // 2) reflect slow timeout + pages 500 -> falls back to recall within total timeoutMs budget
     server.behavior.reflectStatus = 200
     server.behavior.reflectDelayMs = 400
     server.behavior.pagesStatus = 500
     const started = performance.now()
-    const recallHit = await provider.beforeTurn(
-      { botId: 'alpha' },
-      { prompt: 'vitest', timeoutMs: 200 }
-    )
+    const recallHit = await provider.beforeTurn({
+      ctx: makeScope({ botId: 'alpha' }),
+      userText: 'vitest',
+      timeoutMs: 200
+    })
     const elapsed = performance.now() - started
     expect(elapsed).toBeLessThan(350)
-    expect(recallHit?.strategyUsed).toBe('recall')
-    expect(recallHit?.fallbackChain).toEqual(['reflect', 'pages', 'recall'])
-    expect(recallHit?.context).toContain('Use Vitest maxWorkers=2 locally')
+    expect(recallHit?.items[0]?.metadata).toMatchObject({
+      strategyUsed: 'recall',
+      fallbackChain: ['reflect', 'pages', 'recall']
+    })
+    expect(recallHit?.formattedContext).toContain('Use Vitest maxWorkers=2 locally')
 
     // 3) all fail -> returns null without throwing
     server.behavior.recallStatus = 500
-    const none = await provider.beforeTurn(
-      { botId: 'alpha' },
-      { prompt: 'anything', timeoutMs: 150 }
-    )
+    const none = await provider.beforeTurn({
+      ctx: makeScope({ botId: 'alpha' }),
+      userText: 'anything',
+      timeoutMs: 150
+    })
     expect(none).toBeNull()
   })
 
   it('stages L4 turns locally, flushes incremental retain with per_tag, and handles Correction: overwrite', async () => {
     const provider = new HindsightMemoryProvider({ adminConfig: { endpoint } })
-    const scope = { botId: 'editor', projectKey: 'orca', sessionId: 's-1' }
+    const ctx = makeScope({ botId: 'editor', projectKey: 'orca', sessionId: 's-1' })
 
-    const staged = await provider.afterTurn(scope, {
-      deltaMessages: [{ role: 'user', content: 'Remember we use oxfmt' }],
+    await provider.afterTurn({
+      ctx,
+      turnId: 't-1',
+      messages: [{ role: 'user', text: 'Remember we use oxfmt' }],
       outcome: 'in_progress'
     })
-    expect(staged).toMatchObject({ stagedCount: 1, flushed: false, retained: false })
+    expect(server.banks.get('orca::bot::editor')?.memories ?? []).toHaveLength(0)
 
-    const flushed = await provider.afterTurn(scope, {
-      deltaMessages: [{ role: 'assistant', content: 'Noted, using oxfmt.' }],
+    await provider.afterTurn({
+      ctx,
+      turnId: 't-1',
+      messages: [{ role: 'assistant', text: 'Noted, using oxfmt.' }],
       outcome: 'completed'
     })
-    expect(flushed).toMatchObject({
-      stagedCount: 0,
-      flushed: true,
-      retained: true,
-      tags: ['scope:private', 'project:orca']
-    })
+    const retainedMemories = server.banks.get('orca::bot::editor')?.memories ?? []
+    expect(retainedMemories).toHaveLength(1)
+    expect(retainedMemories[0].tags).toEqual(['scope:private', 'project:orca'])
 
     // First write then Correction: overwrite with deterministic document_id & update_mode='replace'
-    const first = await provider.write(scope, {
+    const first = await provider.write({
+      ctx,
       content: 'Correction: test-runner Use jest for unit tests'
     })
-    expect(first.correctionApplied).toBe(true)
-    expect(first.documentId).toBe('correction::test-runner')
+    expect(first).toMatchObject({ ok: true, id: 'correction::test-runner' })
 
-    const second = await provider.write(scope, {
+    const second = await provider.write({
+      ctx,
       content: 'Correction: test-runner Use vitest instead of jest'
     })
-    expect(second.documentId).toBe('correction::test-runner')
+    expect(second).toMatchObject({ ok: true, id: 'correction::test-runner' })
 
-    const recalled = await provider.recall(scope, { query: 'test-runner' })
-    expect(recalled.items.some((i) => i.text.includes('vitest'))).toBe(true)
-    expect(recalled.items.some((i) => i.text.includes('Use jest for unit tests'))).toBe(false)
+    const recalled = await provider.recall({ ctx, query: 'test-runner' })
+    expect(recalled.items.some((i) => i.content.includes('vitest'))).toBe(true)
+    expect(recalled.items.some((i) => i.content.includes('Use jest for unit tests'))).toBe(false)
 
     // Legacy /knowledge-base/* pages fallback & browse/forget
     server.behavior.legacyPagesOnly = true
@@ -226,22 +306,34 @@ describe('orca-memory-hindsight plugin', () => {
       name: 'Conventions',
       description: 'Repo conventions'
     })
-    const browsed = await provider.browse(scope)
-    expect(browsed.pages.map((p) => p.name)).toContain('Conventions')
-    expect(browsed.documents.some((d) => d.id === 'correction::test-runner')).toBe(true)
+    const browsed = await provider.browse({ ctx })
+    expect(browsed.entries.map((e) => e.name)).toContain('Conventions')
+    expect(browsed.entries.some((e) => e.path === 'documents/correction::test-runner')).toBe(true)
 
-    const forgot = await provider.forget(scope, { documentId: 'correction::test-runner' })
-    expect(forgot.deletedDocumentIds).toEqual(['correction::test-runner'])
+    const forgot = await provider.forget({ ctx, queryOrUri: 'correction::test-runner' })
+    expect(forgot).toEqual({ ok: true, removedCount: 1 })
   })
 
   it('enforces BotToolRelay scope guard and blocks unauthorized bankId or ro KB writes', async () => {
     const relayGuard = new BotToolRelayScopeGuard('test-relay-secret')
     const issuer = new HindsightMemoryProvider({ adminConfig: { endpoint }, relayGuard })
-    const { token, claims } = await issuer.provisionBotKey({
+
+    await issuer.sharedKnowledge.ensureProjectKB({ projectKey: 'proj-x' })
+    await issuer.sharedKnowledge.linkBotToProjectKB({
       botId: 'bot-a',
-      projectKey: 'proj-x'
+      projectKey: 'proj-x',
+      permission: 'ro'
     })
 
+    const provisioned = await issuer.provisionBotKey({
+      botId: 'bot-a',
+      botName: 'Bot A',
+      adminConfig: { endpoint }
+    })
+    const token = provisioned.botSecrets.botKey
+    expect(provisioned.botConfig).toEqual({ memoryBankId: 'orca::bot::bot-a' })
+
+    const claims = relayGuard.verifyBotKey(token)
     expect(claims.memoryBankId).toBe('orca::bot::bot-a')
     expect(claims.linkedKBIds).toEqual(['kb::proj::proj-x'])
     expect(claims.permissions).toEqual({
@@ -259,30 +351,84 @@ describe('orca-memory-hindsight plugin', () => {
       BotScopeViolationError
     )
 
-    // Provider-level guard blocks cross-bot access before any HTTP call
-    const scopedProvider = new HindsightMemoryProvider({
-      adminConfig: { endpoint },
-      botConfig: { botKey: token },
-      relayGuard
-    })
+    // Provider-level guard via per-call auth blocks cross-bot access before any HTTP call
     const reqCountBefore = server.requests.length
     await expect(
-      scopedProvider.recall({ botId: 'bot-b', projectKey: 'proj-x' }, { query: 'secrets' })
+      issuer.recall({
+        ctx: makeScope({ botId: 'bot-b', projectKey: 'proj-x' }),
+        query: 'secrets',
+        auth: {
+          adminConfig: { endpoint },
+          botSecrets: { botKey: token }
+        }
+      })
     ).rejects.toThrow(BotScopeViolationError)
     expect(server.requests.length).toBe(reqCountBefore)
+
+    const mcpConfig = await issuer.getSessionMcpConfig(makeScope({ botId: 'bot-a' }), {
+      adminConfig: { endpoint },
+      botSecrets: { botKey: token }
+    })
+    expect(mcpConfig).toMatchObject({
+      name: 'memory-hindsight',
+      transport: 'http',
+      url: `${endpoint}/mcp/orca%3A%3Abot%3A%3Abot-a/`
+    })
   })
 
   it('probes disabled knowledge_banks capability and reports degraded status cleanly', async () => {
     server.behavior.knowledgeBanksEnabled = false
     const provider = new HindsightMemoryProvider({ adminConfig: { endpoint } })
 
-    const diag = await provider.diagnose({ botId: 'bot-a', projectKey: 'proj-x' })
-    expect(diag.reachable).toBe(true)
-    expect(diag.degraded).toBe(true)
-    expect(diag.features.knowledgeBanks).toBe(false)
+    const status = await provider.getStatus({
+      ctx: makeScope({ botId: 'bot-a', projectKey: 'proj-x' })
+    })
+    expect(status.ok).toBe(true)
+    expect(status.state).toBe('degraded')
+    expect(status.details).toMatchObject({
+      features: { knowledgeBanks: false }
+    })
 
     await expect(
       provider.sharedKnowledge.ensureProjectKB({ projectKey: 'proj-x' })
     ).rejects.toThrow(HindsightUnsupportedCapabilityError)
+  })
+
+  it('registers provider via orca.memoryProviders.register in worker activate(orca)', async () => {
+    const tables = createPluginWorkerApiTables()
+    const secretStore = new Map<string, string>()
+    const orca = createPluginWorkerOrcaApi({
+      tables,
+      grantedCapabilities: ['storage:own', 'secrets:own', 'settings:own'],
+      log: () => undefined,
+      postToPanels: () => undefined,
+      hostCall: async (method, params) => {
+        if (method === 'settings.get') {
+          return { settings: { endpoint, reflectTimeoutMs: '3000', extractionMode: 'concise' } }
+        }
+        if (method === 'secrets.get') {
+          const key = isRecord(params) ? String(params.key ?? '') : ''
+          return { value: secretStore.get(key) ?? null }
+        }
+        if (method === 'secrets.set') {
+          const key = isRecord(params) ? String(params.key ?? '') : ''
+          const value = isRecord(params) ? String(params.value ?? '') : ''
+          secretStore.set(key, value)
+          return {}
+        }
+        return {}
+      }
+    })
+
+    await activateWorker(orca)
+    const registered = tables.memoryProviders.get('hindsight')
+    expect(registered).toBeDefined()
+    expect(registered?.descriptor.id).toBe('hindsight')
+    const status = await registered!.getStatus({
+      ctx: makeScope({ botId: 'worker-bot' }),
+      auth: { adminConfig: { endpoint } }
+    })
+    expect(status.state).toBe('connected')
+    expect(secretStore.has('relaySigningSecret')).toBe(true)
   })
 })

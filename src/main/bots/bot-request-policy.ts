@@ -21,10 +21,11 @@ export type BotRequestRefusalCode =
   | 'bot_chat_not_found'
   | 'bot_paused'
   | 'bot_self'
+  | 'bot_peer_not_allowed'
   | 'bot_request_type'
   | 'bot_request_worker'
 
-type TargetBot = Pick<Bot, 'id' | 'name' | 'paused'>
+type TargetBot = Pick<Bot, 'id' | 'name' | 'paused' | 'allowedPeerBotIds'>
 
 export function isBotRequestPurpose(type: string | undefined): type is BotRequestPurpose {
   return BOT_REQUEST_PURPOSES.some((purpose) => purpose === type)
@@ -89,6 +90,8 @@ export type BotRequestCheck = {
   target: TargetBot
   /** The bot the sender acts for; null for the owner's own agents. */
   senderBotId: string | null
+  /** A paired bot has a display name, not a local bot id. Never match by display name. */
+  fromPairedBot?: boolean
   /** Whether the mail names a chat other than the sending one: a bot's other chats are other agents. */
   toOtherChat: boolean
   type: string | undefined
@@ -119,6 +122,18 @@ export function botRequestRefusal(check: BotRequestCheck): BotRequestRefusal | n
             ? 'You are already in that chat; nothing was sent. Do the work here.'
             : 'You are already in that chat; nothing was sent. Do the work here, or send it to another of your chats with --chat <id> (`orca bot chats` lists them) or --chat new.'
         }
+  }
+  if (
+    target.allowedPeerBotIds !== undefined &&
+    (check.fromPairedBot ||
+      (check.senderBotId !== null &&
+        check.senderBotId !== target.id &&
+        !target.allowedPeerBotIds.includes(check.senderBotId)))
+  ) {
+    return {
+      code: 'bot_peer_not_allowed',
+      message: `${target.name} does not accept requests from this bot. Ask the owner to update its allowed peers.`
+    }
   }
   if (target.paused) {
     return {

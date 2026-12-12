@@ -1,3 +1,4 @@
+import { readInjectedAgentSessionId } from '../../shared/agent-session/lifecycle/launch/agent-session-caller-env'
 import { createSessionSearchClient } from '../../shared/ai-vault/search/ai-vault-search-client'
 import type { RuntimeRpcSuccess } from '../../shared/remote-runtime/rpc/runtime-rpc-envelope'
 import {
@@ -39,7 +40,12 @@ export const SEARCH_HANDLERS: Record<string, CommandHandler> = {
       printResult(envelope(await search.searchStatus()), json, formatSessionSearchStatus)
       return
     }
-    const response = await search.searchSessions(command.request)
+    // Session ids are host-local. Never forward a local caller id to a paired server.
+    const callerSessionId = client.isRemote ? undefined : readInjectedAgentSessionId()
+    const response = await search.searchSessions({
+      ...command.request,
+      ...(callerSessionId ? { callerSessionId } : {})
+    })
     if (response.kind === 'malformed-cursor') {
       throw new RuntimeClientError('invalid_argument', MALFORMED_CURSOR_MESSAGE)
     }

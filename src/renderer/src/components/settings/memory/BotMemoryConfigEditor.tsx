@@ -72,19 +72,17 @@ export function BotMemoryConfigEditor({
   const selectedProviderMissingOrDisabled =
     selectedProviderId !== null && (!selectedProvider || !selectedProvider.enabled)
 
-  const buildExternalPatch = (overrides: Partial<BotExternalMemory>): BotExternalMemory => ({
-    on: overrides.on ?? externalOn,
-    providerId: overrides.providerId !== undefined ? overrides.providerId : selectedProviderId,
-    autoInjectMode: overrides.autoInjectMode ?? autoInjectMode,
-    ...(overrides.botConfig !== undefined
-      ? { botConfig: overrides.botConfig }
-      : externalMemory?.botConfig
-        ? { botConfig: externalMemory.botConfig }
-        : {}),
-    ...(externalMemory?.linkedProjectKeys
-      ? { linkedProjectKeys: externalMemory.linkedProjectKeys }
-      : {})
-  })
+  const buildExternalPatch = (overrides: Partial<BotExternalMemory>): BotExternalMemory => {
+    const providerId =
+      overrides.providerId === undefined ? selectedProviderId : overrides.providerId
+    return {
+      ...(providerId === selectedProviderId ? externalMemory : {}),
+      on: externalOn,
+      providerId,
+      autoInjectMode,
+      ...overrides
+    }
+  }
 
   const handleToggleNativeMemory = async (next: boolean): Promise<void> => {
     await update({ nativeMemory: { on: next } })
@@ -100,12 +98,15 @@ export function BotMemoryConfigEditor({
   }
 
   const handleSelectProvider = async (nextProviderId: string): Promise<void> => {
-    await update({
-      externalMemory: buildExternalPatch({
-        providerId: nextProviderId,
-        botConfig: undefined
-      })
+    if (nextProviderId === selectedProviderId) {
+      return
+    }
+    const saved = await update({
+      externalMemory: buildExternalPatch({ providerId: nextProviderId })
     })
+    if (!saved) {
+      return
+    }
     setProvisionError(null)
     setScopeRefreshToken((token) => token + 1)
   }
@@ -131,12 +132,17 @@ export function BotMemoryConfigEditor({
       return
     }
     const cleanConfig = stripSecretConfigFields(config, selectedProvider.descriptor.botConfigSchema)
-    await update({
+    const saved = await update({
       externalMemory: buildExternalPatch({
         providerId: selectedProvider.descriptor.id,
         botConfig: cleanConfig
       })
     })
+    if (!saved) {
+      throw new Error(
+        t('settings.memory.botConfigSaveFailed', 'Could not save bot memory configuration.')
+      )
+    }
     if (Object.keys(secrets).length > 0) {
       await updateBotMemorySecrets(target, {
         botId: bot.id,

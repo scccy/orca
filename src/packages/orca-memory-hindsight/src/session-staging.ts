@@ -1,7 +1,8 @@
 import type {
+  MemoryScopeBinding,
+  MemoryScopeBindingPermission,
   MemoryScopeContext,
-  MemoryScopeDescriptor,
-  TurnMessage
+  MemoryTurnMessage
 } from './memory-provider-spi.js'
 import { botMemoryBankId, projectKnowledgeBankId } from './shared-knowledge.js'
 
@@ -25,7 +26,10 @@ export function parseCorrectionTopic(content: string, explicitTopic?: string): s
   return (match?.[1] ?? match?.[2])?.trim() || undefined
 }
 
-export function resolveScopeTags(ctx: MemoryScopeContext, extraTags?: string[]): string[] {
+export function resolveScopeTags(
+  ctx: Pick<MemoryScopeContext, 'projectKey'>,
+  extraTags?: readonly string[]
+): string[] {
   const tags = new Set<string>(['scope:private'])
   if (ctx.projectKey) {
     tags.add(`project:${ctx.projectKey}`)
@@ -38,15 +42,30 @@ export function resolveScopeTags(ctx: MemoryScopeContext, extraTags?: string[]):
   return [...tags]
 }
 
-export function formatTurnMessages(messages: TurnMessage[]): string {
+export function formatTurnMessages(messages: readonly MemoryTurnMessage[]): string {
   return messages
-    .filter((m) => m.content.trim().length > 0)
-    .map((m) => `[${m.role}] ${m.content.trim()}`)
+    .map((m) => {
+      const text = m.text.trim()
+      const tools =
+        m.toolCalls && m.toolCalls.length > 0
+          ? m.toolCalls
+              .map((call) => (call.summary ? `${call.name}: ${call.summary}` : call.name))
+              .join('; ')
+          : ''
+      if (!text && !tools) {
+        return ''
+      }
+      const body = [text, tools ? `[tools: ${tools}]` : ''].filter(Boolean).join(' ')
+      return `[${m.role}] ${body}`
+    })
+    .filter(Boolean)
     .join('\n\n')
 }
 
-export function buildScopeSourceContext(ctx: MemoryScopeContext): string {
-  const parts = [`orca`, `bot:${ctx.botId}`]
+export function buildScopeSourceContext(
+  ctx: Pick<MemoryScopeContext, 'botId' | 'projectKey' | 'sessionId'>
+): string {
+  const parts = ['orca', `bot:${ctx.botId}`]
   if (ctx.projectKey) {
     parts.push(`project:${ctx.projectKey}`)
   }
@@ -56,52 +75,51 @@ export function buildScopeSourceContext(ctx: MemoryScopeContext): string {
   return parts.join(':')
 }
 
-export function resolveAuthoritativeTargets(ctx: MemoryScopeContext): {
-  memoryBankId: string
-  kbId?: string
-} {
-  return {
-    memoryBankId: botMemoryBankId(ctx.botId),
-    ...(ctx.projectKey ? { kbId: projectKnowledgeBankId(ctx.projectKey) } : {})
+function mergeBankPermission(ctx: MemoryScopeContext): MemoryScopeBindingPermission {
+  const priv = ctx.permissions.botPrivate
+  const proj = ctx.permissions.botProject
+  if (priv === 'rw' || proj === 'rw') {
+    return 'rw'
   }
+  if (priv === 'ro' || proj === 'ro') {
+    return 'ro'
+  }
+  return 'none'
 }
 
-export function buildHindsightScopes(ctx: MemoryScopeContext): MemoryScopeDescriptor[] {
+export function buildHindsightScopes(ctx: MemoryScopeContext): MemoryScopeBinding[] {
   const bankId = botMemoryBankId(ctx.botId)
   const kbId = ctx.projectKey ? projectKnowledgeBankId(ctx.projectKey) : undefined
+  const tags = resolveScopeTags(ctx)
+  const kbPermission: MemoryScopeBindingPermission =
+    kbId && ctx.permissions.projectShared !== 'none' ? 'ro' : 'none'
+  const stagingPermission: MemoryScopeBindingPermission =
+    ctx.permissions.sessionScratch === 'none' ? 'none' : 'local'
+
   return [
     {
       id: 'l1-l2-memory-bank',
-      layer: 'L1+L2',
-      label: 'Bot Private & Project Memory Bank',
-      target: `Bank: ${bankId}`,
-      bankId,
-      permission: 'rw',
-      tags: resolveScopeTags(ctx),
-      observationScopes: 'per_tag',
-      active: true,
+      label: 'L1+L2 Merged Memory Bank',
+      permission: mergeBankPermission(ctx),
+      location: `Bank: ${bankId} (tags: ${tags.join(', ')}, observation_scopes=per_tag)`,
       description:
-        'Merged L1+L2 Memory Bank using scope:private and project:<projectKey> tags with observationScopes="per_tag".'
+        'Merged L1+L2 Hindsight Memory Bank using scope:private and project:<projectKey> tags with observation_scopes="per_tag".'
     },
     {
       id: 'l3-project-kb',
-      layer: 'L3',
-      label: 'Project Shared Knowledge Bank (Native Link)',
-      target: kbId ? `Knowledge Bank: ${kbId}` : 'Knowledge Bank: kb::proj::<projectKey>',
-      kbId,
-      linkedToBankId: bankId,
-      permission: 'ro',
-      active: Boolean(kbId),
+      label: 'L3 Linked Knowledge Bank (RO)',
+      permission: kbPermission,
+      location: kbId
+        ? `Knowledge Bank: ${kbId} -> ${bankId}`
+        : 'Knowledge Bank: kb::proj::<projectKey> (unlinked)',
       description:
         'Authoritative project Knowledge Bank natively linked read-only onto the bot Memory Bank for single-reflect retrieval.'
     },
     {
       id: 'l4-session-staging',
-      layer: 'L4',
-      label: 'Session Staging Buffer (Orca Local)',
-      target: `Local buffer (${ctx.sessionId ?? 'default'})`,
-      permission: 'local',
-      active: true,
+      label: 'L4 Orca Local Staging',
+      permission: stagingPermission,
+      location: `Local buffer (${ctx.sessionId})`,
       description:
         'Local Orca turn staging buffer flushed incrementally to L1+L2 via retain without creating fragmented session banks.'
     }
@@ -109,13 +127,16 @@ export function buildHindsightScopes(ctx: MemoryScopeContext): MemoryScopeDescri
 }
 
 export class LocalSessionStagingBuffer {
-  private readonly buffers = new Map<string, TurnMessage[]>()
+  private readonly buffers = new Map<string, MemoryTurnMessage[]>()
 
-  private key(ctx: MemoryScopeContext): string {
-    return `${ctx.botId}::${ctx.sessionId ?? 'default'}`
+  private key(ctx: Pick<MemoryScopeContext, 'botId' | 'sessionId'>): string {
+    return `${ctx.botId}::${ctx.sessionId}`
   }
 
-  append(ctx: MemoryScopeContext, delta: TurnMessage[]): number {
+  append(
+    ctx: Pick<MemoryScopeContext, 'botId' | 'sessionId'>,
+    delta: readonly MemoryTurnMessage[]
+  ): number {
     const k = this.key(ctx)
     const current = this.buffers.get(k) ?? []
     const next = [...current, ...delta]
@@ -123,14 +144,14 @@ export class LocalSessionStagingBuffer {
     return next.length
   }
 
-  drain(ctx: MemoryScopeContext): TurnMessage[] {
+  drain(ctx: Pick<MemoryScopeContext, 'botId' | 'sessionId'>): MemoryTurnMessage[] {
     const k = this.key(ctx)
     const messages = this.buffers.get(k) ?? []
     this.buffers.delete(k)
     return messages
   }
 
-  pendingCount(ctx: MemoryScopeContext): number {
+  pendingCount(ctx: Pick<MemoryScopeContext, 'botId' | 'sessionId'>): number {
     return (this.buffers.get(this.key(ctx)) ?? []).length
   }
 }

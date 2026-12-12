@@ -67,13 +67,16 @@ export class MemoryRuntimeCoordinator {
     if (!userText) {
       return null
     }
-    const resolved = await this.scopeResolver.resolve({
-      sessionId: input.sessionId,
-      lineageRootId: input.lineageRootId,
-      workspaceId: input.workspaceId,
-      launchDirectory: input.launchDirectory,
-      sessionRole: input.sessionRole
-    })
+    const resolved = await this.scopeResolver.resolve(
+      {
+        sessionId: input.sessionId,
+        lineageRootId: input.lineageRootId,
+        workspaceId: input.workspaceId,
+        launchDirectory: input.launchDirectory,
+        sessionRole: input.sessionRole
+      },
+      'recall'
+    )
     if (!resolved) {
       return null
     }
@@ -122,13 +125,16 @@ export class MemoryRuntimeCoordinator {
     if (input.messages.length === 0) {
       return
     }
-    const resolved = await this.scopeResolver.resolve({
-      sessionId: input.sessionId,
-      lineageRootId: input.lineageRootId,
-      workspaceId: input.workspaceId,
-      launchDirectory: input.launchDirectory,
-      sessionRole: input.sessionRole
-    })
+    const resolved = await this.scopeResolver.resolve(
+      {
+        sessionId: input.sessionId,
+        lineageRootId: input.lineageRootId,
+        workspaceId: input.workspaceId,
+        launchDirectory: input.launchDirectory,
+        sessionRole: input.sessionRole
+      },
+      'runtime'
+    )
     if (!resolved) {
       return
     }
@@ -175,7 +181,7 @@ export class MemoryRuntimeCoordinator {
     return host.subscribeTurnCompletions({
       id: 'memory-runtime-retain',
       emit: (event) => {
-        if (event.type !== 'completion') {
+        if (event.type !== 'completion' || !this.scopeResolver.hasExternalMemory()) {
           return
         }
         const { sessionId, turnId, outcome } = event.completion
@@ -192,7 +198,6 @@ export class MemoryRuntimeCoordinator {
             : undefined
           await this.afterTurnRetain({
             sessionId,
-            lineageRootId: record.forkedFrom?.sessionId,
             workspaceId: record.location.workspaceId,
             launchDirectory,
             turnId,
@@ -237,13 +242,16 @@ export class MemoryRuntimeCoordinator {
     if (record.provider !== 'dsh') {
       return null
     }
-    const resolved = await this.scopeResolver.resolve({
-      sessionId: record.sessionId,
-      lineageRootId: record.lineageRootId,
-      workspaceId: record.location.workspaceId,
-      launchDirectory,
-      sessionRole
-    })
+    const resolved = await this.scopeResolver.resolve(
+      {
+        sessionId: record.sessionId,
+        lineageRootId: record.lineageRootId,
+        workspaceId: record.location.workspaceId,
+        launchDirectory,
+        sessionRole
+      },
+      'runtime'
+    )
     if (!resolved) {
       return null
     }
@@ -273,7 +281,7 @@ export class MemoryRuntimeCoordinator {
       sessionRole?: MemorySessionRole
     }
   ): Promise<void> {
-    const resolved = await this.scopeResolver.resolve(input)
+    const resolved = await this.scopeResolver.resolve(input, 'runtime')
     if (!resolved) {
       return
     }

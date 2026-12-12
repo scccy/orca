@@ -1,6 +1,8 @@
+import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import {
+  bridgeConfigPath,
   DEFAULT_BRIDGE_ENDPOINT,
   DEFAULT_BRIDGE_PROVIDER,
   readBridgeConfig,
@@ -12,6 +14,7 @@ import {
   uninstallTarget,
   type TargetContext
 } from './cli-target-adapters'
+import { writeConfigText } from './managed-blocks'
 import {
   MEMORY_CLI_TARGETS,
   type InstallMemoryBridgeOptions,
@@ -89,12 +92,30 @@ function resolveTargetContext(opts: {
   }
 }
 
+function planChanges(homeDir: string) {
+  const existing = readBridgeConfig(homeDir)
+  const path = bridgeConfigPath(homeDir)
+  if (!existing && existsSync(path)) {
+    throw new Error(`Invalid bridge config in ${path}; refusing to overwrite`)
+  }
+  const pendingWrites = new Map<string, string>()
+  return {
+    existing,
+    pendingWrites,
+    commit() {
+      for (const [file, text] of pendingWrites) {
+        writeConfigText(file, text)
+      }
+    }
+  }
+}
+
 export function installMemoryBridge(
   options: InstallMemoryBridgeOptions = {}
 ): InstallMemoryBridgeReport {
   const targets = parseTargetsOption(options.targets)
   const ctx = resolveTargetContext(options)
-  const existing = readBridgeConfig(ctx.homeDir)
+  const { existing, pendingWrites, commit } = planChanges(ctx.homeDir)
   const config: MemoryBridgeConfig = {
     version: 1,
     provider: options.provider ?? existing?.provider ?? DEFAULT_BRIDGE_PROVIDER,
@@ -105,8 +126,9 @@ export function installMemoryBridge(
     targets: [...new Set([...(existing?.targets ?? []), ...targets])],
     updatedAt: new Date().toISOString()
   }
+  const results = targets.map((t) => installTarget(t, { ...ctx, pendingWrites }))
+  commit()
   const configPath = writeBridgeConfig(config, ctx.homeDir)
-  const results = targets.map((t) => installTarget(t, ctx))
   const conflicts = results.flatMap((r) => r.conflicts)
   return { configPath, config, results, conflicts }
 }
@@ -116,9 +138,10 @@ export function uninstallMemoryBridge(
 ): UninstallMemoryBridgeReport {
   const targets = parseTargetsOption(options.targets)
   const ctx = resolveTargetContext(options)
-  const results = targets.map((t) => uninstallTarget(t, ctx))
-  const existing = readBridgeConfig(ctx.homeDir)
-  if (existing) {
+  const { existing, pendingWrites, commit } = planChanges(ctx.homeDir)
+  const results = targets.map((t) => uninstallTarget(t, { ...ctx, pendingWrites }))
+  commit()
+  if (existing && existing.targets.some((t) => targets.includes(t))) {
     const remaining = existing.targets.filter((t) => !targets.includes(t))
     writeBridgeConfig(
       { ...existing, targets: remaining, updatedAt: new Date().toISOString() },

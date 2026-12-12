@@ -34,23 +34,18 @@ export async function mergeSessionMemoryTools(
   if (!coordinator) {
     return baseTools
   }
-  return coordinator.resolveSessionMemoryTools(
-    { ...record, lineageRootId: record.forkedFrom?.sessionId },
-    launchDirectory,
-    baseTools,
-    {
-      ...(options.relays && record.sessionId
-        ? {
-            keepFor: {
-              chatKey: record.sessionId,
-              cwd: launchDirectory,
-              ...(options.spawnToken ? { spawnToken: options.spawnToken } : {})
-            }
+  return coordinator.resolveSessionMemoryTools(record, launchDirectory, baseTools, {
+    ...(options.relays && record.sessionId
+      ? {
+          keepFor: {
+            chatKey: record.sessionId,
+            cwd: launchDirectory,
+            ...(options.spawnToken ? { spawnToken: options.spawnToken } : {})
           }
-        : {}),
-      ...(options.sessionRole ? { sessionRole: options.sessionRole } : {})
-    }
-  )
+        }
+      : {}),
+    ...(options.sessionRole ? { sessionRole: options.sessionRole } : {})
+  })
 }
 
 export function buildMemoryCoordinatorWiringHooks(
@@ -74,10 +69,6 @@ export function buildMemoryCoordinatorWiringHooks(
         sessionRole: sessionRoleOf(sessionId)
       }),
     resolveSessionMemoryGuard: (record, launchDirectory) =>
-      coordinator.resolveDshMemoryGuard(
-        { ...record, lineageRootId: record.forkedFrom?.sessionId },
-        launchDirectory,
-        sessionRoleOf(record.sessionId)
-      )
+      coordinator.resolveDshMemoryGuard(record, launchDirectory, sessionRoleOf(record.sessionId))
   }
 }

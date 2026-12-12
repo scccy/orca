@@ -12,7 +12,8 @@ import {
   isRecord,
   mergeTaggedArrayEntry,
   readJsonObject,
-  stripTaggedArrayEntry,
+  optionalObject,
+  removeManagedHooks,
   writeJsonObject
 } from './managed-blocks'
 import {
@@ -24,6 +25,7 @@ import {
 } from './types'
 
 export type TargetContext = {
+  pendingWrites?: Map<string, string>
   homeDir: string
   dshHomeDir: string
   bridgeCommand: string
@@ -106,6 +108,19 @@ function buildMcpEntry(ctx: TargetContext, target: MemoryCliTarget): Record<stri
   }
 }
 
+function isBridgeServer(server: unknown, target: MemoryCliTarget): boolean {
+  return (
+    isRecord(server) &&
+    Array.isArray(server.args) &&
+    server.args[0] === 'memory' &&
+    server.args[1] === 'bridge-mcp' &&
+    server.args[2] === '--target' &&
+    server.args[3] === target &&
+    server.args[4] === '--marker' &&
+    server.args[5] === ORCA_MEMORY_BRIDGE_MARKER
+  )
+}
+
 function installJsonTarget(spec: JsonHooksTargetSpec, ctx: TargetContext): TargetInstallResult {
   const hooksFile = spec.hooksPath(ctx)
   const mcpFile = spec.mcpPath(ctx)
@@ -114,7 +129,7 @@ function installJsonTarget(spec: JsonHooksTargetSpec, ctx: TargetContext): Targe
     hooksCfg.version = spec.extraVersion
   }
   if (spec.style === 'nested' || spec.target === 'cursor') {
-    const hooksObj = isRecord(hooksCfg.hooks) ? hooksCfg.hooks : {}
+    const hooksObj = optionalObject(hooksCfg.hooks, hooksFile)
     for (const ev of spec.events) {
       hooksObj[ev.name] = mergeTaggedArrayEntry(
         hooksObj[ev.name],
@@ -132,13 +147,19 @@ function installJsonTarget(spec: JsonHooksTargetSpec, ctx: TargetContext): Targe
       )
     }
   }
-  const hooksChanged = writeJsonObject(hooksFile, hooksCfg)
 
   const mcpCfg = readJsonObject(mcpFile)
-  const servers = isRecord(mcpCfg.mcpServers) ? { ...mcpCfg.mcpServers } : {}
+  const servers = optionalObject(mcpCfg.mcpServers, mcpFile)
+  if (
+    Object.hasOwn(servers, ORCA_MEMORY_BRIDGE_MARKER) &&
+    !isBridgeServer(servers[ORCA_MEMORY_BRIDGE_MARKER], spec.target)
+  ) {
+    throw new Error(`Conflicting MCP server in ${mcpFile}; refusing to overwrite`)
+  }
   servers[ORCA_MEMORY_BRIDGE_MARKER] = buildMcpEntry(ctx, spec.target)
   mcpCfg.mcpServers = servers
-  const mcpChanged = writeJsonObject(mcpFile, mcpCfg)
+  const hooksChanged = writeJsonObject(hooksFile, hooksCfg, ctx.pendingWrites)
+  const mcpChanged = writeJsonObject(mcpFile, mcpCfg, ctx.pendingWrites)
 
   return {
     target: spec.target,
@@ -156,51 +177,27 @@ function uninstallJsonTarget(spec: JsonHooksTargetSpec, ctx: TargetContext): Tar
   let changed = false
   const touched: string[] = []
 
-  if (existsSync(hooksFile)) {
-    const cfg = readJsonObject(hooksFile)
-    if (spec.style === 'nested' || spec.target === 'cursor') {
-      const hooksObj = isRecord(cfg.hooks) ? cfg.hooks : undefined
-      if (hooksObj) {
-        for (const ev of spec.events) {
-          const kept = stripTaggedArrayEntry(hooksObj[ev.name], ORCA_MEMORY_BRIDGE_MARKER)
-          if (kept.length > 0) {
-            hooksObj[ev.name] = kept
-          } else {
-            delete hooksObj[ev.name]
-          }
-        }
-        if (Object.keys(hooksObj).length === 0) {
-          delete cfg.hooks
-        }
-      }
-    } else {
-      for (const ev of spec.events) {
-        const kept = stripTaggedArrayEntry(cfg[ev.name], ORCA_MEMORY_BRIDGE_MARKER)
-        if (kept.length > 0) {
-          cfg[ev.name] = kept
-        } else {
-          delete cfg[ev.name]
-        }
-      }
-    }
-    if (writeJsonObject(hooksFile, cfg)) {
-      changed = true
-      touched.push(hooksFile)
-    }
+  const mcpCfg = readJsonObject(mcpFile)
+  const servers = optionalObject(mcpCfg.mcpServers, mcpFile)
+  const cfg = readJsonObject(hooksFile)
+  const removed = removeManagedHooks(
+    cfg,
+    spec.style === 'nested' || spec.target === 'cursor',
+    spec.events.map((ev) => ev.name),
+    ORCA_MEMORY_BRIDGE_MARKER
+  )
+  if (removed && writeJsonObject(hooksFile, cfg, ctx.pendingWrites)) {
+    changed = true
+    touched.push(hooksFile)
   }
-
-  if (existsSync(mcpFile)) {
-    const mcpCfg = readJsonObject(mcpFile)
-    const servers = isRecord(mcpCfg.mcpServers) ? mcpCfg.mcpServers : undefined
-    if (servers && Object.hasOwn(servers, ORCA_MEMORY_BRIDGE_MARKER)) {
-      delete servers[ORCA_MEMORY_BRIDGE_MARKER]
-      if (Object.keys(servers).length === 0) {
-        delete mcpCfg.mcpServers
-      }
-      if (writeJsonObject(mcpFile, mcpCfg)) {
-        changed = true
-        touched.push(mcpFile)
-      }
+  if (isBridgeServer(servers[ORCA_MEMORY_BRIDGE_MARKER], spec.target)) {
+    delete servers[ORCA_MEMORY_BRIDGE_MARKER]
+    if (Object.keys(servers).length === 0) {
+      delete mcpCfg.mcpServers
+    }
+    if (writeJsonObject(mcpFile, mcpCfg, ctx.pendingWrites)) {
+      changed = true
+      touched.push(mcpFile)
     }
   }
 

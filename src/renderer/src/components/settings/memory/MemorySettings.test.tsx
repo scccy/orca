@@ -289,7 +289,7 @@ describe('BotMemoryConfigEditor decoupled switches, capabilities, and empty stat
       return {}
     })
 
-    const update = vi.fn(async () => null)
+    const update = vi.fn(async () => makeBot())
     const bot = makeBot({
       externalMemory: {
         on: true,

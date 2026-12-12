@@ -129,6 +129,7 @@ async function admitBotRequestMail(
           enabled: runtime.bots.enabled(),
           target: bot,
           senderBotId: acting.bot?.id ?? null,
+          fromPairedBot: Boolean(args.pairedSender?.botName),
           toOtherChat: landsInOtherChat,
           type: params.type,
           fromWorker: acting.worker !== undefined,

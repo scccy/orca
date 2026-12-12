@@ -25,7 +25,7 @@ import {
 } from '@/runtime/memory-providers/memory-providers-client'
 import { getRuntimeTargetHostId } from '@/runtime/rpc/targets/runtime-client-target'
 import { SettingsGroup } from '../section-layout/SettingsGroup'
-import { runWithFinally } from './memory-provider-presentation'
+import type { Repo } from '../../../../../shared/repository/repo-types'
 
 type MemoryProjectKbsSectionProps = {
   target: RuntimeClientTarget
@@ -48,59 +48,53 @@ export function MemoryProjectKbsSection({
   target,
   providers
 }: MemoryProjectKbsSectionProps): React.JSX.Element {
-  const t = useTranslate()
-  const hostId = getRuntimeTargetHostId(target)
-  const allRepos = useAppStore((state) => state.repos)
-  const scopedRepos = allRepos.filter((repo) => getRepoExecutionHostId(repo) === hostId)
-
   const kbProviders = providers.filter(
     (item) => item.enabled && item.descriptor.capabilities.sharedKnowledgeBase
   )
   const [pickedProviderId, setPickedProviderId] = useState<string>('')
   const activeProvider =
     kbProviders.find((item) => item.descriptor.id === pickedProviderId) ?? kbProviders[0] ?? null
-  const activeProviderId = activeProvider?.descriptor.id ?? null
+  const activeProviderId = activeProvider?.descriptor.id
+  return (
+    <ProviderProjectKbs
+      key={JSON.stringify([getRuntimeTargetHostId(target), activeProviderId])}
+      target={target}
+      providers={kbProviders}
+      activeProviderId={activeProviderId}
+      onPick={setPickedProviderId}
+    />
+  )
+}
+
+function ProviderProjectKbs({
+  target,
+  providers: kbProviders,
+  activeProviderId,
+  onPick
+}: MemoryProjectKbsSectionProps & {
+  activeProviderId: string | undefined
+  onPick: (id: string) => void
+}): React.JSX.Element {
+  const t = useTranslate()
+  const hostId = getRuntimeTargetHostId(target)
+  const allRepos = useAppStore((state) => state.repos)
+  const scopedRepos = allRepos.filter((repo) => getRepoExecutionHostId(repo) === hostId)
 
   const [kbs, setKbs] = useState<SharedKnowledgeProjectKbInfo[]>([])
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [syncingKey, setSyncingKey] = useState<string | null>(null)
-  const [selectedRepoId, setSelectedRepoId] = useState<string>('')
-  const [customProjectKey, setCustomProjectKey] = useState('')
-  const [buildingNew, setBuildingNew] = useState(false)
-
-  const effectiveRepo =
-    scopedRepos.find((repo) => repo.id === selectedRepoId) ?? scopedRepos[0] ?? null
-
-  const loadKbs = async (): Promise<void> => {
-    if (!activeProviderId) {
-      setKbs([])
-      setError(null)
-      return
-    }
+  const [revision, setRevision] = useState(0)
+  const refresh = (): void => {
     setLoading(true)
-    const result = await fetchProjectKbs(target, activeProviderId)
-    setLoading(false)
-    if (result.ok) {
-      setKbs(result.kbs)
-      setError(null)
-    } else {
-      setError(result.error)
-    }
+    setRevision((value) => value + 1)
   }
 
   useEffect(() => {
+    if (!activeProviderId) {
+      return
+    }
     let canceled = false
-    const run = async (): Promise<void> => {
-      if (!activeProviderId) {
-        if (!canceled) {
-          setKbs([])
-          setError(null)
-          setLoading(false)
-        }
-        return
-      }
-      const result = await fetchProjectKbs(target, activeProviderId)
+    void fetchProjectKbs(target, activeProviderId).then((result) => {
       if (canceled) {
         return
       }
@@ -111,86 +105,11 @@ export function MemoryProjectKbsSection({
       } else {
         setError(result.error)
       }
-    }
-    void run()
+    })
     return () => {
       canceled = true
     }
-  }, [activeProviderId, target])
-
-  const handleSyncExisting = async (kb: SharedKnowledgeProjectKbInfo): Promise<void> => {
-    if (!activeProviderId) {
-      return
-    }
-    const matchingRepo = scopedRepos.find((repo) => repo.displayName === kb.name)
-    setSyncingKey(kb.projectKey)
-    await runWithFinally(
-      async () => {
-        try {
-          const res = await syncMemoryProjectKb(target, {
-            providerId: activeProviderId,
-            projectKey: kb.projectKey,
-            projectName: kb.name,
-            ...(matchingRepo ? { directory: matchingRepo.path } : {})
-          })
-          await loadKbs()
-          toast.success(
-            t('settings.memory.kbSyncedToast', 'Synced {{projectKey}} ({{count}} docs ingested).', {
-              projectKey: res.projectKey,
-              count: res.ingestedCount
-            })
-          )
-        } catch (err) {
-          toast.error(err instanceof Error ? err.message : String(err))
-        }
-      },
-      () => setSyncingKey(null)
-    )
-  }
-
-  const handleBuildOrSyncProject = async (): Promise<void> => {
-    if (!activeProviderId) {
-      return
-    }
-    const trimmedKey = customProjectKey.trim()
-    if (!effectiveRepo && !trimmedKey) {
-      return
-    }
-    setBuildingNew(true)
-    await runWithFinally(
-      async () => {
-        try {
-          const res = await syncMemoryProjectKb(target, {
-            providerId: activeProviderId,
-            ...(effectiveRepo
-              ? { directory: effectiveRepo.path, projectName: effectiveRepo.displayName }
-              : {}),
-            ...(trimmedKey ? { projectKey: trimmedKey } : {})
-          })
-          setCustomProjectKey('')
-          await loadKbs()
-          toast.success(
-            res.created
-              ? t('settings.memory.kbCreatedToast', 'Created KB {{projectKey}} ({{count}} docs).', {
-                  projectKey: res.projectKey,
-                  count: res.ingestedCount
-                })
-              : t(
-                  'settings.memory.kbSyncedToast',
-                  'Synced {{projectKey}} ({{count}} docs ingested).',
-                  {
-                    projectKey: res.projectKey,
-                    count: res.ingestedCount
-                  }
-                )
-          )
-        } catch (err) {
-          toast.error(err instanceof Error ? err.message : String(err))
-        }
-      },
-      () => setBuildingNew(false)
-    )
-  }
+  }, [activeProviderId, target, revision])
 
   return (
     <SettingsGroup
@@ -201,14 +120,14 @@ export function MemoryProjectKbsSection({
       )}
       action={
         activeProviderId ? (
-          <Button variant="ghost" size="xs" onClick={() => void loadKbs()} disabled={loading}>
+          <Button variant="ghost" size="xs" onClick={refresh} disabled={loading}>
             <RefreshCw className={loading ? 'size-3.5 animate-spin' : 'size-3.5'} />
             {t('settings.memory.refresh', 'Refresh')}
           </Button>
         ) : undefined
       }
     >
-      {!activeProvider ? (
+      {!activeProviderId ? (
         <div className="py-4 text-xs text-muted-foreground">
           {t(
             'settings.memory.noSharedKbProvider',
@@ -222,7 +141,7 @@ export function MemoryProjectKbsSection({
               <span className="text-xs text-muted-foreground">
                 {t('settings.memory.kbProviderLabel', 'Knowledge base provider')}
               </span>
-              <Select value={activeProvider.descriptor.id} onValueChange={setPickedProviderId}>
+              <Select value={activeProviderId} onValueChange={onPick}>
                 <SelectTrigger size="sm" className="w-56">
                   <SelectValue />
                 </SelectTrigger>
@@ -238,51 +157,12 @@ export function MemoryProjectKbsSection({
           ) : null}
 
           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/20 p-2.5">
-            {scopedRepos.length > 0 ? (
-              <Select
-                value={effectiveRepo?.id ?? ''}
-                onValueChange={(value) => setSelectedRepoId(value)}
-              >
-                <SelectTrigger size="sm" className="w-56">
-                  <SelectValue
-                    placeholder={t('settings.memory.selectProjectRepo', 'Select project…')}
-                  />
-                </SelectTrigger>
-                <SelectContent>
-                  {scopedRepos.map((repo) => (
-                    <SelectItem key={repo.id} value={repo.id}>
-                      {repo.displayName}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            ) : null}
-            <Input
-              type="text"
-              variant="code"
-              density="compact"
-              value={customProjectKey}
-              placeholder={t(
-                'settings.memory.optionalProjectKeyPlaceholder',
-                'Optional projectKey override'
-              )}
-              onChange={(event) => setCustomProjectKey(event.target.value)}
-              className="min-w-44 flex-1"
+            <ProjectKbSync
+              target={target}
+              providerId={activeProviderId}
+              repos={scopedRepos}
+              onSynced={refresh}
             />
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              disabled={buildingNew || (!effectiveRepo && !customProjectKey.trim())}
-              onClick={() => void handleBuildOrSyncProject()}
-            >
-              {buildingNew ? (
-                <Loader2 className="size-3.5 animate-spin" />
-              ) : (
-                <FolderSync className="size-3.5" />
-              )}
-              {t('settings.memory.buildOrSyncKb', 'Build / Sync KB')}
-            </Button>
           </div>
 
           {loading && kbs.length === 0 ? (
@@ -346,20 +226,13 @@ export function MemoryProjectKbsSection({
                       ) : null}
                     </div>
                   </div>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    disabled={syncingKey === kb.projectKey}
-                    onClick={() => void handleSyncExisting(kb)}
-                  >
-                    {syncingKey === kb.projectKey ? (
-                      <Loader2 className="size-3 animate-spin" />
-                    ) : (
-                      <RefreshCw className="size-3" />
-                    )}
-                    {t('settings.memory.incrementalSync', 'Incremental sync')}
-                  </Button>
+                  <ProjectKbSync
+                    target={target}
+                    providerId={activeProviderId}
+                    repos={scopedRepos}
+                    kb={kb}
+                    onSynced={refresh}
+                  />
                 </div>
               ))}
             </div>
@@ -367,5 +240,119 @@ export function MemoryProjectKbsSection({
         </div>
       )}
     </SettingsGroup>
+  )
+}
+
+function ProjectKbSync({
+  target,
+  providerId,
+  repos,
+  kb,
+  onSynced
+}: {
+  target: RuntimeClientTarget
+  providerId: string
+  repos: readonly Repo[]
+  kb?: SharedKnowledgeProjectKbInfo
+  onSynced: () => void
+}): React.JSX.Element {
+  const t = useTranslate()
+  const [source, setSource] = useState('')
+  const [customProjectKey, setCustomProjectKey] = useState('')
+  const [syncing, setSyncing] = useState(false)
+  // Only the host can derive project keys from git common dirs. Never infer a source from a KB name.
+  const sourceKey = (repo: Repo): string => JSON.stringify([repo.id, repo.path])
+  const selected = repos.find((repo) => sourceKey(repo) === source)
+
+  const sync = async (): Promise<void> => {
+    if (!selected || syncing) {
+      return
+    }
+    const projectKey = kb?.projectKey ?? customProjectKey.trim()
+    setSyncing(true)
+    try {
+      const res = await syncMemoryProjectKb(target, {
+        providerId,
+        directory: selected.path,
+        projectName: kb?.name ?? selected.displayName,
+        ...(projectKey ? { projectKey } : {})
+      })
+      setCustomProjectKey('')
+      onSynced()
+      toast.success(
+        res.created
+          ? t('settings.memory.kbCreatedToast', 'Created KB {{projectKey}} ({{count}} docs).', {
+              projectKey: res.projectKey,
+              count: res.ingestedCount
+            })
+          : t('settings.memory.kbSyncedToast', 'Synced {{projectKey}} ({{count}} docs ingested).', {
+              projectKey: res.projectKey,
+              count: res.ingestedCount
+            })
+      )
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSyncing(false)
+    }
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Select
+        value={selected ? source : ''}
+        onValueChange={setSource}
+        disabled={syncing || repos.length === 0}
+      >
+        <SelectTrigger
+          size="sm"
+          className="w-56"
+          title={selected?.path}
+          aria-label={t('settings.memory.selectProjectRepo', 'Select project…')}
+        >
+          <SelectValue placeholder={t('settings.memory.selectProjectRepo', 'Select project…')} />
+        </SelectTrigger>
+        <SelectContent>
+          {repos.map((repo) => (
+            <SelectItem key={repo.id} value={sourceKey(repo)}>
+              {repo.displayName} · {repo.path}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {!kb ? (
+        <Input
+          type="text"
+          variant="code"
+          density="compact"
+          disabled={syncing}
+          value={customProjectKey}
+          placeholder={t(
+            'settings.memory.optionalProjectKeyPlaceholder',
+            'Optional projectKey override'
+          )}
+          onChange={(event) => setCustomProjectKey(event.target.value)}
+          className="min-w-44 flex-1"
+        />
+      ) : null}
+      <Button
+        type="button"
+        size={kb ? 'xs' : 'sm'}
+        variant={kb ? 'outline' : 'secondary'}
+        disabled={syncing || !selected}
+        onClick={() => void sync()}
+      >
+        {syncing ? (
+          <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />
+        ) : kb ? (
+          <RefreshCw className="size-3" />
+        ) : (
+          <FolderSync className="size-3.5" />
+        )}
+        {kb
+          ? t('settings.memory.incrementalSync', 'Incremental sync')
+          : t('settings.memory.buildOrSyncKb', 'Build / Sync KB')}
+      </Button>
+    </div>
   )
 }

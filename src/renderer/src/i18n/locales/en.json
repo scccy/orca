@@ -3224,6 +3224,7 @@
     },
     "memory": {
       "botConfigSaved": "Bot memory configuration saved.",
+      "botConfigSaveFailed": "Could not save bot memory configuration.",
       "botKeyRotated": "Bot key rotated and saved to Keychain.",
       "botKeyProvisioned": "Bot key provisioned and saved to Keychain.",
       "botSwitchesTitle": "Memory layers",
@@ -33308,6 +33309,13 @@
       "personHomeDetail": "{{name}}’s Home: their main chat with this agent.",
       "homeBanner": "Open {{name}}'s page",
       "homeTitle": "Home"
+    },
+    "peerAccess": {
+      "title": "Bot collaboration",
+      "limit": "Allow only selected bots",
+      "detail": "Applies to incoming messages from other bots. With no selection, no other bot can ask. People are not affected.",
+      "empty": "No other bots are available on this computer.",
+      "save": "Save"
     },
     "settingsView": {
       "pathCopied": "Path copied",
