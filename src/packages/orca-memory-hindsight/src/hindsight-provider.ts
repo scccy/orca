@@ -1,6 +1,10 @@
 import { BotToolRelayScopeGuard } from './bot-key-relay.js'
 import { HindsightHttpClient } from './hindsight-client.js'
-import { HindsightTurnOutbox, type HindsightAfterTurnInput } from './hindsight-turn-outbox.js'
+import {
+  HindsightTurnOutbox,
+  type HindsightAfterTurnInput,
+  type HindsightOutboxStorage
+} from './hindsight-turn-outbox.js'
 import { HINDSIGHT_CAPABILITIES, HINDSIGHT_PROVIDER_DESCRIPTOR } from './hindsight-descriptor.js'
 import type {
   HindsightAdminConfig,
@@ -49,6 +53,8 @@ export type HindsightProviderOptions = {
   botConfig?: HindsightBotConfig
   relayGuard?: BotToolRelayScopeGuard
   fetchImpl?: typeof fetch
+  outboxStorage?: HindsightOutboxStorage
+  outboxFilePath?: string
 }
 
 export class HindsightMemoryProvider implements MemoryProvider {
@@ -61,7 +67,7 @@ export class HindsightMemoryProvider implements MemoryProvider {
   private readonly defaultReflectTimeoutMs: number
   private readonly botConfig: HindsightBotConfig
   private readonly fetchImpl?: typeof fetch
-  private readonly outbox = new HindsightTurnOutbox()
+  private readonly outbox: HindsightTurnOutbox
   private degradedState: { degraded: boolean; reason?: string } = { degraded: false }
 
   constructor(options: HindsightProviderOptions) {
@@ -69,6 +75,10 @@ export class HindsightMemoryProvider implements MemoryProvider {
     this.defaultReflectTimeoutMs = parseTimeoutMs(options.adminConfig.reflectTimeoutMs, 5000)
     this.botConfig = options.botConfig ?? {}
     this.fetchImpl = options.fetchImpl
+    this.outbox = new HindsightTurnOutbox({
+      storage: options.outboxStorage,
+      filePath: options.outboxFilePath
+    })
     this.relayGuard = options.relayGuard ?? new BotToolRelayScopeGuard()
     const botKey = this.botConfig.botKey
 
@@ -181,6 +191,15 @@ export class HindsightMemoryProvider implements MemoryProvider {
     const bankId = botMemoryBankId(input.ctx.botId)
     const botKey = this.assertScopeAccess(bankId, 'write', input.auth)
     await this.outbox.stageAndFlush(this.clientForCall(input.auth, botKey), bankId, input)
+  }
+
+  async flushOutbox(input: {
+    ctx: Pick<MemoryScopeContext, 'botId'>
+    auth?: MemoryProviderResolvedAuth
+  }): Promise<void> {
+    const bankId = botMemoryBankId(input.ctx.botId)
+    const botKey = this.assertScopeAccess(bankId, 'write', input.auth)
+    await this.outbox.flushPending(this.clientForCall(input.auth, botKey), bankId, input.ctx.botId)
   }
 
   async recall(

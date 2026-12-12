@@ -154,4 +154,21 @@ export class LocalSessionStagingBuffer {
   pendingCount(ctx: Pick<MemoryScopeContext, 'botId' | 'sessionId'>): number {
     return (this.buffers.get(this.key(ctx)) ?? []).length
   }
+
+  exportSnapshot(): { key: string; messages: MemoryTurnMessage[] }[] {
+    return [...this.buffers.entries()]
+      .filter(([, messages]) => messages.length > 0)
+      .map(([key, messages]) => ({ key, messages: [...messages] }))
+  }
+
+  restoreSnapshot(
+    entries: readonly { key: string; messages: readonly MemoryTurnMessage[] }[]
+  ): void {
+    for (const entry of entries) {
+      if (entry.key && entry.messages.length > 0) {
+        const existing = this.buffers.get(entry.key) ?? []
+        this.buffers.set(entry.key, [...entry.messages, ...existing])
+      }
+    }
+  }
 }

@@ -86,7 +86,8 @@ async function loadBotConfig(
 }
 
 export async function createProviderFromHost(
-  orca: Pick<PluginWorkerOrcaApi, 'settings' | 'secrets'>
+  orca: Pick<PluginWorkerOrcaApi, 'settings' | 'secrets'> &
+    Partial<Pick<PluginWorkerOrcaApi, 'storage'>>
 ): Promise<HindsightMemoryProvider> {
   const [adminConfig, botConfig, relaySecret] = await Promise.all([
     loadAdminConfig(orca),
@@ -96,7 +97,8 @@ export async function createProviderFromHost(
   return new HindsightMemoryProvider({
     adminConfig,
     botConfig,
-    relayGuard: new BotToolRelayScopeGuard(relaySecret)
+    relayGuard: new BotToolRelayScopeGuard(relaySecret),
+    ...(orca.storage ? { outboxStorage: orca.storage } : {})
   })
 }
 

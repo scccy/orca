@@ -11,6 +11,21 @@ import { SettingsControlsOffContext, SettingsInsetGroup, SettingsInsetRow } from
 
 type Update = (updates: BotUpdateParams['updates']) => Promise<Bot | null>
 
+async function savePeerAccess(
+  update: Update,
+  allowedPeerBotIds: string[] | null,
+  onSaved: () => void,
+  onDone: () => void
+): Promise<void> {
+  try {
+    if (await update({ allowedPeerBotIds })) {
+      onSaved()
+    }
+  } finally {
+    onDone()
+  }
+}
+
 export function BotPeerAccessSection({
   bot,
   update
@@ -40,13 +55,12 @@ export function BotPeerAccessSection({
       return
     }
     setSaving(true)
-    try {
-      if (await update({ allowedPeerBotIds: draft.limited ? draft.ids : null })) {
-        setDraft(null)
-      }
-    } finally {
-      setSaving(false)
-    }
+    await savePeerAccess(
+      update,
+      draft.limited ? draft.ids : null,
+      () => setDraft(null),
+      () => setSaving(false)
+    )
   }
 
   const disabled = controlsOff || saving

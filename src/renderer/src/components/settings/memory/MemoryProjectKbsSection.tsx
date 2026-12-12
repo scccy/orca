@@ -44,6 +44,20 @@ async function fetchProjectKbs(
   }
 }
 
+async function runProjectKbSync(
+  target: RuntimeClientTarget,
+  params: { providerId: string; directory: string; projectName: string; projectKey?: string }
+): Promise<
+  { ok: true; res: Awaited<ReturnType<typeof syncMemoryProjectKb>> } | { ok: false; error: string }
+> {
+  try {
+    const res = await syncMemoryProjectKb(target, params)
+    return { ok: true, res }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+  }
+}
+
 export function MemoryProjectKbsSection({
   target,
   providers
@@ -270,31 +284,31 @@ function ProjectKbSync({
     }
     const projectKey = kb?.projectKey ?? customProjectKey.trim()
     setSyncing(true)
-    try {
-      const res = await syncMemoryProjectKb(target, {
-        providerId,
-        directory: selected.path,
-        projectName: kb?.name ?? selected.displayName,
-        ...(projectKey ? { projectKey } : {})
-      })
-      setCustomProjectKey('')
-      onSynced()
-      toast.success(
-        res.created
-          ? t('settings.memory.kbCreatedToast', 'Created KB {{projectKey}} ({{count}} docs).', {
-              projectKey: res.projectKey,
-              count: res.ingestedCount
-            })
-          : t('settings.memory.kbSyncedToast', 'Synced {{projectKey}} ({{count}} docs ingested).', {
-              projectKey: res.projectKey,
-              count: res.ingestedCount
-            })
-      )
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err))
-    } finally {
-      setSyncing(false)
+    const outcome = await runProjectKbSync(target, {
+      providerId,
+      directory: selected.path,
+      projectName: kb?.name ?? selected.displayName,
+      ...(projectKey ? { projectKey } : {})
+    })
+    setSyncing(false)
+    if (!outcome.ok) {
+      toast.error(outcome.error)
+      return
     }
+    const { res } = outcome
+    setCustomProjectKey('')
+    onSynced()
+    toast.success(
+      res.created
+        ? t('settings.memory.kbCreatedToast', 'Created KB {{projectKey}} ({{count}} docs).', {
+            projectKey: res.projectKey,
+            count: res.ingestedCount
+          })
+        : t('settings.memory.kbSyncedToast', 'Synced {{projectKey}} ({{count}} docs ingested).', {
+            projectKey: res.projectKey,
+            count: res.ingestedCount
+          })
+    )
   }
 
   return (
