@@ -30,7 +30,7 @@ import {
 } from '@/runtime/memory-providers/memory-providers-client'
 import { useMemoryProviders } from '@/runtime/memory-providers/use-memory-providers'
 import { SettingsGroup } from '../section-layout/SettingsGroup'
-import { autoInjectModeLabel } from './memory-provider-presentation'
+import { autoInjectModeLabel, runWithFinally } from './memory-provider-presentation'
 import { MemoryProviderSchemaForm } from './MemoryProviderSchemaForm'
 import { BotMemoryScopeGrid } from './BotMemoryScopeGrid'
 import { BotMemoryRecallTest } from './BotMemoryRecallTest'
@@ -154,24 +154,27 @@ export function BotMemoryConfigEditor({
     }
     setProvisioning(true)
     setProvisionError(null)
-    try {
-      await provisionBotMemoryKey(target, {
-        botId: bot.id,
-        providerId: selectedProvider.descriptor.id,
-        rotate
-      })
-      await Promise.all([refresh(), refreshBotHost(bot.hostId)])
-      setScopeRefreshToken((token) => token + 1)
-      toast.success(
-        rotate
-          ? t('settings.memory.botKeyRotated', 'Bot key rotated and saved to Keychain.')
-          : t('settings.memory.botKeyProvisioned', 'Bot key provisioned and saved to Keychain.')
-      )
-    } catch (err) {
-      setProvisionError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setProvisioning(false)
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await provisionBotMemoryKey(target, {
+            botId: bot.id,
+            providerId: selectedProvider.descriptor.id,
+            rotate
+          })
+          await Promise.all([refresh(), refreshBotHost(bot.hostId)])
+          setScopeRefreshToken((token) => token + 1)
+          toast.success(
+            rotate
+              ? t('settings.memory.botKeyRotated', 'Bot key rotated and saved to Keychain.')
+              : t('settings.memory.botKeyProvisioned', 'Bot key provisioned and saved to Keychain.')
+          )
+        } catch (err) {
+          setProvisionError(err instanceof Error ? err.message : String(err))
+        }
+      },
+      () => setProvisioning(false)
+    )
   }
 
   const botHasAnySecretConfigured = Boolean(

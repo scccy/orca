@@ -11,6 +11,14 @@ export type MemoryProvidersLoadState = {
   refresh: () => Promise<void>
 }
 
+async function runWithFinally(task: () => Promise<void>, onFinally: () => void): Promise<void> {
+  try {
+    await task()
+  } finally {
+    onFinally()
+  }
+}
+
 export function useMemoryProviders(
   target: RuntimeClientTarget,
   botId?: string
@@ -22,35 +30,43 @@ export function useMemoryProviders(
 
   const refresh = useCallback(async () => {
     setLoading(true)
-    try {
-      const list = await listMemoryProviders(target, botId)
-      setProviders(list)
-      setError(null)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setLoading(false)
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          const list = await listMemoryProviders(target, botId)
+          setProviders(list)
+          setError(null)
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        }
+      },
+      () => setLoading(false)
+    )
   }, [botId, target])
 
   useEffect(() => {
     let canceled = false
     const load = async (): Promise<void> => {
-      try {
-        const list = await listMemoryProviders(target, botId)
-        if (!canceled) {
-          setProviders(list)
-          setError(null)
+      await runWithFinally(
+        async () => {
+          try {
+            const list = await listMemoryProviders(target, botId)
+            if (!canceled) {
+              setProviders(list)
+              setError(null)
+            }
+          } catch (err) {
+            if (!canceled) {
+              setError(err instanceof Error ? err.message : String(err))
+            }
+          }
+        },
+        () => {
+          if (!canceled) {
+            setLoading(false)
+          }
         }
-      } catch (err) {
-        if (!canceled) {
-          setError(err instanceof Error ? err.message : String(err))
-        }
-      } finally {
-        if (!canceled) {
-          setLoading(false)
-        }
-      }
+      )
     }
     void load()
     const unsubscribe = onMemoryProvidersChanged(() => {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { BookOpen, FolderSync, Loader2, RefreshCw } from 'lucide-react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
@@ -25,10 +25,23 @@ import {
 } from '@/runtime/memory-providers/memory-providers-client'
 import { getRuntimeTargetHostId } from '@/runtime/rpc/targets/runtime-client-target'
 import { SettingsGroup } from '../section-layout/SettingsGroup'
+import { runWithFinally } from './memory-provider-presentation'
 
 type MemoryProjectKbsSectionProps = {
   target: RuntimeClientTarget
   providers: readonly PublicMemoryProviderInfo[]
+}
+
+async function fetchProjectKbs(
+  target: RuntimeClientTarget,
+  providerId: string
+): Promise<{ ok: true; kbs: SharedKnowledgeProjectKbInfo[] } | { ok: false; error: string }> {
+  try {
+    const response = await listMemoryProjectKbs(target, { providerId })
+    return { ok: true, kbs: response.kbs }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+  }
 }
 
 export function MemoryProjectKbsSection({
@@ -38,7 +51,7 @@ export function MemoryProjectKbsSection({
   const t = useTranslate()
   const hostId = getRuntimeTargetHostId(target)
   const allRepos = useAppStore((state) => state.repos)
-  const hostRepos = allRepos.filter((repo) => getRepoExecutionHostId(repo) === hostId)
+  const scopedRepos = allRepos.filter((repo) => getRepoExecutionHostId(repo) === hostId)
 
   const kbProviders = providers.filter(
     (item) => item.enabled && item.descriptor.capabilities.sharedKnowledgeBase
@@ -56,55 +69,83 @@ export function MemoryProjectKbsSection({
   const [customProjectKey, setCustomProjectKey] = useState('')
   const [buildingNew, setBuildingNew] = useState(false)
 
-  const effectiveRepo = hostRepos.find((repo) => repo.id === selectedRepoId) ?? hostRepos[0] ?? null
+  const effectiveRepo =
+    scopedRepos.find((repo) => repo.id === selectedRepoId) ?? scopedRepos[0] ?? null
 
-  const loadKbs = useCallback(async () => {
+  const loadKbs = async (): Promise<void> => {
     if (!activeProviderId) {
       setKbs([])
       setError(null)
       return
     }
     setLoading(true)
-    try {
-      const response = await listMemoryProjectKbs(target, { providerId: activeProviderId })
-      setKbs(response.kbs)
+    const result = await fetchProjectKbs(target, activeProviderId)
+    setLoading(false)
+    if (result.ok) {
+      setKbs(result.kbs)
       setError(null)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setLoading(false)
+    } else {
+      setError(result.error)
     }
-  }, [activeProviderId, target])
+  }
 
   useEffect(() => {
-    void loadKbs()
-  }, [loadKbs])
+    let canceled = false
+    const run = async (): Promise<void> => {
+      if (!activeProviderId) {
+        if (!canceled) {
+          setKbs([])
+          setError(null)
+          setLoading(false)
+        }
+        return
+      }
+      const result = await fetchProjectKbs(target, activeProviderId)
+      if (canceled) {
+        return
+      }
+      setLoading(false)
+      if (result.ok) {
+        setKbs(result.kbs)
+        setError(null)
+      } else {
+        setError(result.error)
+      }
+    }
+    void run()
+    return () => {
+      canceled = true
+    }
+  }, [activeProviderId, target])
 
   const handleSyncExisting = async (kb: SharedKnowledgeProjectKbInfo): Promise<void> => {
     if (!activeProviderId) {
       return
     }
-    const matchingRepo = hostRepos.find((repo) => repo.displayName === kb.name)
+    const matchingRepo = scopedRepos.find((repo) => repo.displayName === kb.name)
     setSyncingKey(kb.projectKey)
-    try {
-      const res = await syncMemoryProjectKb(target, {
-        providerId: activeProviderId,
-        projectKey: kb.projectKey,
-        projectName: kb.name,
-        ...(matchingRepo ? { directory: matchingRepo.path } : {})
-      })
-      await loadKbs()
-      toast.success(
-        t('settings.memory.kbSyncedToast', 'Synced {{projectKey}} ({{count}} docs ingested).', {
-          projectKey: res.projectKey,
-          count: res.ingestedCount
-        })
-      )
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err))
-    } finally {
-      setSyncingKey(null)
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          const res = await syncMemoryProjectKb(target, {
+            providerId: activeProviderId,
+            projectKey: kb.projectKey,
+            projectName: kb.name,
+            ...(matchingRepo ? { directory: matchingRepo.path } : {})
+          })
+          await loadKbs()
+          toast.success(
+            t('settings.memory.kbSyncedToast', 'Synced {{projectKey}} ({{count}} docs ingested).', {
+              projectKey: res.projectKey,
+              count: res.ingestedCount
+            })
+          )
+        } catch (err) {
+          toast.error(err instanceof Error ? err.message : String(err))
+        }
+      },
+      () => setSyncingKey(null)
+    )
   }
 
   const handleBuildOrSyncProject = async (): Promise<void> => {
@@ -116,32 +157,39 @@ export function MemoryProjectKbsSection({
       return
     }
     setBuildingNew(true)
-    try {
-      const res = await syncMemoryProjectKb(target, {
-        providerId: activeProviderId,
-        ...(effectiveRepo
-          ? { directory: effectiveRepo.path, projectName: effectiveRepo.displayName }
-          : {}),
-        ...(trimmedKey ? { projectKey: trimmedKey } : {})
-      })
-      setCustomProjectKey('')
-      await loadKbs()
-      toast.success(
-        res.created
-          ? t('settings.memory.kbCreatedToast', 'Created KB {{projectKey}} ({{count}} docs).', {
-              projectKey: res.projectKey,
-              count: res.ingestedCount
-            })
-          : t('settings.memory.kbSyncedToast', 'Synced {{projectKey}} ({{count}} docs ingested).', {
-              projectKey: res.projectKey,
-              count: res.ingestedCount
-            })
-      )
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err))
-    } finally {
-      setBuildingNew(false)
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          const res = await syncMemoryProjectKb(target, {
+            providerId: activeProviderId,
+            ...(effectiveRepo
+              ? { directory: effectiveRepo.path, projectName: effectiveRepo.displayName }
+              : {}),
+            ...(trimmedKey ? { projectKey: trimmedKey } : {})
+          })
+          setCustomProjectKey('')
+          await loadKbs()
+          toast.success(
+            res.created
+              ? t('settings.memory.kbCreatedToast', 'Created KB {{projectKey}} ({{count}} docs).', {
+                  projectKey: res.projectKey,
+                  count: res.ingestedCount
+                })
+              : t(
+                  'settings.memory.kbSyncedToast',
+                  'Synced {{projectKey}} ({{count}} docs ingested).',
+                  {
+                    projectKey: res.projectKey,
+                    count: res.ingestedCount
+                  }
+                )
+          )
+        } catch (err) {
+          toast.error(err instanceof Error ? err.message : String(err))
+        }
+      },
+      () => setBuildingNew(false)
+    )
   }
 
   return (
@@ -190,7 +238,7 @@ export function MemoryProjectKbsSection({
           ) : null}
 
           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/20 p-2.5">
-            {hostRepos.length > 0 ? (
+            {scopedRepos.length > 0 ? (
               <Select
                 value={effectiveRepo?.id ?? ''}
                 onValueChange={(value) => setSelectedRepoId(value)}
@@ -201,7 +249,7 @@ export function MemoryProjectKbsSection({
                   />
                 </SelectTrigger>
                 <SelectContent>
-                  {hostRepos.map((repo) => (
+                  {scopedRepos.map((repo) => (
                     <SelectItem key={repo.id} value={repo.id}>
                       {repo.displayName}
                     </SelectItem>

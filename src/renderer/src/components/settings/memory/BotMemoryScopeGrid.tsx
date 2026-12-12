@@ -5,7 +5,7 @@ import { useTranslate } from '@/i18n/use-translate'
 import type { MemoryScopeBinding } from '../../../../../shared/memory-providers'
 import type { RuntimeClientTarget } from '../../../../../shared/remote-runtime/host-catalog/runtime-client-target'
 import { describeBotMemoryScopes } from '@/runtime/memory-providers/memory-providers-client'
-import { scopePermissionBadgeInfo } from './memory-provider-presentation'
+import { runWithFinally, scopePermissionBadgeInfo } from './memory-provider-presentation'
 
 type BotMemoryScopeGridProps = {
   target: RuntimeClientTarget
@@ -28,22 +28,27 @@ export function BotMemoryScopeGrid({
   useEffect(() => {
     let canceled = false
     const load = async (): Promise<void> => {
-      try {
-        const result = await describeBotMemoryScopes(target, { botId, providerId })
-        if (!canceled) {
-          setScopes(result.scopes)
-          setError(null)
+      await runWithFinally(
+        async () => {
+          try {
+            const result = await describeBotMemoryScopes(target, { botId, providerId })
+            if (!canceled) {
+              setScopes(result.scopes)
+              setError(null)
+            }
+          } catch (err) {
+            if (!canceled) {
+              setScopes([])
+              setError(err instanceof Error ? err.message : String(err))
+            }
+          }
+        },
+        () => {
+          if (!canceled) {
+            setLoading(false)
+          }
         }
-      } catch (err) {
-        if (!canceled) {
-          setScopes([])
-          setError(err instanceof Error ? err.message : String(err))
-        }
-      } finally {
-        if (!canceled) {
-          setLoading(false)
-        }
-      }
+      )
     }
     void load()
     return () => {

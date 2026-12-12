@@ -195,3 +195,14 @@ export function buildSchemaSavePayload(
 
   return { config: stripSecretConfigFields(config, schema), secrets }
 }
+
+export async function runWithFinally(
+  task: () => Promise<void>,
+  onFinally: () => void
+): Promise<void> {
+  try {
+    await task()
+  } finally {
+    onFinally()
+  }
+}

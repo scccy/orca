@@ -41,7 +41,8 @@ import { openPluginsSettings } from '../navigation/open-plugins-settings'
 import { SettingsGroup } from '../section-layout/SettingsGroup'
 import {
   listProviderCapabilityBadges,
-  providerStatusBadgeInfo
+  providerStatusBadgeInfo,
+  runWithFinally
 } from './memory-provider-presentation'
 import { MemoryProviderSchemaForm } from './MemoryProviderSchemaForm'
 
@@ -102,30 +103,36 @@ export function MemoryPluginsSection({
   const handleToggleEnabled = async (provider: PublicMemoryProviderInfo): Promise<void> => {
     const providerId = provider.descriptor.id
     setTogglingId(providerId)
-    try {
-      await setMemoryProviderEnabled(target, providerId, !provider.enabled)
-      await onRefresh()
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err))
-    } finally {
-      setTogglingId(null)
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await setMemoryProviderEnabled(target, providerId, !provider.enabled)
+          await onRefresh()
+        } catch (err) {
+          toast.error(err instanceof Error ? err.message : String(err))
+        }
+      },
+      () => setTogglingId(null)
+    )
   }
 
   const handleDiagnose = async (providerId: string): Promise<void> => {
     setDiagnosingId(providerId)
     setDiagnoseErrors((prev) => ({ ...prev, [providerId]: '' }))
-    try {
-      const result = await diagnoseMemoryProvider(target, { providerId })
-      setDiagnoseResults((prev) => ({ ...prev, [providerId]: result }))
-    } catch (err) {
-      setDiagnoseErrors((prev) => ({
-        ...prev,
-        [providerId]: err instanceof Error ? err.message : String(err)
-      }))
-    } finally {
-      setDiagnosingId(null)
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          const result = await diagnoseMemoryProvider(target, { providerId })
+          setDiagnoseResults((prev) => ({ ...prev, [providerId]: result }))
+        } catch (err) {
+          setDiagnoseErrors((prev) => ({
+            ...prev,
+            [providerId]: err instanceof Error ? err.message : String(err)
+          }))
+        }
+      },
+      () => setDiagnosingId(null)
+    )
   }
 
   const handleSaveAdminConfig = async (
@@ -147,15 +154,18 @@ export function MemoryPluginsSection({
   const handleDelegationChange = async (value: string): Promise<void> => {
     const delegateBotId = value === NO_DELEGATE_VALUE ? null : value
     setDelegationSaving(true)
-    try {
-      const updated = await setMemoryProviderDelegation(target, { delegateBotId })
-      setDelegation(updated)
-      toast.success(t('settings.memory.delegationSaved', 'Delegation settings updated.'))
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err))
-    } finally {
-      setDelegationSaving(false)
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          const updated = await setMemoryProviderDelegation(target, { delegateBotId })
+          setDelegation(updated)
+          toast.success(t('settings.memory.delegationSaved', 'Delegation settings updated.'))
+        } catch (err) {
+          toast.error(err instanceof Error ? err.message : String(err))
+        }
+      },
+      () => setDelegationSaving(false)
+    )
   }
 
   return (

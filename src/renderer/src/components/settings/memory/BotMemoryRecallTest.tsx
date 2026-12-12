@@ -7,6 +7,7 @@ import { useTranslate } from '@/i18n/use-translate'
 import type { MemoryProviderTestRecallResult } from '../../../../../shared/memory-providers'
 import type { RuntimeClientTarget } from '../../../../../shared/remote-runtime/host-catalog/runtime-client-target'
 import { testBotMemoryRecall } from '@/runtime/memory-providers/memory-providers-client'
+import { runWithFinally } from './memory-provider-presentation'
 
 type BotMemoryRecallTestProps = {
   target: RuntimeClientTarget
@@ -35,19 +36,22 @@ export function BotMemoryRecallTest({
     }
     setRunning(true)
     setError(null)
-    try {
-      const response = await testBotMemoryRecall(target, {
-        botId,
-        providerId,
-        query: trimmed
-      })
-      setResult(response)
-    } catch (err) {
-      setResult(null)
-      setError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setRunning(false)
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          const response = await testBotMemoryRecall(target, {
+            botId,
+            providerId,
+            query: trimmed
+          })
+          setResult(response)
+        } catch (err) {
+          setResult(null)
+          setError(err instanceof Error ? err.message : String(err))
+        }
+      },
+      () => setRunning(false)
+    )
   }
 
   return (

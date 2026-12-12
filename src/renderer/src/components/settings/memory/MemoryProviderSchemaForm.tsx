@@ -20,6 +20,7 @@ import type {
 import {
   buildSchemaSavePayload,
   initialSchemaValues,
+  runWithFinally,
   validateSchemaFields
 } from './memory-provider-presentation'
 
@@ -90,17 +91,20 @@ export function MemoryProviderSchemaForm({
     setFieldErrors({})
     setSubmitError(null)
     setSaving(true)
-    try {
-      const payload = buildSchemaSavePayload(schema, values, secretDrafts, clearedSecrets)
-      await onSave(payload)
-      setSecretDrafts({})
-      setClearedSecrets({})
-      setRevealedSecrets({})
-    } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setSaving(false)
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          const payload = buildSchemaSavePayload(schema, values, secretDrafts, clearedSecrets)
+          await onSave(payload)
+          setSecretDrafts({})
+          setClearedSecrets({})
+          setRevealedSecrets({})
+        } catch (err) {
+          setSubmitError(err instanceof Error ? err.message : String(err))
+        }
+      },
+      () => setSaving(false)
+    )
   }
 
   return (
