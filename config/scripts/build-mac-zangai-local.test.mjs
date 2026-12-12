@@ -16,8 +16,10 @@ import {
 
 const require = createRequire(import.meta.url)
 const {
-  resolveElectronBuilderProductName
+  resolveElectronBuilderProductName,
+  resolveElectronBuilderPublish
 } = require('./desktop-distribution/macos/zangai-product-name.cjs')
+const electronBuilderConfig = require('../electron-builder.config.cjs')
 
 describe('build-mac-zangai-local', () => {
   it('parses supported CLI flags and rejects unknown flags', () => {
@@ -100,5 +102,15 @@ describe('build-mac-zangai-local', () => {
     expect(resolveElectronBuilderProductName('linux', { ORCA_ZANGAI_BUILD: '1' })).toBe(
       'orca葬爱版'
     )
+  })
+
+  it('drops publish on macOS/zangai builds while preserving default publish on Linux so FpmTarget writes package-type', () => {
+    const defaultPublish = { provider: 'github', owner: 'stablyai', repo: 'orca' }
+    expect(resolveElectronBuilderPublish('darwin', {}, defaultPublish)).toBeNull()
+    expect(
+      resolveElectronBuilderPublish('linux', { ORCA_ZANGAI_BUILD: '1' }, defaultPublish)
+    ).toBeNull()
+    expect(resolveElectronBuilderPublish('linux', {}, defaultPublish)).toEqual(defaultPublish)
+    expect(electronBuilderConfig.mac.publish).toBeNull()
   })
 })

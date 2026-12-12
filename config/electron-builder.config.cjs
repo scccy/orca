@@ -106,7 +106,8 @@ const {
 const { assertNotDarkBuild } = require('./dark-build-switches.cjs')
 const {
   applyWindowsInstallerArchiveFilter,
-  getWindowsInstallerArtifactName
+  getWindowsInstallerArtifactName,
+  getWindowsUpdateChannelPublishOptions
 } = require('./windows-package-architecture.cjs')
 
 applyWindowsInstallerArchiveFilter()
@@ -147,7 +148,8 @@ const {
 } = require('./scripts/desktop-distribution/macos/thin-macos-fat-binaries.cjs')
 const { generateNodeCompileCache } = require('./scripts/generate-node-compile-cache.cjs')
 const {
-  resolveElectronBuilderProductName
+  resolveElectronBuilderProductName,
+  resolveElectronBuilderPublish
 } = require('./scripts/desktop-distribution/macos/zangai-product-name.cjs')
 
 // Dev channels need release bundle ID/signature/notarization so Squirrel.Mac accepts updates and macOS retains app identity.
@@ -181,7 +183,8 @@ const extraMetadata = buildElectronBuilderExtraMetadata({
   versionOverride: devChannelBuildVersion ?? localBuildVersion,
   packageVersion: rootPackageVersion
 })
-// 关闭 stablyai 更新源后不再使用 devChannelRepo，保留独立的 fork appId。
+// Separate dev-channel repos: 24 hourly tags/day would evict stable/RC from the ten-entry release feed; isolate adhoc from hourly subscribers too.
+const devChannelRepo = isHourlyChannel ? 'orca-hourly' : isAdhocChannel ? 'orca-adhoc' : null
 const appId = 'com.scccy.orca.zangai'
 const featureWallResources = {
   from: 'resources/onboarding/feature-wall',
@@ -1016,7 +1019,9 @@ module.exports = {
           // 'x64',
         ]
       }
-    ]
+    ],
+    // macOS / orca葬爱版产物绝不生成 app-update.yml。
+    publish: null
   },
   // Why: release builds should fail if signing is unavailable instead of
   // silently downgrading to ad-hoc artifacts that look shippable in CI logs.
@@ -1131,8 +1136,15 @@ module.exports = {
   // Dual-arch builds need target node-pty rebuilds or Intel Macs get arm64 binaries and posix_spawnp failure.
   // beforeBuild performs targeted rebuild then returns false to skip optional cpu-features.
   npmRebuild: true,
-  // 关闭 stablyai 自动更新源，防止本地 fork 产物生成 app-update.yml 并误更新回官方版。
-  publish: null
+  // macOS 与 ORCA_ZANGAI_BUILD=1 下置 null，避免生成 app-update.yml 误更新回 stablyai；
+  // Linux CI 下保留 publish 配置，确保 electron-builder FpmTarget 正确写入 deb/rpm 的 resources/package-type。
+  publish: resolveElectronBuilderPublish(process.platform, process.env, {
+    provider: 'github',
+    owner: 'stablyai',
+    repo: devChannelRepo ?? 'orca',
+    releaseType: devChannelRepo ? 'prerelease' : 'draft',
+    ...getWindowsUpdateChannelPublishOptions()
+  })
 }
 
 // Stamp the effective channel version where node-mode CLI code can read it.
