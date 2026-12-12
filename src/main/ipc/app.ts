@@ -198,7 +198,7 @@ export function registerAppHandlers(store: Store, options: RegisterAppHandlersOp
   ipcMain.handle('app:getLocalHostname', (): string => hostname())
 
   ipcMain.handle('app:getIdentity', (): AppIdentity => {
-    const identity = getDevInstanceIdentity(!app.isPackaged)
+    const identity = getDevInstanceIdentity(!app.isPackaged, process.env, app.getName())
     return {
       name: identity.name,
       isDev: identity.isDev,

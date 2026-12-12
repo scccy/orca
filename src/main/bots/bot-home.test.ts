@@ -135,13 +135,16 @@ describe('bot folder names', () => {
     expect(folder).toBe('a'.repeat(39))
   })
 
-  it.each(['Orca', 'orca-dev'])('keeps the %s profile on ~/.orca/bots', (profile) => {
-    const appData = join('home', 'me', 'Library', 'Application Support')
-    const home = join('home', 'me')
-    expect(botsRootFolder({ userData: join(appData, profile), appData, home })).toBe(
-      join('home', 'me', '.orca', 'bots')
-    )
-  })
+  it.each(['Orca', 'orca-dev', 'orca-zangai'])(
+    'keeps the %s profile on ~/.orca/bots',
+    (profile) => {
+      const appData = join('home', 'me', 'Library', 'Application Support')
+      const home = join('home', 'me')
+      expect(botsRootFolder({ userData: join(appData, profile), appData, home })).toBe(
+        join('home', 'me', '.orca', 'bots')
+      )
+    }
+  )
 
   it.each([
     ['orcad under XDG_DATA_HOME', join('home', 'me', '.local', 'share', 'Orca')],
@@ -168,6 +171,7 @@ describe('bot folder names', () => {
   it.each([
     ['Orca desktop', join('home', 'me', 'Library', 'Application Support', 'Orca')],
     ['orca-dev', join('home', 'me', 'Library', 'Application Support', 'orca-dev')],
+    ['orca-zangai', join('home', 'me', 'Library', 'Application Support', 'orca-zangai')],
     ['default ~/.orca', join('home', 'me', '.orca')],
     ['orcad under XDG_DATA_HOME', join('home', 'me', '.local', 'share', 'Orca')],
     ['a shared-home server', join('home', 'me', '.orca-0a1b2c3d')]
