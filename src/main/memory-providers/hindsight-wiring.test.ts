@@ -2,7 +2,6 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { runCliMain } from '../../cli/cli-main'
 import { MockHindsightServer } from '../../packages/orca-memory-hindsight/src/__fixtures__/mock-hindsight-server'
 import type { Bot } from '../../shared/bot-types'
 import { localBotHomeFilesystem } from '../bots/bot-home'
@@ -389,6 +388,8 @@ describe('orca-memory-hindsight Core wiring end-to-end', () => {
     expect(alphaMemText).toContain('Saved safe summary')
 
     // 4. Multi-CLI loop via runCliMain: install --defer-in-orca -> status -> ORCA_STRUCTURED_SESSION=1 defer -> uninstall.
+    const cliMainPath = '../../cli/cli-main'
+    const { runCliMain } = await import(cliMainPath)
     const cliStdout: string[] = []
     vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array) => {
       cliStdout.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'))
