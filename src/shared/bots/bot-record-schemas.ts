@@ -250,6 +250,8 @@ export const BotSchema = lazyZodSchema(() =>
     /** Nightly Tidy-up of its memory, once turned off (by its owner, or after it kept failing);
      *  absent is on. Older hosts drop it. */
     tidyUp: BotTidyUpSchema.optional().catch(undefined),
+    /** Inbound bot requests: omitted means all peers, [] means no peers. */
+    allowedPeerBotIds: z.array(z.string().trim().min(1)).max(BOT_MAX_MEMBERS).optional().catch([]),
     /** Local MEMORY.md / memory/ native memory toggle; absent defaults to on. */
     nativeMemory: BotNativeMemorySchema.optional().catch(undefined),
     /** External memory plugin binding and non-secret per-bot configuration. */

@@ -27,13 +27,16 @@ export async function resolveCoordinatorSessionMemoryTools(
     sessionRole?: MemorySessionRole
   }
 ): Promise<SessionMcpTools> {
-  const resolved = await deps.scopeResolver.resolve({
-    sessionId: record.sessionId,
-    lineageRootId: record.lineageRootId,
-    workspaceId: record.location.workspaceId,
-    launchDirectory,
-    sessionRole: options?.sessionRole
-  })
+  const resolved = await deps.scopeResolver.resolve(
+    {
+      sessionId: record.sessionId,
+      lineageRootId: record.lineageRootId,
+      workspaceId: record.location.workspaceId,
+      launchDirectory,
+      sessionRole: options?.sessionRole
+    },
+    'runtime'
+  )
   if (!resolved) {
     return baseTools
   }

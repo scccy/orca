@@ -1,5 +1,6 @@
 // One drill-in of the settings view: each mounts the section component that owns it.
 import { useTranslate } from '@/i18n/use-translate'
+import { botRefKey } from '@/lib/bot-hosts'
 import type { Bot } from '../../../../../shared/bot-types'
 import type { BotUpdateParams } from '../../../../../shared/rpc-contract/bots-params'
 import { BotConnectorsSection } from '../../settings/bots/BotConnectorsSection'
@@ -15,6 +16,7 @@ import { botFolderDisplay } from '../bot-presentation'
 import { BotComputerPage } from './BotComputerPage'
 import { BotExternalMemoryPage } from './BotExternalMemoryPage'
 import { BotMemoryTopicFiles } from './BotMemoryTopicFiles'
+import { BotPeerAccessSection } from './BotPeerAccessSection'
 import type { BotSettingsPlace } from './bot-settings-place'
 import { BotSharingPage } from './BotSharingPage'
 import { BotWhoCanAskPage } from './BotWhoCanAskPage'
@@ -81,7 +83,12 @@ export function BotSettingsSubpage({
     case 'connectors':
       return <BotConnectorsSection bot={bot} />
     case 'who-can-ask':
-      return <BotWhoCanAskPage bot={bot} />
+      return (
+        <>
+          <BotPeerAccessSection key={botRefKey(bot)} bot={bot} update={update} />
+          <BotWhoCanAskPage bot={bot} />
+        </>
+      )
     case 'tools':
       return <BotToolsSection bot={bot} />
     case 'skills':

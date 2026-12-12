@@ -66,9 +66,14 @@ export type ScopeResolverDeps = {
   getFolderWorkspace?: (
     workspaceId: string
   ) => Pick<FolderWorkspace, 'id' | 'botOwner' | 'folderPath'> | undefined
-  getSessionRecord?: (
-    sessionId: string
-  ) => { location: { workspaceId: string }; lineageRootId?: string } | null | undefined
+  getSessionRecord?: (sessionId: string) =>
+    | {
+        location: { workspaceId: string }
+        lineageRootId?: string
+        forkedFrom?: { sessionId: string }
+      }
+    | null
+    | undefined
   getOrchestrationDb?: () => OrchestrationDbConnection | null
   resolveWorktreePath?: (workspaceId: string) => string | null | undefined
   resolveGitCommonDir?: (directory: string) => Promise<string | null>
@@ -96,12 +101,47 @@ export function hashGitCommonDirProjectKey(canonicalCommonDir: string): string {
   return createHash('sha256').update(canonicalCommonDir).digest('hex').slice(0, 16)
 }
 
+function configured(bot: Bot): boolean {
+  return Boolean(bot.externalMemory?.on && bot.externalMemory.providerId)
+}
+
+/** All runtime hooks partition a fork by the same root, including nested forks. */
+function memoryLineageRoot(
+  sessionId: string,
+  parent: string | undefined,
+  read: ScopeResolverDeps['getSessionRecord']
+): string {
+  if (!parent) {
+    return sessionId
+  }
+  const seen = new Set([sessionId])
+  let current = parent
+  while (!seen.has(current)) {
+    seen.add(current)
+    const record = read?.(current)
+    const next = record?.lineageRootId ?? record?.forkedFrom?.sessionId
+    if (!next || next === current) {
+      return current
+    }
+    current = next
+  }
+  // Broken ancestry: never loop or merge unrelated sessions.
+  return sessionId
+}
+
 export class ScopeResolver {
   constructor(private readonly deps: ScopeResolverDeps) {}
 
-  async resolve(input: ScopeResolverSessionInput): Promise<ResolvedBotScope | null> {
+  hasExternalMemory(): boolean {
+    return this.deps.bots().some(configured)
+  }
+
+  async resolve(
+    input: ScopeResolverSessionInput,
+    purpose: 'inspect' | 'runtime' | 'recall' = 'inspect'
+  ): Promise<ResolvedBotScope | null> {
     const bots = this.deps.bots()
-    if (bots.length === 0) {
+    if (bots.length === 0 || (purpose !== 'inspect' && !bots.some(configured))) {
       return null
     }
     const sessionRecord = this.deps.getSessionRecord?.(input.sessionId)
@@ -118,7 +158,14 @@ export class ScopeResolver {
     const resolvedInput: ResolvedScopeInput = {
       ...input,
       workspaceId,
-      lineageRootId: input.lineageRootId ?? sessionRecord?.lineageRootId
+      lineageRootId:
+        input.lineageRootId ??
+        sessionRecord?.lineageRootId ??
+        memoryLineageRoot(
+          input.sessionId,
+          sessionRecord?.forkedFrom?.sessionId,
+          this.deps.getSessionRecord
+        )
     }
     const lookup = createBotLookupIndex(() => bots)
     const directBot = lookup.byHome(workspaceId)
@@ -132,6 +179,14 @@ export class ScopeResolver {
       }
       bot = workerBot
       sessionRole = resolvedInput.sessionRole ?? 'worker-dispatch'
+    }
+
+    // Inspection RPCs also preview unconfigured bots. Runtime hooks must skip project I/O.
+    if (purpose !== 'inspect' && !configured(bot)) {
+      return null
+    }
+    if (purpose === 'recall' && bot.externalMemory?.autoInjectMode === 'manual') {
+      return null
     }
 
     const projectInfo = await resolveProjectIdentityForScope(

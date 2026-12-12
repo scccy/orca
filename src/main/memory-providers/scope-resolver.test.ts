@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Bot } from '../../shared/bot-types'
 import Database from '../sqlite/sync-database'
 import type { OrchestrationDbConnection } from '../runtime/orchestration/db/orchestration-db'
@@ -38,6 +38,63 @@ describe('ScopeResolver', () => {
 
   afterEach(async () => {
     await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
+  })
+
+  it('uses the same fork root for recall, retain and tools, even for nested forks', async () => {
+    const bot = makeBot({ externalMemory: { on: true, providerId: 'memory' } })
+    const workspaceId = 'folder:folder-bot-1'
+    const parents = new Map([
+      ['third', 'second'],
+      ['second', 'first']
+    ])
+    const resolver = new ScopeResolver({
+      bots: () => [bot],
+      getSessionRecord: (id) => {
+        const parent = parents.get(id)
+        return {
+          location: { workspaceId },
+          ...(parent ? { forkedFrom: { sessionId: parent } } : {})
+        }
+      }
+    })
+    const sessionId = 'third'
+    const recall = await resolver.resolve({ sessionId }, 'recall')
+    const retain = await resolver.resolve({ sessionId, workspaceId }, 'runtime')
+    expect(recall?.ctx.lineageRootId).toBe('first')
+    expect(retain?.ctx.lineageRootId).toBe('first')
+    parents.set('first', 'third')
+    expect((await resolver.resolve({ sessionId }, 'runtime'))?.ctx.lineageRootId).toBe('third')
+  })
+
+  it('skips runtime project I/O for disabled bots but keeps inspection available', async () => {
+    const bot = makeBot({ externalMemory: { on: false, providerId: 'memory' } })
+    const other = makeBot({
+      id: 'bot-2',
+      folderWorkspaceId: 'folder-bot-2',
+      externalMemory: { on: true, providerId: 'memory' }
+    })
+    const bots = [bot]
+    const getSessionRecord = vi.fn(() => null)
+    const resolveGitCommonDir = vi.fn(async () => null)
+    const resolver = new ScopeResolver({
+      bots: () => bots,
+      getSessionRecord,
+      resolveGitCommonDir,
+      resolveRealPath: async (path) => path
+    })
+    const input = {
+      sessionId: 'chat-bot-1',
+      workspaceId: 'folder:folder-bot-1',
+      launchDirectory: '/repo'
+    }
+    expect(await resolver.resolve(input, 'recall')).toBeNull()
+    expect(getSessionRecord).not.toHaveBeenCalled()
+    bots.push(other)
+    expect(await resolver.resolve(input, 'runtime')).toBeNull()
+    expect(await resolver.resolve(input, 'recall')).toBeNull()
+    expect(resolveGitCommonDir).not.toHaveBeenCalled()
+    expect((await resolver.resolve(input))?.ctx.projectKey).toBe('/repo')
+    expect(resolveGitCommonDir).toHaveBeenCalledOnce()
   })
 
   it('derives the exact same canonical projectKey from git common dir across main repo, child worktree, and symlink', async () => {

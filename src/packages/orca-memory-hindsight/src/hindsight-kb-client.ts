@@ -6,6 +6,7 @@ import {
 import {
   HindsightHttpError,
   HindsightUnsupportedCapabilityError,
+  type HindsightKnowledgeBankListResponse,
   type HindsightKnowledgeBankResponse,
   type HindsightKnowledgeDocumentListResponse,
   type HindsightKnowledgeIngestItem,
@@ -21,6 +22,19 @@ export class HindsightKnowledgeClient {
 
   private kbPath(kbId: string, suffix = ''): string {
     return `/v1/default/knowledge-banks/${encodeURIComponent(kbId)}${suffix}`
+  }
+
+  async listKnowledgeBanks(opts: RequestOptions = {}): Promise<HindsightKnowledgeBankResponse[]> {
+    const res = await this.transport.requestJson<
+      HindsightKnowledgeBankListResponse | HindsightKnowledgeBankResponse[]
+    >('GET', '/v1/default/knowledge-banks', undefined, opts)
+    if (res.status === 404 || !res.data) {
+      return []
+    }
+    if (Array.isArray(res.data)) {
+      return res.data
+    }
+    return res.data.knowledge_banks ?? res.data.items ?? []
   }
 
   async getKnowledgeBank(

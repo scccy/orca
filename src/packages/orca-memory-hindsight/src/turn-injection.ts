@@ -1,13 +1,12 @@
 import type { HindsightHttpClient } from './hindsight-client.js'
 import type {
-  AutoInjectMode,
-  BeforeTurnInput,
-  BeforeTurnResult,
-  BeforeTurnStrategy
+  BeforeTurnOutcomeDetails,
+  BeforeTurnStrategy,
+  HindsightInjectMode
 } from './memory-provider-spi.js'
 
 export type TurnInjectionOutcome = {
-  result: BeforeTurnResult | null
+  result: BeforeTurnOutcomeDetails | null
   degradedState: { degraded: boolean; reason?: string }
 }
 
@@ -48,15 +47,16 @@ export async function runBeforeTurnFallbackChain(params: {
   client: HindsightHttpClient
   bankId: string
   tags: string[]
-  input: BeforeTurnInput
-  mode: AutoInjectMode
+  userText: string
+  mode: HindsightInjectMode
+  timeoutMs?: number
   defaultTimeoutMs: number
 }): Promise<TurnInjectionOutcome> {
-  if (params.mode === 'off' || !params.input.prompt.trim()) {
+  if (params.mode === 'off' || params.mode === 'manual' || !params.userText.trim()) {
     return { result: null, degradedState: { degraded: false } }
   }
 
-  const totalBudgetMs = params.input.timeoutMs ?? params.defaultTimeoutMs
+  const totalBudgetMs = params.timeoutMs ?? params.defaultTimeoutMs
   const started = performance.now()
   const deadline = started + Math.max(1, totalBudgetMs)
   const remainingMs = (): number => Math.max(0, Math.floor(deadline - performance.now()))
@@ -84,7 +84,7 @@ export async function runBeforeTurnFallbackChain(params: {
         params.client,
         params.bankId,
         step,
-        params.input.prompt,
+        params.userText,
         params.tags,
         stepBudgetMs
       )

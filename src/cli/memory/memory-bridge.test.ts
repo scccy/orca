@@ -1,8 +1,9 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { HttpMemoryBridgeBackend } from './bridge-runtime'
 import {
   getMemoryBridgeStatus,
   installMemoryBridge,
@@ -26,6 +27,95 @@ describe('orca multi-cli memory bridge', () => {
 
   afterEach(() => {
     rmSync(rootDir, { recursive: true, force: true })
+  })
+
+  it.each([
+    ['.claude.json', '{broken'],
+    ['.claude/settings.json', '{"hooks":false}'],
+    ['.codex/hooks.json', '[]'],
+    ['.gemini/config/hooks.json', '{"Stop":"unrecognized"}'],
+    ['.cursor/mcp.json', '{"mcpServers":null}'],
+    ['.cursor/hooks.json', '{"hooks":{"stop":[null]}}'],
+    ['.orca/memory-bridge.json', '{"version":99}']
+  ])('rejects invalid %s before changing any target or bridge metadata', (name, raw) => {
+    const path = join(homeDir, name)
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, raw)
+    const config = join(homeDir, '.orca', 'memory-bridge.json')
+    const dsh = join(dshHomeDir, 'cordis.patch.yml')
+    const hooks = join(homeDir, '.claude', 'settings.json')
+    expect(() => installMemoryBridge({ homeDir, dshHomeDir })).toThrow('refusing to overwrite')
+    expect(readFileSync(path, 'utf8')).toBe(raw)
+    expect(existsSync(dsh)).toBe(false)
+    if (hooks !== path) {
+      expect(existsSync(hooks)).toBe(false)
+    }
+    if (config !== path) {
+      expect(existsSync(config)).toBe(false)
+    }
+
+    rmSync(path)
+    installMemoryBridge({ homeDir, dshHomeDir })
+    writeFileSync(path, raw)
+    const before = [dsh, hooks, config, path].map((file) => readFileSync(file, 'utf8'))
+    expect(() => uninstallMemoryBridge({ homeDir, dshHomeDir })).toThrow('refusing to overwrite')
+    expect([dsh, hooks, config, path].map((file) => readFileSync(file, 'utf8'))).toEqual(before)
+  })
+
+  it('does not send standalone prompts or turns to an adapter for a different provider', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response('{}'))
+    const backend = new HttpMemoryBridgeBackend(fetchImpl)
+    const scope = {
+      endpoint: 'https://memory.invalid',
+      provider: 'openviking',
+      kbId: 'kb::proj::test',
+      projectKey: 'test',
+      target: 'codex'
+    }
+    expect(await backend.queryContext({ ...scope, prompt: 'private prompt' })).toBeNull()
+    expect(
+      await backend.retainTurn({
+        ...scope,
+        messages: [{ role: 'user', content: 'private turn' }]
+      })
+    ).toBe(false)
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
+  it('leaves unrelated files byte-for-byte intact when uninstalling absent entries', () => {
+    const files = [
+      ['.claude/settings.json', '{"hooks":{"Stop":[{"command":"echo orca-memory-bridge"}]}}'],
+      ['.claude.json', '{"mcpServers":{"orca-memory-bridge":{"command":"custom"}}}'],
+      ['.codex/hooks.json', '{"hooks":{"Stop":[]}}'],
+      ['.codex/config.toml', '\nmodel = "example"'],
+      ['.dsh/cordis.patch.yml', '  []'],
+      ['.gemini/config/hooks.json', '{"Stop":[]}'],
+      ['.cursor/hooks.json', '{"hooks":{}}']
+    ]
+    for (const [name, raw] of files) {
+      const path = join(homeDir, name)
+      mkdirSync(dirname(path), { recursive: true })
+      writeFileSync(path, raw)
+    }
+    const report = uninstallMemoryBridge({ homeDir, dshHomeDir })
+    expect(report.results.every((r) => !r.changed)).toBe(true)
+    for (const [name, raw] of files) {
+      expect(readFileSync(join(homeDir, name), 'utf8')).toBe(raw)
+    }
+    expect(existsSync(join(homeDir, '.orca', 'memory-bridge.json'))).toBe(false)
+    expect(existsSync(join(homeDir, '.cursor', 'mcp.json'))).toBe(false)
+  })
+
+  it('preserves user hooks sharing a managed group', () => {
+    const options = { homeDir, dshHomeDir, targets: ['claude' as const] }
+    installMemoryBridge(options)
+    const path = join(homeDir, '.claude', 'settings.json')
+    const settings = JSON.parse(readFileSync(path, 'utf8'))
+    const custom = { type: 'command', command: 'echo custom' }
+    settings.hooks.Stop[0].hooks.push(custom)
+    writeFileSync(path, JSON.stringify(settings))
+    uninstallMemoryBridge(options)
+    expect(JSON.parse(readFileSync(path, 'utf8')).hooks.Stop).toEqual([{ hooks: [custom] }])
   })
 
   it('installs and uninstalls idempotently across all 5 CLIs while preserving user configs', () => {

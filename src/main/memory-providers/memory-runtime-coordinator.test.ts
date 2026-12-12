@@ -2,6 +2,10 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  AGENT_SESSION_RECORD_SCHEMA_VERSION,
+  type AgentSessionRecord
+} from '../../shared/agent-session/lifecycle/agent-session-record'
 import type { AgentJournalMessageItem } from '../../shared/agent-session/journal/agent-session-journal-types'
 import type { Bot } from '../../shared/bot-types'
 import type {
@@ -19,6 +23,7 @@ import {
 import { MemoryCredentialStore } from './memory-credential-store'
 import { MemoryProviderRegistry } from './memory-provider-registry'
 import { MemoryRuntimeCoordinator, ORCA_MEMORY_MCP_TOKEN_ENV } from './memory-runtime-coordinator'
+import { buildMemoryCoordinatorWiringHooks, mergeSessionMemoryTools } from './memory-session-wiring'
 import { ScopeResolver } from './scope-resolver'
 
 function installFakeEncryptedSecretStore(): () => void {
@@ -291,5 +296,193 @@ describe('MemoryRuntimeCoordinator', () => {
 
     await relay.revoke('bot-1')
     expect(relay.resolveMemoryScope(token)).toBeNull()
+  })
+
+  it('triggers 0 git queries across message send and turn lifecycle when externalMemory is disabled or missing providerId', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'orca-mem-coord-nogit-'))
+    tempDirs.push(dir)
+    resetStore = installFakeEncryptedSecretStore()
+
+    const configStore = new MemoryProviderConfigStore(defaultMemoryProviderConfigPath(dir))
+    const credentialStore = new MemoryCredentialStore(dir)
+    const registry = new MemoryProviderRegistry(configStore, credentialStore)
+
+    const disabledBot = makeBot({
+      id: 'bot-off',
+      folderWorkspaceId: 'folder-off',
+      chatSessionId: 'sess-off',
+      projectId: 'proj-1',
+      externalMemory: { on: false, providerId: 'test-mem' }
+    })
+    const noProviderBot = makeBot({
+      id: 'bot-no-provider',
+      folderWorkspaceId: 'folder-no-provider',
+      chatSessionId: 'sess-no-provider',
+      projectId: 'proj-1',
+      externalMemory: { on: true, providerId: null }
+    })
+    const unconfiguredBot = makeBot({
+      id: 'bot-unconfigured',
+      folderWorkspaceId: 'folder-unconfigured',
+      chatSessionId: 'sess-unconfigured',
+      projectId: 'proj-1'
+    })
+    const enabledBot = makeBot({
+      id: 'bot-on',
+      folderWorkspaceId: 'folder-on',
+      chatSessionId: 'sess-on',
+      projectId: 'proj-1',
+      externalMemory: { on: true, providerId: 'test-mem', autoInjectMode: 'auto' }
+    })
+
+    const makeRecord = (sessionId: string, folderWorkspaceId: string): AgentSessionRecord => ({
+      schemaVersion: AGENT_SESSION_RECORD_SCHEMA_VERSION,
+      sessionId,
+      provider: 'dsh',
+      providerHandleChain: [],
+      accountHome: { variable: 'HOME', path: dir },
+      location: {
+        workspaceId: `folder:${folderWorkspaceId}`,
+        executionHostId: 'local',
+        wslDistro: null,
+        workspaceKind: 'folder'
+      },
+      lease: {
+        sessionId,
+        runtimeKind: 'native',
+        runtimeFence: 0,
+        handoffStage: null,
+        provenHandleLinkId: null,
+        ownerProcess: null,
+        reservedSpawnToken: null,
+        leaseDeadlineAt: 0,
+        lastRenewedAt: 0,
+        handoffOperationId: null,
+        claimKeyId: 'k1',
+        claimStatus: 'released',
+        unreconciled: false,
+        deathEvidence: null
+      },
+      createdAt: 1_000,
+      updatedAt: 1_000
+    })
+    const sessionRecords = new Map<string, AgentSessionRecord>([
+      ['sess-off', makeRecord('sess-off', 'folder-off')],
+      ['sess-no-provider', makeRecord('sess-no-provider', 'folder-no-provider')],
+      ['sess-unconfigured', makeRecord('sess-unconfigured', 'folder-unconfigured')],
+      ['sess-on', makeRecord('sess-on', 'folder-on')]
+    ])
+
+    const resolveGitCommonDir = vi.fn(async (directory: string) => `${directory}/.git`)
+    const resolver = new ScopeResolver({
+      bots: () => [disabledBot, noProviderBot, unconfiguredBot, enabledBot],
+      getProjects: () => [
+        {
+          id: 'proj-1',
+          displayName: 'Orca Project',
+          members: [{ id: 'm1', displayName: 'orca', kind: 'git', repoId: 'repo-1' }],
+          sourceRepoIds: ['repo-1']
+        }
+      ],
+      getRepo: (repoId) =>
+        repoId === 'repo-1' ? { id: 'repo-1', displayName: 'orca', path: '/repo' } : undefined,
+      getSessionRecord: (sessionId) => sessionRecords.get(sessionId) ?? null,
+      resolveGitCommonDir,
+      resolveRealPath: async (target) => target
+    })
+    const relay = new BotToolRelay(async () => new Response('{}'))
+    const coordinator = new MemoryRuntimeCoordinator(registry, resolver, relay)
+    const beforeTurn = vi.fn(async () => ({ items: [] }))
+    const afterTurn = vi.fn(async () => undefined)
+    registry.registerProvider({
+      descriptor: makeDescriptor(),
+      getStatus: async () => ({ ok: true, state: 'connected' }),
+      describeScopes: async () => [],
+      recall: async () => ({ items: [] }),
+      write: async () => ({ ok: true }),
+      forget: async () => ({ ok: true, removedCount: 0 }),
+      beforeTurn,
+      afterTurn
+    })
+
+    const hooks = buildMemoryCoordinatorWiringHooks(coordinator, () => undefined)
+    let emitCompletion:
+      | ((event: {
+          type: 'completion'
+          completion: { sessionId: string; turnId: string; outcome: 'completed' }
+        }) => void)
+      | null = null
+    let journalReadsCount = 0
+    const completionHost = {
+      deps: { store: { getRecord: (sessionId: string) => sessionRecords.get(sessionId) ?? null } },
+      subscribeTurnCompletions: ({
+        emit
+      }: {
+        emit: (event: {
+          type: 'completion'
+          completion: { sessionId: string; turnId: string; outcome: 'completed' }
+        }) => void
+      }) => {
+        emitCompletion = emit
+        return () => undefined
+      },
+      journalReads: async () => {
+        journalReadsCount += 1
+        return {
+          operationWindow: async () => ({
+            snapshot: {
+              items: [{ id: 'item-1', sequence: 1, body: userMessage('hello') }],
+              cursor: { sequence: 1 }
+            }
+          }),
+          canonicalItemIds: async () => new Set<string>()
+        }
+      }
+    }
+    coordinator.attachTurnCompletionHost(
+      // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: test host stub provides the exact store/journal methods used by attachTurnCompletionHost.
+      completionHost as unknown as Parameters<
+        MemoryRuntimeCoordinator['attachTurnCompletionHost']
+      >[0],
+      { resolveWorkspacePath: async () => '/repo' }
+    )
+
+    for (const bot of [disabledBot, noProviderBot, unconfiguredBot]) {
+      const record = sessionRecords.get(bot.chatSessionId!)!
+      expect(await hooks.externalMemoryRecall!(record.sessionId, userMessage('hi'))).toBeNull()
+      expect(await hooks.resolveSessionMemoryGuard!(record, '/repo')).toBeNull()
+      expect(
+        await mergeSessionMemoryTools(coordinator, record, '/repo', SessionMcpTools.none, {
+          relays: false
+        })
+      ).toBe(SessionMcpTools.none)
+      await coordinator.afterTurnRetain({
+        sessionId: record.sessionId,
+        workspaceId: record.location.workspaceId,
+        launchDirectory: '/repo',
+        turnId: 'turn-off',
+        messages: [{ role: 'user', text: 'hello' }]
+      })
+      await coordinator.notifySessionLifecycle('start', {
+        sessionId: record.sessionId,
+        workspaceId: record.location.workspaceId,
+        launchDirectory: '/repo'
+      })
+      emitCompletion!({
+        type: 'completion',
+        completion: { sessionId: record.sessionId, turnId: 'turn-off', outcome: 'completed' }
+      })
+    }
+    await vi.waitFor(() => {
+      expect(journalReadsCount).toBe(3)
+    })
+
+    expect(resolveGitCommonDir).not.toHaveBeenCalled()
+    expect(beforeTurn).not.toHaveBeenCalled()
+    expect(afterTurn).not.toHaveBeenCalled()
+
+    await hooks.externalMemoryRecall!('sess-on', userMessage('remember my preference'))
+    expect(resolveGitCommonDir).toHaveBeenCalledOnce()
+    expect(beforeTurn).toHaveBeenCalledOnce()
   })
 })
