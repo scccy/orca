@@ -6,7 +6,7 @@
   "version": "0.1.0",
   "description": "Benchmark external memory provider for Orca using Hindsight Memory Banks, native Linked Knowledge Banks, and managed pages.",
   "engines": {
-    "orca": ">=1.4.291"
+    "orca": ">=1.4.307"
   },
   "pluginApi": 1,
   "main": "src/worker.ts",
@@ -26,61 +26,81 @@
       {
         "id": "hindsight",
         "name": "Hindsight",
+        "summary": "Hindsight Memory Banks (L1+L2 per_tag), Linked Project Knowledge Banks (L3 RO), and Orca Local Staging (L4).",
         "capabilities": {
           "autoInject": true,
           "autoRetain": true,
           "sharedKnowledgeBase": true,
           "autoProvisionBotKey": true,
+          "hierarchicalRead": true,
+          "uriGuard": false,
           "deepReflect": true,
           "managedPages": true,
           "nativeAclIsolation": false,
           "degradedFallback": true
         },
+        "dshConflictHooks": {
+          "pluginIds": ["hindsight", "hindsight-coding-agents"],
+          "envFlags": {
+            "HINDSIGHT_CODING_AGENTS_DISABLED": "1"
+          }
+        },
         "adminConfigSchema": [
           {
             "key": "endpoint",
-            "title": "Hindsight Endpoint",
+            "label": "Hindsight Endpoint",
             "type": "url",
-            "default": "http://127.0.0.1:8888",
+            "defaultValue": "http://127.0.0.1:8888",
+            "placeholder": "http://127.0.0.1:8888",
             "required": true
           },
           {
             "key": "adminToken",
-            "title": "Admin API Token",
+            "label": "Admin API Token",
             "type": "string",
             "secret": true,
             "required": false
           },
           {
             "key": "reflectTimeoutMs",
-            "title": "Reflect Timeout (ms)",
+            "label": "Reflect Timeout (ms)",
             "type": "string",
-            "default": "5000",
+            "defaultValue": "5000",
             "required": false
           },
           {
             "key": "extractionMode",
-            "title": "Extraction Mode",
+            "label": "Extraction Mode",
             "type": "select",
-            "options": ["concise", "verbose", "verbatim", "chunks"],
-            "default": "concise",
+            "options": [
+              { "value": "concise", "label": "Concise" },
+              { "value": "verbose", "label": "Verbose" },
+              { "value": "verbatim", "label": "Verbatim" },
+              { "value": "chunks", "label": "Chunks" }
+            ],
+            "defaultValue": "concise",
             "required": false
           }
         ],
         "botConfigSchema": [
           {
             "key": "botKey",
-            "title": "Bot Scoped Key",
+            "label": "Bot Scoped Key",
             "type": "string",
             "secret": true,
             "required": false
           },
           {
             "key": "autoInjectMode",
-            "title": "Auto-Inject Mode",
+            "label": "Injection Strategy",
             "type": "select",
-            "options": ["auto", "pages", "recall", "off"],
-            "default": "auto",
+            "options": [
+              { "value": "auto", "label": "Auto (Reflect -> Pages -> Recall)" },
+              { "value": "pages", "label": "Managed Pages" },
+              { "value": "recall", "label": "Direct Recall" },
+              { "value": "off", "label": "Off" }
+            ],
+            "defaultValue": "auto",
             "required": false
           }
         ]
