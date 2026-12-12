@@ -110,8 +110,12 @@ export function structuredAgentSessionRideAlong(
         agentSessionSendDeliversStoppedHistory(submission, body)
           ? ctx.turnContext?.mentions?.(ctx.sessionId, body).catch(() => null)
           : null,
-        scope.kind === 'thread' && body.role === 'user' && !isPromptCommand(body)
-          ? ctx.turnContext?.externalMemoryRecall?.(ctx.sessionId, body).catch(() => null)
+        ctx.turnContext?.externalMemoryRecall &&
+        scope.kind === 'thread' &&
+        body.role === 'user' &&
+        Array.isArray(body.blocks) &&
+        !isPromptCommand(body)
+          ? ctx.turnContext.externalMemoryRecall(ctx.sessionId, body).catch(() => null)
           : null
       ])
       plan = read

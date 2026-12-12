@@ -56,7 +56,11 @@ export class MemoryRuntimeCoordinator {
     message: AgentJournalMessageItem
     sessionRole?: MemorySessionRole
   }): Promise<string | null> {
-    if (input.message.role !== 'user' || isPromptCommand(input.message)) {
+    if (
+      input.message.role !== 'user' ||
+      !Array.isArray(input.message.blocks) ||
+      isPromptCommand(input.message)
+    ) {
       return null
     }
     const userText = extractMessageText(input.message)
