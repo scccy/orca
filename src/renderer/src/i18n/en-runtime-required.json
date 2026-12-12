@@ -3618,6 +3618,14 @@
         "staleTerminals_other": "{{count}} agent terminals use an older MCP setup"
       }
     },
+    "memory": {
+      "kbDocCount_one": "{{count}} doc",
+      "kbDocCount_other": "{{count}} docs",
+      "kbLinkedBots_one": "{{count}} linked bot",
+      "kbLinkedBots_other": "{{count}} linked bots",
+      "recallHitCount_one": "{{count}} hit",
+      "recallHitCount_other": "{{count}} hits"
+    },
     "network": {
       "proxyUrlErrors": {
         "invalid": "Enter a valid proxy URL.",
