@@ -48,6 +48,11 @@ export type StructuredAgentSessionTurnContext = {
   /** What this person's message alone needs said, such as who the bots it names are; rides with
    *  it whatever the turn, attachments too. Null adds nothing. */
   mentions?: (sessionId: string, message: AgentJournalMessageItem) => Promise<string | null>
+  /** Recalled external memory context for this turn; null or timeout adds nothing. */
+  externalMemoryRecall?: (
+    sessionId: string,
+    message: AgentJournalMessageItem
+  ) => Promise<string | null>
   /** A person's message started a turn, whether or not it carries the plan (attachments don't). */
   handedOver?: (sessionId: string, message: AgentJournalMessageItem) => void
   /** A turn in this conversation ended, whoever started it; `readItems` reads its journal. */

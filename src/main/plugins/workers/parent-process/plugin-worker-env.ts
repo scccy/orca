@@ -1,3 +1,4 @@
+import type { ChildProcess } from 'node:child_process'
 import {
   getAppEnvironment,
   hasAppEnvironment
@@ -119,4 +120,26 @@ export function resolvePluginHostAotLaunch(): {
     // Node↔Bun IPC uses JSON serialization; Bun↔Bun keeps advanced serialization.
     serialization: desktopAotRuntime ? 'json' : 'advanced'
   }
+}
+
+export function waitForPluginWorkerShutdown(deps: {
+  child: ChildProcess
+  isExited: () => boolean
+  graceMs: number
+  onKillTimeout: () => void
+}): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const killTimer = setTimeout(() => {
+      deps.onKillTimeout()
+      deps.child.kill('SIGKILL')
+    }, deps.graceMs)
+    const finish = () => {
+      clearTimeout(killTimer)
+      resolve()
+    }
+    deps.child.once('exit', finish)
+    if (deps.isExited()) {
+      finish()
+    }
+  })
 }

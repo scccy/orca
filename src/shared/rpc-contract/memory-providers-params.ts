@@ -1,0 +1,105 @@
+import * as z from 'zod'
+import {
+  MemoryProviderConfigValueSchema,
+  MemorySessionRoleSchema
+} from '../memory-providers/memory-provider-schemas'
+import { lazyZodSchema } from '../schema/lazy-zod-schema'
+
+export const MemoryProvidersListParams = lazyZodSchema(() =>
+  z.object({
+    botId: z.string().min(1).optional()
+  })
+)
+
+export const MemoryProvidersSetEnabledParams = lazyZodSchema(() =>
+  z.object({
+    providerId: z.string().min(1),
+    enabled: z.boolean()
+  })
+)
+
+export const MemoryProvidersUpdateAdminConfigParams = lazyZodSchema(() =>
+  z.object({
+    providerId: z.string().min(1),
+    adminConfig: z.record(z.string().min(1), MemoryProviderConfigValueSchema).optional(),
+    secrets: z.record(z.string().min(1), z.string().nullable()).optional()
+  })
+)
+
+export const MemoryProvidersSetDelegationParams = lazyZodSchema(() =>
+  z.object({
+    delegateBotId: z.string().min(1).nullable(),
+    allowedOperations: z.array(z.string().min(1)).optional()
+  })
+)
+
+export const MemoryProvidersDiagnoseParams = lazyZodSchema(() =>
+  z.object({
+    providerId: z.string().min(1),
+    botId: z.string().min(1).optional(),
+    callerSessionId: z.string().min(1).optional(),
+    actingBotId: z.string().min(1).optional()
+  })
+)
+
+export const MemoryProvidersDescribeBotScopesParams = lazyZodSchema(() =>
+  z.object({
+    botId: z.string().min(1),
+    providerId: z.string().min(1).optional(),
+    projectKey: z.string().min(1).optional(),
+    workspaceId: z.string().min(1).optional(),
+    sessionRole: MemorySessionRoleSchema.optional()
+  })
+)
+
+export const MemoryProvidersProvisionBotKeyParams = lazyZodSchema(() =>
+  z.object({
+    botId: z.string().min(1),
+    providerId: z.string().min(1).optional(),
+    rotate: z.boolean().optional(),
+    callerSessionId: z.string().min(1).optional(),
+    actingBotId: z.string().min(1).optional()
+  })
+)
+
+export const MemoryProvidersUpdateBotSecretsParams = lazyZodSchema(() =>
+  z.object({
+    botId: z.string().min(1),
+    providerId: z.string().min(1).optional(),
+    secrets: z.record(z.string().min(1), z.string().nullable())
+  })
+)
+
+export const MemoryProvidersListProjectKbsParams = lazyZodSchema(() =>
+  z.object({
+    providerId: z.string().min(1),
+    botId: z.string().min(1).optional(),
+    projectKey: z.string().min(1).optional()
+  })
+)
+
+export const MemoryProvidersSyncProjectKbParams = lazyZodSchema(() =>
+  z.object({
+    providerId: z.string().min(1),
+    botId: z.string().min(1).optional(),
+    projectKey: z.string().min(1).optional(),
+    directory: z.string().min(1).optional(),
+    projectName: z.string().min(1).optional(),
+    forceReindex: z.boolean().optional(),
+    linkBot: z.boolean().optional(),
+    callerSessionId: z.string().min(1).optional(),
+    actingBotId: z.string().min(1).optional()
+  })
+)
+
+export const MemoryProvidersTestRecallParams = lazyZodSchema(() =>
+  z.object({
+    botId: z.string().min(1),
+    query: z.string().min(1),
+    providerId: z.string().min(1).optional(),
+    workspaceId: z.string().min(1).optional(),
+    projectKey: z.string().min(1).optional(),
+    mode: z.enum(['auto', 'manual', 'deep']).optional(),
+    limit: z.number().int().positive().max(100).optional()
+  })
+)

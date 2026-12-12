@@ -1,5 +1,6 @@
 /** The `orca` object a worker's `activate(orca)` receives; shared so orca/testing hands tests the same one. */
 import type { PluginEventName } from '../manifest/plugin-manifest'
+import type { MemoryProvider } from '../../memory-providers/memory-provider-interface'
 import { PLUGIN_V1_EVENT_ALIASES } from '../contributions/plugin-event-contribution'
 import { isPluginHookName, type PluginHookName } from '../contributions/plugin-hook-contribution'
 import type { PluginHookHandler } from './plugin-worker-hooks'
@@ -72,6 +73,9 @@ export type PluginWorkerOrcaApi = {
     set(key: string, value: string): Promise<void>
     delete(key: string): Promise<void>
   }
+  memoryProviders: {
+    register(provider: MemoryProvider): PluginDisposable
+  }
   /** Consented capability kinds (informational — the host re-gates). */
   grantedCapabilities: readonly string[]
   log(message: string): void
@@ -106,6 +110,7 @@ export type PluginWorkerApiTables = {
   hooks: Map<PluginHookName, Set<PluginHookHandler>>
   panelRequests: Map<string, PluginPanelRequestHandler>
   dataListeners: Record<PluginDataChanged['area'], Set<DataListener>>
+  memoryProviders: Map<string, MemoryProvider>
 }
 
 export function createPluginWorkerApiTables(): PluginWorkerApiTables {
@@ -114,7 +119,8 @@ export function createPluginWorkerApiTables(): PluginWorkerApiTables {
     events: new Map(),
     hooks: new Map(),
     panelRequests: new Map(),
-    dataListeners: { storage: new Set(), settings: new Set() }
+    dataListeners: { storage: new Set(), settings: new Set() },
+    memoryProviders: new Map()
   }
 }
 
@@ -241,6 +247,22 @@ export function createPluginWorkerOrcaApi(input: {
       },
       set: (key: string, value: string) => ok('secrets.set', { key, value }),
       delete: (key: string) => ok('secrets.delete', { key })
+    }),
+    memoryProviders: Object.freeze({
+      register(provider: MemoryProvider) {
+        if (!provider?.descriptor?.id) {
+          throw new TypeError('orca.memoryProviders.register requires provider.descriptor.id')
+        }
+        const id = provider.descriptor.id
+        tables.memoryProviders.set(id, provider)
+        return {
+          dispose: () => {
+            if (tables.memoryProviders.get(id) === provider) {
+              tables.memoryProviders.delete(id)
+            }
+          }
+        }
+      }
     }),
     grantedCapabilities: Object.freeze([...input.grantedCapabilities]),
     log: (message: string) => input.log(String(message))

@@ -51,6 +51,11 @@ import {
   pluginMcpServerContributionSchema
 } from './plugin-mcp-server-contribution'
 import {
+  PLUGIN_MEMORY_PROVIDER_LIMIT,
+  PLUGIN_MEMORY_PROVIDERS_SINCE,
+  pluginMemoryProviderContributionSchema
+} from './plugin-memory-provider-contribution'
+import {
   PLUGIN_STATUS_BAR_ITEM_LIMIT,
   PLUGIN_STATUS_BAR_SINCE,
   pluginStatusBarItemContributionSchema
@@ -78,7 +83,8 @@ export const PLUGIN_CONTRIBUTION_POINTS = [
   'newFiles',
   'settings',
   'statusBarItems',
-  'mcpServers'
+  'mcpServers',
+  'memoryProviders'
 ] as const
 
 export type PluginContributionPoint = (typeof PLUGIN_CONTRIBUTION_POINTS)[number]
@@ -244,6 +250,12 @@ export const pluginContributesFields = {
     PLUGIN_MCP_SERVER_LIMIT,
     'MCP servers Orca offers to the agents it launches on this host, listed under From plugins in Settings → MCP servers.',
     PLUGIN_MCP_SERVERS_SINCE
+  ),
+  memoryProviders: contributionList(
+    pluginMemoryProviderContributionSchema,
+    PLUGIN_MEMORY_PROVIDER_LIMIT,
+    'External memory providers registered by the plugin worker.',
+    PLUGIN_MEMORY_PROVIDERS_SINCE
   )
 } satisfies Record<PluginContributionPoint, z.ZodType>
 
@@ -295,5 +307,7 @@ export const PLUGIN_CONTRIBUTION_POINT_POLICY: Record<
   // Why declarative: a static item only names its own command; updating it needs a worker.
   statusBarItems: { execution: 'declarative', catalogType: null, bindsContent: false },
   // Why bound: a command server runs on the host for every agent session, so approval names it.
-  mcpServers: { execution: 'declarative', catalogType: 'instructions', bindsContent: true }
+  mcpServers: { execution: 'declarative', catalogType: 'instructions', bindsContent: true },
+  // Why trusted-worker: memory providers run out-of-process worker code with turn/scope hooks.
+  memoryProviders: { execution: 'trusted-worker', catalogType: null, bindsContent: false }
 }

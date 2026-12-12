@@ -15,6 +15,7 @@ export type RelayGrant = { owner: string; folders: RelayFolders }
 export const MCP_HOST_LIST_RELAY_OWNER = 'mcp-host-list'
 
 const PATH = /^\/(bot-tools|mcp-servers|mcp-processes)\/([A-Za-z0-9_-]{8,64})\/mcp(\?.*)?$/
+const MEMORY_PATH = /^\/memory-mcp\/([a-z0-9][a-z0-9._-]{0,63})\/mcp(\?.*)?$/
 const NORMALIZE_QUERY = '?normalize=array-items'
 
 const hashToken = (token: string): string => createHash('sha256').update(token).digest('hex')
@@ -36,6 +37,34 @@ export function relayProcessUrl(
   normalizeForAntigravity = false
 ): string {
   return `${origin}/mcp-processes/${serverId}/mcp${normalizeForAntigravity ? NORMALIZE_QUERY : ''}`
+}
+
+/** A memory provider's scoped relay address. */
+export function relayMemoryToolUrl(
+  origin: string,
+  providerId: string,
+  normalizeForAntigravity = false
+): string {
+  return `${origin}/memory-mcp/${providerId}/mcp${normalizeForAntigravity ? NORMALIZE_QUERY : ''}`
+}
+
+export type RelayMemoryPath = {
+  providerId: string
+  normalizeForAntigravity: boolean
+}
+
+export function relayMemoryToolPath(path: string): RelayMemoryPath | null {
+  const match = MEMORY_PATH.exec(path)
+  if (!match) {
+    return null
+  }
+  const normalizeForAntigravity =
+    match[2] !== undefined &&
+    new URLSearchParams(match[2].slice(1)).get('normalize') === 'array-items'
+  return {
+    providerId: match[1]!,
+    normalizeForAntigravity
+  }
 }
 
 /** What a request path names; null for any other path. */

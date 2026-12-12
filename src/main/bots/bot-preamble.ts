@@ -1,7 +1,7 @@
 // What every session in a bot's home is told before its first message: who it is, what it remembers, and how it works.
 import { AGENT_STATUS_RULE } from '../../shared/orchestration/mailbox/agent-status-rule'
 import { join } from 'node:path'
-import { isBotAgent, type Bot, type BotAgent } from '../../shared/bot-types'
+import { botNativeMemoryOn, isBotAgent, type Bot, type BotAgent } from '../../shared/bot-types'
 import { BOT_MEMORY_INDEX_LINE_CAP, loadedBotMemoryLines } from '../../shared/bot-memory-lines'
 import { fenceQuotedText } from '../../shared/quoted-text-fence'
 import { BOT_QUIET_MARKER } from '../../shared/bot-quiet-result'
@@ -183,6 +183,7 @@ export function buildBotPreamble(input: {
   agent: BotAgent
   soul: string | null
   memory: string | null
+  nativeMemoryOn?: boolean
 }): string {
   const { tools, rules } = botRulesSections(input.agent)
   return [
@@ -190,7 +191,7 @@ export function buildBotPreamble(input: {
     tools,
     `## SOUL.md\n\n${input.soul?.trim() || '(empty)'}`,
     botNameLine(input.name),
-    `## MEMORY.md\n\n${quotedBotMemory(input.memory)}`,
+    ...(input.nativeMemoryOn === false ? [] : [`## MEMORY.md\n\n${quotedBotMemory(input.memory)}`]),
     rules
   ].join('\n\n')
 }
@@ -223,11 +224,12 @@ export type BotHomeFiles = { soul: string | null; memory: string | null }
 
 export async function readBotHomeFiles(
   fs: Pick<BotHomeFilesystem, 'readText'>,
-  folder: string
+  folder: string,
+  options?: { readMemory?: boolean }
 ): Promise<BotHomeFiles> {
   const [soul, memory] = await Promise.all([
     fs.readText(join(folder, 'SOUL.md')),
-    fs.readText(join(folder, 'MEMORY.md'))
+    options?.readMemory === false ? Promise.resolve(null) : fs.readText(join(folder, 'MEMORY.md'))
   ])
   return { soul, memory }
 }
@@ -235,18 +237,19 @@ export async function readBotHomeFiles(
 /** Read when a conversation's agent starts; a running chat hears of later edits from its turn context. */
 export async function readBotPreamble(
   fs: Pick<BotHomeFilesystem, 'readText'>,
-  bot: Pick<Bot, 'name' | 'agent'>,
+  bot: Pick<Bot, 'name' | 'agent'> & Partial<Pick<Bot, 'nativeMemory'>>,
   folder: string,
   onRead?: (files: BotHomeFiles) => void
 ): Promise<string> {
-  const files = await readBotHomeFiles(fs, folder)
+  const nativeMemoryOn = botNativeMemoryOn(bot)
+  const files = await readBotHomeFiles(fs, folder, { readMemory: nativeMemoryOn })
   onRead?.(files)
-  return buildBotPreamble({ name: bot.name, agent: bot.agent, ...files })
+  return buildBotPreamble({ name: bot.name, agent: bot.agent, ...files, nativeMemoryOn })
 }
 
 /** The preamble for a session in a bot's home workspace, read from the folder it runs in; null elsewhere. */
 export async function botSessionPreamble<
-  B extends Pick<Bot, 'name' | 'agent' | 'folderWorkspaceId'>
+  B extends Pick<Bot, 'name' | 'agent' | 'folderWorkspaceId'> & Partial<Pick<Bot, 'nativeMemory'>>
 >(
   bots: readonly B[],
   session: {
@@ -267,7 +270,10 @@ export async function botSessionPreamble<
     return null
   }
   const agent = botSessionAgent(bot.agent, session.provider)
-  return readBotPreamble(fs, { name: bot.name, agent }, session.launchDirectory, (files) =>
-    onRead?.(bot, files, agent)
+  return readBotPreamble(
+    fs,
+    { name: bot.name, agent, ...(bot.nativeMemory ? { nativeMemory: bot.nativeMemory } : {}) },
+    session.launchDirectory,
+    (files) => onRead?.(bot, files, agent)
   )
 }

@@ -67,8 +67,22 @@ export abstract class OrcaRuntimeWithBotSessionHost extends OrcaRuntimeWithBots 
         botChats: (bot, sessionId) => this.botSessions.chatsOf(bot, sessionId),
         pairedBotRosters: this.pairedBotRosters.read,
         clientName: (installationId) => listeningClients(this, installationId)[0]?.name ?? null,
-        scrubToolSecrets: (bot) => this.scrubBotToolSecrets(bot)
+        scrubToolSecrets: (bot) => this.scrubBotToolSecrets(bot),
+        memoryCoordinator: this.memoryProviders.coordinator
       }),
+      onStructuredHostInstalled: (
+        host: Parameters<typeof this.memoryProviders.coordinator.attachTurnCompletionHost>[0]
+      ) =>
+        this.memoryProviders.coordinator.attachTurnCompletionHost(host, {
+          resolveWorkspacePath: async (id) =>
+            (await this.resolveRuntimeFileTarget(`id:${id}`)).worktree.path,
+          readSessionRole: (sessionId) =>
+            this.lookAround.botOfLook(sessionId) !== null
+              ? 'look-around'
+              : this.lookAround.botOfTidyUp(sessionId) !== null
+                ? 'tidy-up'
+                : undefined
+        }),
       assertQueuedMessageAllowed: (sessionId: string, messageId: string) =>
         this.assertStructuredQueuedMessageAllowed(sessionId, messageId),
       onMessageAdmitted: (message: AdmittedMessage) => this.onChatMessageAdmitted(message),

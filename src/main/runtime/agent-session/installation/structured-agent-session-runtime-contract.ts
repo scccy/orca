@@ -15,6 +15,8 @@ import type { NativeChatShellEnvironmentPolicy } from '../../../../shared/native
 import type { ClaudeStructuredAuthPolicy } from '../../../claude-accounts/runtime-auth/claude-structured-auth-policy'
 import type { RuntimeAgentAccountHomeResolver } from '../model-catalog/structured-agent-model-catalog-wiring'
 import type { ClaudeCliFlagSupport } from '../../../claude/cli-capabilities/claude-cli-flag-support'
+import type { DshMemoryGuardInput } from '../../../dsh/dsh-memory-guard'
+import type { StructuredAgentSessionHost } from '../../../native-chat/agent-session-wire/host/structured-agent-session-host'
 import type { StructuredAgentSessionLogger } from '../../../native-chat/agent-session-wire/host/structured-agent-session-logger'
 import type { AgentSessionStatusSummary } from '../../../../shared/agent-session/agent-session-wire'
 import type { AgentSessionTurnCompletionEvent } from '../../../../shared/agent-session/view/agent-session-turn-completion-wire'
@@ -100,6 +102,13 @@ export type StructuredAgentSessionRuntimeDeps = StructuredAgentSessionTransportO
     relays: boolean,
     spawnToken?: string
   ) => Promise<SessionMcpTools>
+  /** Optional DSH anti-double-hook memory guard when Orca manages external memory for the session. */
+  resolveSessionMemoryGuard?: (
+    record: AgentSessionRecord,
+    launchDirectory: string
+  ) => Promise<DshMemoryGuardInput | null>
+  /** Optional hook invoked once the StructuredAgentSessionHost is installed (e.g. for async retain). */
+  onStructuredHostInstalled?: (host: StructuredAgentSessionHost) => (() => void) | void
   /** See `StructuredAgentLaunchSources.resolveLinkedSkills`. */
   resolveSessionLinkedSkills?: (record: AgentSessionRecord) => Promise<LinkedSkills>
   /** See `StructuredAgentLaunchSources.resolveOwnSkills`. */

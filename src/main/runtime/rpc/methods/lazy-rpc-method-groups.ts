@@ -108,6 +108,10 @@ export const DEFAULT_LAZY_RPC_METHOD_GROUPS: readonly LazyRpcMethodGroup[] = [
     streamingNames: ['orcaAccount.subscribe']
   }),
   group(['github.'], async () => (await import('./source-control/github/github')).GITHUB_METHODS),
+  group(
+    ['memoryProviders.'],
+    async () => (await import('./memory-providers')).MEMORY_PROVIDER_METHODS
+  ),
   group(['stats.'], async () => (await import('./host-management/stats')).STATS_METHODS),
   group(
     ['usage.'],

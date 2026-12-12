@@ -36,7 +36,9 @@ export const WORKER_METHODS = {
   /** A panel's `plugin.request`, answered by the handler from `orca.panels.handle`. */
   panelRequest: 'panel.request',
   /** One hook, answered with a decision (plugin-worker-hooks.ts). */
-  runHook: 'hook.run'
+  runHook: 'hook.run',
+  /** One external memory provider method call routed to a registered worker provider. */
+  callMemoryProvider: 'memoryProvider.call'
 } as const
 
 export const pluginWorkerInitSchema = lazyZodSchema(() =>
@@ -69,7 +71,16 @@ export const pluginWorkerDeliverParamsSchema = lazyZodSchema(() =>
 export const pluginWorkerReadySchema = lazyZodSchema(() =>
   z.object({
     /** Command ids the worker registered handlers for (⊆ manifest commands). */
-    commands: z.array(pluginCommandIdSchema).max(PLUGIN_COMMAND_LIMIT)
+    commands: z.array(pluginCommandIdSchema).max(PLUGIN_COMMAND_LIMIT),
+    memoryProviders: z.array(z.string().min(1)).max(32).optional()
+  })
+)
+
+export const pluginWorkerMemoryProviderCallParamsSchema = lazyZodSchema(() =>
+  z.object({
+    providerId: z.string().min(1),
+    method: z.string().min(1),
+    payload: z.unknown().optional()
   })
 )
 

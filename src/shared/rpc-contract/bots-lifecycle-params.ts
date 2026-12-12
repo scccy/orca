@@ -19,7 +19,9 @@ import {
   BotTelegramBotSchema,
   BotLarkAppSchema,
   BotLinearSchema,
-  BotSlackAppSchema
+  BotSlackAppSchema,
+  BotNativeMemorySchema,
+  BotExternalMemorySchema
 } from '../bot-types'
 import { SettableBotAvatar } from './bot-avatar-params'
 import { BotAvatarColorSchema } from '../bots/bot-avatar-color'
@@ -191,6 +193,8 @@ export const BotUpdate = lazyZodSchema(() =>
         tidyUp: z
           .object({ on: z.boolean().optional(), every: z.enum(TIDY_UP_EVERY_CHOICES).optional() })
           .optional(),
+        nativeMemory: BotNativeMemorySchema.optional(),
+        externalMemory: BotExternalMemorySchema.nullable().optional(),
         /** One card's answer, merged on the host into what the bot has, so answers on other cards are kept.
          *  Applied inside the host's update queue, so a claim is a compare-and-set. */
         offerAnswer: BotOfferAnswerUpdateSchema.optional(),

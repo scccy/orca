@@ -190,6 +190,7 @@ export async function installOnJournal(
     | ReturnType<NonNullable<StructuredAgentSessionRuntimeDeps['createTurnAttention']>>
     | undefined
   let stopTurnAttention: (() => void) | undefined
+  let stopInstalledHook: (() => void) | undefined
   let stopChatFileSweep: (() => void) | undefined
   let stopCommands: (() => void) | undefined
   let detachCatalog: (() => void) | undefined
@@ -241,10 +242,12 @@ export async function installOnJournal(
     detachCatalog = catalogOwner.attach({ store, host })
     void host.deps.modelCatalog?.prewarm()
     setStructuredAgentSessionHost(host)
+    stopInstalledHook = deps.onStructuredHostInstalled?.(host) ?? undefined
     turnAttention?.start()
   } catch (error) {
     turnAttention?.stop()
     stopTurnAttention?.()
+    stopInstalledHook?.()
     detachCatalog?.()
     stopCommands?.()
     stopChatFileSweep?.()
@@ -264,6 +267,7 @@ export async function installOnJournal(
     stopBackgroundWork: () => {
       turnAttention?.stop()
       stopTurnAttention?.()
+      stopInstalledHook?.()
       const namingStopped = providerNaming.stop()
       detachCatalog?.()
       stopCommands?.()
