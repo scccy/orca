@@ -146,6 +146,9 @@ const {
   thinMacFatResourceBinaries
 } = require('./scripts/desktop-distribution/macos/thin-macos-fat-binaries.cjs')
 const { generateNodeCompileCache } = require('./scripts/generate-node-compile-cache.cjs')
+const {
+  resolveElectronBuilderProductName
+} = require('./scripts/desktop-distribution/macos/zangai-product-name.cjs')
 
 // Dev channels need release bundle ID/signature/notarization so Squirrel.Mac accepts updates and macOS retains app identity.
 const isMacHourly = process.env.ORCA_MAC_HOURLY === '1'
@@ -338,7 +341,7 @@ const ORCA_MAC_TEAM_ID = '6CX3WHS9HZ'
 /** @type {import('electron-builder').Configuration} */
 module.exports = {
   appId,
-  productName: 'orca葬爱版',
+  productName: resolveElectronBuilderProductName(),
   protocols: [{ name: 'orca葬爱版', schemes: ['orca-zangai'] }],
   releaseInfo: createUpdateManifestReleaseInfo(),
   toolsets: { appimage: '1.0.3' },

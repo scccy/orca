@@ -27,7 +27,11 @@ export function parseBuildMacZangaiArgs(argv = []) {
 }
 
 export function createZangaiPackagerEnv(baseEnv = process.env) {
-  const env = { ...baseEnv, CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
+  const env = {
+    ...baseEnv,
+    CSC_IDENTITY_AUTO_DISCOVERY: 'false',
+    ORCA_ZANGAI_BUILD: '1'
+  }
   delete env.CSC_LINK
   delete env.CSC_KEY_PASSWORD
   delete env.CSC_NAME

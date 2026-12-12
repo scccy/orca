@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
@@ -12,6 +13,11 @@ import {
   parseBuildMacZangaiArgs,
   verifyLipoArm64Output
 } from './build-mac-zangai-local.mjs'
+
+const require = createRequire(import.meta.url)
+const {
+  resolveElectronBuilderProductName
+} = require('./desktop-distribution/macos/zangai-product-name.cjs')
 
 describe('build-mac-zangai-local', () => {
   it('parses supported CLI flags and rejects unknown flags', () => {
@@ -35,6 +41,7 @@ describe('build-mac-zangai-local', () => {
       CSC_NAME: 'Developer ID'
     })
     expect(env.CSC_IDENTITY_AUTO_DISCOVERY).toBe('false')
+    expect(env.ORCA_ZANGAI_BUILD).toBe('1')
     expect(env.CSC_LINK).toBeUndefined()
     expect(env.CSC_KEY_PASSWORD).toBeUndefined()
     expect(env.CSC_NAME).toBeUndefined()
@@ -84,5 +91,14 @@ describe('build-mac-zangai-local', () => {
     expect(commands.executablePath).toBe(resolve('/repo/orca', ZANGAI_EXECUTABLE_REL))
     expect(commands.openCommand).toBe(`open "${resolve('/repo/orca', ZANGAI_APP_BUNDLE_REL)}"`)
     expect(commands.debugCommand).toBe(`"${resolve('/repo/orca', ZANGAI_EXECUTABLE_REL)}"`)
+  })
+
+  it('uses orca葬爱版 on macOS or when ORCA_ZANGAI_BUILD=1 and Orca on Linux/Windows defaults', () => {
+    expect(resolveElectronBuilderProductName('darwin', {})).toBe('orca葬爱版')
+    expect(resolveElectronBuilderProductName('linux', {})).toBe('Orca')
+    expect(resolveElectronBuilderProductName('win32', {})).toBe('Orca')
+    expect(resolveElectronBuilderProductName('linux', { ORCA_ZANGAI_BUILD: '1' })).toBe(
+      'orca葬爱版'
+    )
   })
 })
