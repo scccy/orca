@@ -2,6 +2,7 @@
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { getAppEnvironment, hasAppEnvironment } from '../../shared/app-lifecycle/app-environment'
+import { ZANGAI_USER_DATA_DIR_NAME } from '../../shared/app-lifecycle/identity/zangai-app-identity'
 import { normalizeRuntimePathForComparison } from '../../shared/file-access/cross-platform-path'
 import { getCanonicalUserDataPath } from '../persistence/loading-store/user-data-path'
 
@@ -47,6 +48,7 @@ export function profileStateRoot(paths: ProfileStatePaths = resolveProfileStateP
   const standardProfiles = [
     join(paths.appData, 'orca'),
     join(paths.appData, 'orca-dev'),
+    join(paths.appData, ZANGAI_USER_DATA_DIR_NAME),
     join(paths.home, '.orca'),
     ...(paths.xdgDataHome ? [join(paths.xdgDataHome, 'Orca')] : [])
   ].map(comparable)

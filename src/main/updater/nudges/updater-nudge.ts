@@ -8,10 +8,11 @@ import {
 } from '../lifecycle/updater-state'
 import { isTeamUpdatesDisabled, type TeamUpdatePolicy } from '../releases/updater-release-policy'
 import { UpdaterBuildSelection } from '../releases/updater-build-selection'
+import { isForkAutoUpdateDisabled } from '../zangai-updater-disabled'
 
 export abstract class UpdaterNudge extends UpdaterBuildSelection {
   protected async checkForUpdateNudge(): Promise<void> {
-    if (!app.isPackaged) {
+    if (!app.isPackaged || isForkAutoUpdateDisabled()) {
       return
     }
     if (this.nudgeCheckInFlight) {
@@ -92,6 +93,9 @@ export abstract class UpdaterNudge extends UpdaterBuildSelection {
     lastUpdateCheckAt?: number | null
     forceImmediate?: boolean
   }): void {
+    if (isForkAutoUpdateDisabled()) {
+      return
+    }
     void this.checkForUpdateNudge()
     const checkDailyOnWake = () => {
       void this.checkForUpdateNudge()

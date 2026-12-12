@@ -147,6 +147,10 @@ const {
   thinMacFatResourceBinaries
 } = require('./scripts/desktop-distribution/macos/thin-macos-fat-binaries.cjs')
 const { generateNodeCompileCache } = require('./scripts/generate-node-compile-cache.cjs')
+const {
+  resolveElectronBuilderProductName,
+  resolveElectronBuilderPublish
+} = require('./scripts/desktop-distribution/macos/zangai-product-name.cjs')
 
 // Dev channels need release bundle ID/signature/notarization so Squirrel.Mac accepts updates and macOS retains app identity.
 const isMacHourly = process.env.ORCA_MAC_HOURLY === '1'
@@ -181,7 +185,7 @@ const extraMetadata = buildElectronBuilderExtraMetadata({
 })
 // Separate dev-channel repos: 24 hourly tags/day would evict stable/RC from the ten-entry release feed; isolate adhoc from hourly subscribers too.
 const devChannelRepo = isHourlyChannel ? 'orca-hourly' : isAdhocChannel ? 'orca-adhoc' : null
-const appId = 'com.stablyai.orca'
+const appId = 'com.scccy.orca.zangai'
 const featureWallResources = {
   from: 'resources/onboarding/feature-wall',
   to: 'onboarding/feature-wall'
@@ -340,8 +344,8 @@ const ORCA_MAC_TEAM_ID = '6CX3WHS9HZ'
 /** @type {import('electron-builder').Configuration} */
 module.exports = {
   appId,
-  productName: 'Orca',
-  protocols: [{ name: 'Orca', schemes: ['orca'] }],
+  productName: resolveElectronBuilderProductName(),
+  protocols: [{ name: 'orca葬爱版', schemes: ['orca-zangai'] }],
   releaseInfo: createUpdateManifestReleaseInfo(),
   toolsets: { appimage: '1.0.3' },
   // Temporary while on SignPath quota: omit the INTEGRITY/ELECTRONASAR resource from Orca.exe
@@ -999,15 +1003,25 @@ module.exports = {
       }
     ],
     target: [
+      // 测试阶段仅编译 Apple Silicon (arm64)，避免 Rosetta/交叉编译导致原生依赖不稳定；
+      // 如需恢复 Intel Mac 构建，取消下方 'x64' 注释并跑通 darwin-x64 原生依赖交叉编译即可。
       {
         target: 'dmg',
-        arch: ['x64', 'arm64']
+        arch: [
+          'arm64'
+          // 'x64',
+        ]
       },
       {
         target: 'zip',
-        arch: ['x64', 'arm64']
+        arch: [
+          'arm64'
+          // 'x64',
+        ]
       }
-    ]
+    ],
+    // macOS / orca葬爱版产物绝不生成 app-update.yml。
+    publish: null
   },
   // Why: release builds should fail if signing is unavailable instead of
   // silently downgrading to ad-hoc artifacts that look shippable in CI logs.
@@ -1122,14 +1136,15 @@ module.exports = {
   // Dual-arch builds need target node-pty rebuilds or Intel Macs get arm64 binaries and posix_spawnp failure.
   // beforeBuild performs targeted rebuild then returns false to skip optional cpu-features.
   npmRebuild: true,
-  publish: {
+  // macOS 与 ORCA_ZANGAI_BUILD=1 下置 null，避免生成 app-update.yml 误更新回 stablyai；
+  // Linux CI 下保留 publish 配置，确保 electron-builder FpmTarget 正确写入 deb/rpm 的 resources/package-type。
+  publish: resolveElectronBuilderPublish(process.platform, process.env, {
     provider: 'github',
     owner: 'stablyai',
     repo: devChannelRepo ?? 'orca',
-    // Keep main-repo releases draft until release-cut verifies all assets; early --publish always would expose missing Windows installers.
     releaseType: devChannelRepo ? 'prerelease' : 'draft',
     ...getWindowsUpdateChannelPublishOptions()
-  }
+  })
 }
 
 // Stamp the effective channel version where node-mode CLI code can read it.
