@@ -13,6 +13,7 @@ import { BotTidyUpSection } from '../../settings/bots/BotTidyUpSection'
 import { BotToolsSection } from '../../settings/bots/BotToolsSection'
 import { botFolderDisplay } from '../bot-presentation'
 import { BotComputerPage } from './BotComputerPage'
+import { BotExternalMemoryPage } from './BotExternalMemoryPage'
 import { BotMemoryTopicFiles } from './BotMemoryTopicFiles'
 import type { BotSettingsPlace } from './bot-settings-place'
 import { BotSharingPage } from './BotSharingPage'
@@ -75,6 +76,8 @@ export function BotSettingsSubpage({
       ) : (
         <NoHome bot={bot} />
       )
+    case 'external-memory':
+      return <BotExternalMemoryPage bot={bot} update={update} />
     case 'connectors':
       return <BotConnectorsSection bot={bot} />
     case 'who-can-ask':

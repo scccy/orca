@@ -9,6 +9,7 @@ import { OrchestrationPane } from '../orchestration/OrchestrationPane'
 import { VoicePane } from '../voice/VoicePane'
 import { SettingsSection } from '../section-layout/SettingsSection'
 import { McpServersSettings } from '../mcp-servers/McpServersSettings'
+import { MemorySettingsPane } from '../memory/MemorySettingsPane'
 import { SettingsHostScopeUnavailableNotice } from '../host-scope/SettingsHostScopePicker'
 import { LOCAL_SETTINGS_HOST_SCOPE } from '../host-scope/settings-host-scope'
 import { wslHostDistroForTarget } from '@/runtime/provider-accounts/ownership/wsl-host-account-owner'
@@ -139,6 +140,33 @@ export function renderAccountsSettingsSection(
           wslDistros={terminal.windowsTerminalCapabilities.wslDistros}
           wslCapabilitiesLoading={terminal.windowsTerminalCapabilities.isLoading}
           accountOwnerPlatform={terminal.windowsTerminalCapabilities.hostPlatform}
+        />
+      )}
+    </SettingsSection>
+  )
+}
+
+export function renderMemorySettingsSection(
+  context: SettingsRenderContext,
+  t: Translate = translate
+): React.JSX.Element {
+  const { model, navigation, view } = context
+  return (
+    <SettingsSection
+      id="memory"
+      title={t('settings.memory.title', 'Memory')}
+      description={t(
+        'settings.memory.description',
+        'Manage external memory plugins, shared project knowledge bases, and per-bot memory settings.'
+      )}
+      searchEntries={navigation.getSectionSearchEntries('memory')}
+    >
+      {!view.isSectionMounted('memory') ? null : !model.settingsHostScope.available ? (
+        <SettingsHostScopeUnavailableNotice />
+      ) : (
+        <MemorySettingsPane
+          key={runtimeTargetEnvironmentId(model.settingsHostScope.target) ?? 'local'}
+          target={model.settingsHostScope.target}
         />
       )}
     </SettingsSection>
