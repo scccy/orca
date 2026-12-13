@@ -145,7 +145,6 @@ export abstract class OrcaRuntimeWithBots extends OrcaRuntimeWithBotTeamShare {
       )?.catch(() => undefined)
       void this.larkHost?.forgetBot(botId).catch(() => undefined)
       void this.bots.slackIcons.forget(botId).catch(() => undefined)
-      void this.memoryService?.forgetBot(botId).catch(() => undefined)
     }
   })
 
