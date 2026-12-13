@@ -197,6 +197,18 @@ export class HindsightSharedKnowledge implements SharedKnowledgeApi {
     return Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : []
   }
 
+  async listBotLinkedKBIds(botId: string, auth?: SharedKnowledgeAuth): Promise<string[]> {
+    const client = this.resolveClient(auth)
+    const fromServer = await this.readBotLinkedKbIds(client, botId).catch(() => [])
+    const cached: string[] = []
+    for (const [kbId, bots] of this.cacheFor(client).linkedBotsByKb.entries()) {
+      if (bots.has(botId)) {
+        cached.push(kbId)
+      }
+    }
+    return [...new Set([...fromServer, ...cached])]
+  }
+
   async linkBotToProjectKB(input: SharedKnowledgeLinkBotInput): Promise<{ ok: boolean }> {
     if (input.permission && input.permission !== 'ro') {
       throw new Error(
@@ -273,13 +285,20 @@ export class HindsightSharedKnowledge implements SharedKnowledgeApi {
     for (const [kbId, meta] of this.cacheFor(client).knownKbMeta.entries()) {
       upsert(kbId, { projectKey: meta.projectKey, name: meta.name })
     }
-    for (const remote of await client.listKnowledgeBanks().catch(() => [])) {
+    const [remoteKbs, remoteBanks, directBotKbs] = await Promise.all([
+      client.listKnowledgeBanks({ timeoutMs: 3_000 }).catch(() => []),
+      client.listBanks().catch(() => []),
+      input.botId
+        ? this.readBotLinkedKbIds(client, input.botId).catch(() => [])
+        : Promise.resolve([])
+    ])
+    for (const remote of remoteKbs) {
       upsert(
         remote.bank_id,
         remote.document_count !== undefined ? { docCount: remote.document_count } : {}
       )
     }
-    for (const bank of await client.listBanks().catch(() => [])) {
+    for (const bank of remoteBanks) {
       const botId = botIdFromBankId(bank.bank_id)
       if (!botId) {
         continue
@@ -289,7 +308,7 @@ export class HindsightSharedKnowledge implements SharedKnowledgeApi {
       }
     }
     if (input.botId) {
-      for (const kbId of await this.readBotLinkedKbIds(client, input.botId).catch(() => [])) {
+      for (const kbId of directBotKbs) {
         upsert(kbId, { linkedBotIds: [input.botId] })
       }
     }

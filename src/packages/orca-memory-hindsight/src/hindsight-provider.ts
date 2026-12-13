@@ -266,12 +266,10 @@ export class HindsightMemoryProvider implements MemoryProvider {
         .catch(() => undefined)
     }
     const linkedKBIds = await this.sharedKnowledge
-      .listLinkedKBs({
-        botId: input.botId,
+      .listBotLinkedKBIds(input.botId, {
         adminConfig: input.adminConfig,
         adminSecrets: input.adminSecrets
       })
-      .then((kbs) => kbs.map((kb) => kb.kbId))
       .catch(() => [])
     const { token } = this.relayGuard.provisionBotKey(input.botId, bankId, linkedKBIds)
     const existingConfig: MemoryProviderConfigRecord = input.existingBotConfig ?? {}

@@ -485,4 +485,61 @@ describe('MemoryRuntimeCoordinator', () => {
     expect(resolveGitCommonDir).toHaveBeenCalledOnce()
     expect(beforeTurn).toHaveBeenCalledOnce()
   })
+
+  it('honors configured reflectTimeoutMs in beforeTurnRecall beyond default recallTimeoutMs', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'orca-mem-coord-reftimeout-'))
+    tempDirs.push(dir)
+    resetStore = installFakeEncryptedSecretStore()
+
+    const configStore = new MemoryProviderConfigStore(defaultMemoryProviderConfigPath(dir))
+    await configStore.updateAdminConfig('test-mem', { reflectTimeoutMs: '200' })
+    const credentialStore = new MemoryCredentialStore(dir)
+    const registry = new MemoryProviderRegistry(configStore, credentialStore)
+    const bot = makeBot({
+      externalMemory: { on: true, providerId: 'test-mem', autoInjectMode: 'auto' }
+    })
+    const resolver = new ScopeResolver({ bots: () => [bot] })
+    const relay = new BotToolRelay(async () => new Response('{}'))
+    const coordinator = new MemoryRuntimeCoordinator(registry, resolver, relay)
+
+    let onEnter: (() => void) | null = null
+    let finishBeforeTurn: (() => void) | null = null
+    registry.registerProvider(
+      {
+        descriptor: makeDescriptor(),
+        getStatus: async () => ({ ok: true, state: 'connected' }),
+        describeScopes: async () => [],
+        recall: async () => ({ items: [] }),
+        write: async () => ({ ok: true }),
+        forget: async () => ({ ok: true, removedCount: 0 }),
+        beforeTurn: async () => {
+          onEnter?.()
+          await new Promise<void>((resolve) => {
+            finishBeforeTurn = resolve
+          })
+          return { items: [{ id: '1', content: 'Synthesized slow reflect', scope: 'bot-private' }] }
+        }
+      },
+      { recallTimeoutMs: 20, retainTimeoutMs: 1_000 }
+    )
+
+    vi.useFakeTimers()
+    try {
+      const entered = new Promise<void>((resolve) => {
+        onEnter = resolve
+      })
+      const pending = coordinator.beforeTurnRecall({
+        sessionId: 'sess-1',
+        workspaceId: 'folder:folder-bot-1',
+        message: userMessage('reflect test')
+      })
+      await entered
+      await vi.advanceTimersByTimeAsync(50)
+      finishBeforeTurn!()
+      const recalled = await pending
+      expect(recalled).toContain('Synthesized slow reflect')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

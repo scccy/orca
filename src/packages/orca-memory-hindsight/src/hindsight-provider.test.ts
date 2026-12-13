@@ -431,4 +431,39 @@ describe('orca-memory-hindsight plugin', () => {
     expect(status.state).toBe('connected')
     expect(secretStore.has('relaySigningSecret')).toBe(true)
   })
+
+  it('provisionBotKey reads linked KBs from bot bank config without scanning /knowledge-banks', async () => {
+    const relayGuard = new BotToolRelayScopeGuard('test-relay-secret')
+    const provider = new HindsightMemoryProvider({ adminConfig: { endpoint }, relayGuard })
+    await provider.client.ensureMemoryBank('orca::bot::bot-fast')
+    await provider.client.patchBankConfig('orca::bot::bot-fast', {
+      knowledge_banks: ['kb::proj::fast-proj']
+    })
+
+    const reqStart = server.requests.length
+    const provisioned = await provider.provisionBotKey({
+      botId: 'bot-fast',
+      botName: 'Fast Bot',
+      adminConfig: { endpoint }
+    })
+    const provPaths = server.requests.slice(reqStart).map((r) => r.path)
+    expect(provPaths.some((p) => p.includes('/knowledge-banks'))).toBe(false)
+    const claims = relayGuard.verifyBotKey(provisioned.botSecrets.botKey)
+    expect(claims.linkedKBIds).toEqual(['kb::proj::fast-proj'])
+
+    // listLinkedKBs still resolves bot-linked KBs even when /knowledge-banks returns 503.
+    const failing = new HindsightMemoryProvider({
+      adminConfig: { endpoint },
+      fetchImpl: async (url, init) => {
+        if (String(url).includes('/knowledge-banks')) {
+          return new Response(JSON.stringify({ detail: 'knowledge embedder unavailable' }), {
+            status: 503
+          })
+        }
+        return fetch(url, init)
+      }
+    })
+    const linked = await failing.sharedKnowledge.listLinkedKBs({ botId: 'bot-fast' })
+    expect(linked.map((kb) => kb.kbId)).toEqual(['kb::proj::fast-proj'])
+  })
 })

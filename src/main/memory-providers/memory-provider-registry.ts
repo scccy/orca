@@ -23,6 +23,7 @@ import type { PluginWorkerHandle } from '../plugins/workers/parent-process/plugi
 import type { PluginRunState } from '../plugins/workers/worker-supervision/plugin-supervisor'
 import type { MemoryProviderConfigStore } from './memory-provider-config-store'
 import type { MemoryCredentialStore } from './memory-credential-store'
+import { resolveMemoryRecallTimeoutMs } from './memory-turn-payloads'
 
 export type MemoryProviderPluginHost = {
   getDiscovered(): readonly DiscoveredPlugin[]
@@ -277,7 +278,8 @@ export class MemoryProviderRegistry {
       getStatus: (ctxOrInput) => invoke('getStatus', ctxOrInput, recallTimeoutMs),
       describeScopes: (ctx: MemoryScopeContext) => invoke('describeScopes', ctx, recallTimeoutMs),
       onSessionStart: (ctx, auth) => invoke('onSessionStart', { ctx, auth }, recallTimeoutMs),
-      beforeTurn: (input) => invoke('beforeTurn', input, recallTimeoutMs),
+      beforeTurn: (input) =>
+        invoke('beforeTurn', input, resolveMemoryRecallTimeoutMs(recallTimeoutMs, input.auth)),
       afterTurn: (input) => invoke('afterTurn', input, retainTimeoutMs),
       beforeCompaction: (input) => invoke('beforeCompaction', input, retainTimeoutMs),
       onSessionEnd: (ctx, auth) => invoke('onSessionEnd', { ctx, auth }, retainTimeoutMs),

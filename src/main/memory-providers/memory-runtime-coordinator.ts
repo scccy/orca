@@ -21,6 +21,7 @@ import {
   extractMemoryTurnMessagesFromItems,
   extractMessageText,
   formatRecallResult,
+  resolveMemoryRecallTimeoutMs,
   scrubTurnMessagesWithSecrets
 } from './memory-turn-payloads'
 import type { ResolvedBotScope, ScopeResolver } from './scope-resolver'
@@ -103,7 +104,7 @@ export class MemoryRuntimeCoordinator {
             auth: { ...auth, botConfig: ext.botConfig ?? {} }
           })
           .catch(() => null),
-        entry.recallTimeoutMs,
+        resolveMemoryRecallTimeoutMs(entry.recallTimeoutMs, auth),
         null
       )
       return formatRecallResult(entry.provider.descriptor.name, result)
