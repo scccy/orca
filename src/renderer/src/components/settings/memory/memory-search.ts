@@ -4,7 +4,7 @@ import type { Translate } from '@/i18n/use-translate'
 import { searchKeywordTranslator } from '../search/settings-search-keywords'
 
 export function getMemoryPaneSearchEntries(t: Translate = translate): SettingsSearchEntry[] {
-  const keyword = searchKeywordTranslator(t)
+  const translateSearchKeyword = searchKeywordTranslator(t)
   return [
     {
       title: t('settings.memory.title', 'Memory'),
@@ -13,12 +13,12 @@ export function getMemoryPaneSearchEntries(t: Translate = translate): SettingsSe
         'Manage external memory plugins, shared project knowledge bases, and per-bot memory settings.'
       ),
       keywords: [
-        ...keyword('settings.memory.search.memory', 'memory'),
-        ...keyword('settings.memory.search.externalMemory', 'external memory'),
-        ...keyword('settings.memory.search.nativeMemory', 'native memory'),
-        ...keyword('settings.memory.search.knowledgeBase', 'knowledge base'),
-        ...keyword('settings.memory.search.plugins', 'plugins'),
-        ...keyword('settings.memory.search.scopes', 'scopes')
+        ...translateSearchKeyword('settings.memory.search.memory', 'memory'),
+        ...translateSearchKeyword('settings.memory.search.externalMemory', 'external memory'),
+        ...translateSearchKeyword('settings.memory.search.nativeMemory', 'native memory'),
+        ...translateSearchKeyword('settings.memory.search.knowledgeBase', 'knowledge base'),
+        ...translateSearchKeyword('settings.memory.search.plugins', 'plugins'),
+        ...translateSearchKeyword('settings.memory.search.scopes', 'scopes')
       ]
     }
   ]

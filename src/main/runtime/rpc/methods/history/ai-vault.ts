@@ -7,6 +7,7 @@ import {
   AiVaultSetSearchEnabledParamsSchema
 } from '../../../../../shared/ai-vault/search/ai-vault-search-contract'
 import { sessionSearchTransportForClient } from '../../../../../shared/ai-vault/search/ai-vault-search-transport'
+import type { AiVaultSearchNamedSession } from '../../../../../shared/ai-vault/search/ai-vault-search-title-match'
 import {
   searchSessionService,
   sessionSearchServiceStatus
@@ -55,10 +56,12 @@ export const AI_VAULT_METHODS = [
       const { callerSessionId, ...query } = params
       assertBotSessionSearchAllowed(context.runtime, callerSessionId, context.pairedDeviceId)
       const transport = sessionSearchTransportForClient(context.clientKind)
-      const response = searchSessionService(query, transport, undefined, { redact: false })
+      const search = (chatNamed?: AiVaultSearchNamedSession[]) =>
+        searchSessionService(query, transport, undefined, { redact: false, chatNamed })
       // Suppress unowned journal hits before transport redaction strips source.filePath.
       return supportsStructuredAgentSessions(context)
-        ? searchWithStructuredOwners(response, {
+        ? searchWithStructuredOwners(search, {
+            query: params.titles === false ? undefined : params.query,
             ensureHost: () =>
               ensurePersistedStructuredAgentSessionHostUnlessRefused(() =>
                 context.runtime.ensureStructuredAgentSessionHost()
@@ -66,7 +69,7 @@ export const AI_VAULT_METHODS = [
             transport,
             opensChat: (agent) => clientOpensStructuredChatFromHistory(context, agent)
           })
-        : finalizeUnprojectedSearchResponse(await response, transport)
+        : finalizeUnprojectedSearchResponse(await search(), transport)
     }
   }),
   defineMethod({

@@ -23,7 +23,7 @@ export type MemoryProviderServiceDeps = Omit<ScopeResolverDeps, 'bots'> & {
   userDataPath: string
   bots: () => readonly Bot[]
   botsRoot?: () => string
-  relay?: Pick<BotToolRelay, 'grantMemoryScope' | 'revoke'>
+  relay?: Pick<BotToolRelay, 'grantMemoryScope'>
 }
 
 export class MemoryProviderService {
@@ -32,7 +32,7 @@ export class MemoryProviderService {
   readonly registry: MemoryProviderRegistry
   readonly scopeResolver: ScopeResolver
   readonly coordinator: MemoryRuntimeCoordinator
-  private readonly relay: Pick<BotToolRelay, 'grantMemoryScope' | 'revoke'>
+  private readonly relay: Pick<BotToolRelay, 'grantMemoryScope'>
 
   constructor(private readonly deps: MemoryProviderServiceDeps) {
     this.configStore = new MemoryProviderConfigStore(
@@ -90,11 +90,6 @@ export class MemoryProviderService {
       bot: resolved.bot,
       ctx: input.projectKey ? { ...resolved.ctx, projectKey: input.projectKey } : resolved.ctx
     }
-  }
-
-  async forgetBot(botId: string): Promise<void> {
-    await this.credentialStore.deleteBotSecrets(botId)
-    await this.relay.revoke(botId)
   }
 
   dispose(): void {
