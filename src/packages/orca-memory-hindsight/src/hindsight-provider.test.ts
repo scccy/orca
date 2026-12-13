@@ -112,7 +112,14 @@ describe('orca-memory-hindsight plugin', () => {
       label: 'Hindsight Endpoint',
       defaultValue: 'http://127.0.0.1:8888'
     })
-    expect(botFields.map((f) => f.key)).toEqual(['botKey', 'autoInjectMode'])
+    expect(botFields.map((f) => f.key)).toEqual(['memoryBankId', 'botKey', 'autoInjectMode'])
+    expect(botFields[0]).toMatchObject({
+      key: 'memoryBankId',
+      dynamicOptions: true,
+      allowCustomValue: true,
+      uniquePerBot: true,
+      required: false
+    })
   })
 
   it('maps 3-layer Hindsight scopes accurately in describeScopes using Core MemoryScopeBinding', async () => {
@@ -465,5 +472,159 @@ describe('orca-memory-hindsight plugin', () => {
     })
     const linked = await failing.sharedKnowledge.listLinkedKBs({ botId: 'bot-fast' })
     expect(linked.map((kb) => kb.kbId)).toEqual(['kb::proj::fast-proj'])
+  })
+
+  it('binds custom existing memoryBankId across full lifecycle without overwriting existing bank', async () => {
+    const relayGuard = new BotToolRelayScopeGuard('test-relay-secret')
+    const issuer = new HindsightMemoryProvider({ adminConfig: { endpoint }, relayGuard })
+
+    // Pre-create a simulated legacy bank with a custom display name and pre-existing memory.
+    await issuer.client.ensureMemoryBank('legacy-team-bank', 'Legacy Team Archive')
+    await issuer.client.retain('legacy-team-bank', {
+      async: false,
+      items: [
+        {
+          content: 'Legacy deployment rule: freeze releases every Wednesday night.',
+          document_id: 'legacy-doc-1'
+        }
+      ]
+    })
+
+    // listFieldOptions returns existing banks when fieldKey is memoryBankId, and degrades cleanly otherwise.
+    const bankOptions = await issuer.listFieldOptions({
+      fieldKey: 'memoryBankId',
+      adminConfig: { endpoint },
+      adminSecrets: {},
+      botId: 'bot-legacy'
+    })
+    expect(bankOptions.some((opt) => opt.value === 'legacy-team-bank')).toBe(true)
+    expect(
+      await issuer.listFieldOptions({
+        fieldKey: 'otherField',
+        adminConfig: { endpoint },
+        adminSecrets: {},
+        botId: 'bot-legacy'
+      })
+    ).toEqual([])
+    expect(
+      await issuer.listFieldOptions({
+        fieldKey: 'memoryBankId',
+        adminConfig: { endpoint: 'http://127.0.0.1:1' },
+        adminSecrets: {},
+        botId: 'bot-legacy'
+      })
+    ).toEqual([])
+
+    const botConfig = { memoryBankId: 'legacy-team-bank' }
+    const scope = makeScope({ botId: 'bot-legacy', projectKey: 'orca', sessionId: 'sess-legacy' })
+    const scopes = await issuer.describeScopes(scope, { botConfig })
+    expect(scopes[0].location).toContain('Bank: legacy-team-bank')
+    expect(scopes[0].location).toContain('custom/existing bank')
+
+    const reqStart = server.requests.length
+    const provisioned = await issuer.provisionBotKey({
+      botId: 'bot-legacy',
+      botName: 'Legacy Bot',
+      adminConfig: { endpoint },
+      existingBotConfig: botConfig
+    })
+    const putBankCalls = server.requests
+      .slice(reqStart)
+      .filter((r) => r.method === 'PUT' && r.path === '/v1/default/banks/legacy-team-bank')
+    expect(putBankCalls).toHaveLength(0)
+
+    const token = provisioned.botSecrets.botKey
+    const claims = relayGuard.verifyBotKey(token)
+    expect(claims.memoryBankId).toBe('legacy-team-bank')
+    expect(() => relayGuard.authorizeBankRequest(token, 'legacy-team-bank', 'write')).not.toThrow()
+    expect(() => relayGuard.authorizeBankRequest(token, 'orca::bot::bot-legacy', 'read')).toThrow(
+      BotScopeViolationError
+    )
+
+    const auth = {
+      adminConfig: { endpoint },
+      botConfig,
+      botSecrets: { botKey: token }
+    }
+    const before = await issuer.beforeTurn({
+      ctx: scope,
+      userText: 'When is the deployment freeze?',
+      auth
+    })
+    expect(before?.formattedContext).toContain('freeze releases every Wednesday night')
+
+    const recalled = await issuer.recall({
+      ctx: scope,
+      query: 'deployment freeze',
+      auth
+    })
+    expect(recalled.items[0]?.scope).toBe('legacy-team-bank')
+    expect(recalled.items[0]?.content).toContain('freeze releases every Wednesday night')
+
+    const written = await issuer.write({
+      ctx: scope,
+      content: 'Correction: freeze starts at 18:00.',
+      topic: 'freeze-time',
+      auth
+    })
+    expect(written.uri).toMatch(/^hindsight:\/\/legacy-team-bank\//)
+
+    const browsed = await issuer.browse({ ctx: scope, path: 'documents', auth })
+    expect(browsed.entries.some((e) => e.name === 'legacy-doc-1')).toBe(true)
+
+    await issuer.afterTurn({
+      ctx: scope,
+      turnId: 't-legacy-1',
+      messages: [
+        { role: 'user', text: 'Remember legacy note' },
+        { role: 'assistant', text: 'Saved to legacy bank.' }
+      ],
+      auth
+    })
+
+    // Cross-bank URI targeting the default per-bot bank is rejected, while bound bank URI succeeds.
+    await expect(
+      issuer.forget({
+        ctx: scope,
+        queryOrUri: 'hindsight://orca::bot::bot-legacy/legacy-doc-1',
+        auth
+      })
+    ).rejects.toThrow('Expected a Hindsight document URI for the current memory bank')
+
+    const forgot = await issuer.forget({
+      ctx: scope,
+      queryOrUri: 'hindsight://legacy-team-bank/legacy-doc-1',
+      auth
+    })
+    expect(forgot.removedCount).toBe(1)
+
+    // Link KB onto the custom bound bank and verify MCP URL targets legacy-team-bank.
+    await issuer.sharedKnowledge.ensureProjectKB({ projectKey: 'orca' })
+    await issuer.sharedKnowledge.linkBotToProjectKB({
+      botId: 'bot-legacy',
+      projectKey: 'orca',
+      permission: 'ro',
+      botConfig
+    })
+    const linkedKbs = await issuer.sharedKnowledge.listLinkedKBs({
+      botId: 'bot-legacy',
+      botConfig
+    })
+    expect(linkedKbs.map((kb) => kb.kbId)).toEqual(['kb::proj::orca'])
+
+    const mcp = await issuer.getSessionMcpConfig(scope, auth)
+    expect(mcp?.url).toBe(`${endpoint}/mcp/legacy-team-bank/`)
+
+    // Original bank display name was never overwritten by Orca.
+    const banks = await issuer.client.listBanks()
+    expect(banks.find((b) => b.bank_id === 'legacy-team-bank')?.name).toBe('Legacy Team Archive')
+
+    // Invalid memoryBankId values are rejected.
+    await expect(
+      issuer.describeScopes(scope, { botConfig: { memoryBankId: '../secret-bank' } })
+    ).rejects.toThrow('Invalid Hindsight memoryBankId')
+    await expect(
+      issuer.describeScopes(scope, { botConfig: { memoryBankId: 'foo/bar' } })
+    ).rejects.toThrow('Invalid Hindsight memoryBankId')
   })
 })

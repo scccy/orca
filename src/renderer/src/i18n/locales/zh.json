@@ -39,6 +39,15 @@
     "refreshingDetails": "正在刷新检查详情…"
   },
   "settings": {
+    "memory": {
+      "dynamicOptionsSelectAria": "{{label}} 候选项",
+      "loadingOptions": "正在加载候选项…",
+      "defaultAutoOption": "默认（按 Bot 自动创建）",
+      "refreshOptions": "刷新候选项",
+      "duplicateScopeWarning": "已同时绑定到 {{bots}}。多个 Bot 共用同一私有记忆库会合并私有记忆；跨 Bot 共享知识建议使用 Linked Knowledge Bank。",
+      "botConfigSavedAndReprovisioned": "Bot 记忆配置已保存并已重新签发 Bot 密钥。",
+      "reprovisionAfterConfigChangeFailed": "配置已保存，但自动重新签发 Bot 密钥失败（{{reason}}）。请在后端可达后手动点击签发或轮换 Bot 密钥。"
+    },
     "chat": {
       "permissionsAgentsLink": "设置 → 智能体",
       "permissionsTitle": "新聊天的权限",

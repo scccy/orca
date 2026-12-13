@@ -62,7 +62,8 @@ export type MemoryScopeBinding = z.infer<typeof MemoryScopeBindingSchema>
 export const MemoryProviderConfigFieldOptionSchema = lazyZodSchema(() =>
   z.object({
     value: z.string(),
-    label: z.string()
+    label: z.string(),
+    description: z.string().optional()
   })
 )
 export type MemoryProviderConfigFieldOption = z.infer<typeof MemoryProviderConfigFieldOptionSchema>
@@ -76,6 +77,10 @@ export const MemoryProviderConfigFieldSchema = lazyZodSchema(() =>
     required: z.boolean().optional(),
     defaultValue: z.union([z.string(), z.boolean()]).optional(),
     placeholder: z.string().optional(),
+    description: z.string().optional(),
+    dynamicOptions: z.boolean().optional(),
+    allowCustomValue: z.boolean().optional(),
+    uniquePerBot: z.boolean().optional(),
     options: z.array(MemoryProviderConfigFieldOptionSchema).optional()
   })
 )
@@ -309,27 +314,4 @@ export const BotExternalMemorySchema = lazyZodSchema(() =>
 )
 export type BotExternalMemory = z.infer<typeof BotExternalMemorySchema>
 
-/** Absent nativeMemory means enabled for 100% backward compatibility with existing bots. */
-export function botNativeMemoryOn(
-  bot: { nativeMemory?: BotNativeMemory } | null | undefined
-): boolean {
-  return bot?.nativeMemory?.on ?? true
-}
-
-/** Strips fields marked `secret: true` so plaintext credentials never persist into bot.json or config.json. */
-export function stripSecretConfigFields(
-  config: Readonly<Record<string, MemoryProviderConfigValue>> | undefined,
-  schema: readonly Pick<MemoryProviderConfigField, 'key' | 'secret'>[]
-): Record<string, MemoryProviderConfigValue> {
-  if (!config) {
-    return {}
-  }
-  const secretKeys = new Set(schema.filter((field) => field.secret).map((field) => field.key))
-  const clean: Record<string, MemoryProviderConfigValue> = {}
-  for (const [key, value] of Object.entries(config)) {
-    if (!secretKeys.has(key)) {
-      clean[key] = value
-    }
-  }
-  return clean
-}
+export { botNativeMemoryOn, stripSecretConfigFields } from './memory-provider-config-sanitizer'

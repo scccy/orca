@@ -1,7 +1,15 @@
+import {
+  assertClientKnowledgeBanksSupported,
+  botIdFromBankId,
+  botMemoryBankId,
+  isCustomMemoryBankId,
+  projectKeyFromKbId,
+  projectKnowledgeBankId,
+  readBankLinkedKbIds,
+  resolveEffectiveBankId
+} from './bank-scope.js'
 import type { HindsightHttpClient } from './hindsight-client.js'
-import { HindsightUnsupportedCapabilityError } from './hindsight-types.js'
 import type {
-  MemoryProviderConfigRecord,
   ProjectDocSource,
   SharedKnowledgeApi,
   SharedKnowledgeEnsureProjectKBInput,
@@ -17,31 +25,23 @@ import {
   discoverProjectDocSources
 } from './project-doc-discovery.js'
 
-export { contentSha256 }
-
-export function projectKnowledgeBankId(projectKey: string): string {
-  return `kb::proj::${projectKey}`
-}
-
-export function botMemoryBankId(botId: string): string {
-  return `orca::bot::${botId}`
-}
-
-function projectKeyFromKbId(kbId: string): string {
-  return kbId.startsWith('kb::proj::') ? kbId.slice('kb::proj::'.length) : kbId
-}
-
-function botIdFromBankId(bankId: string): string | null {
-  return bankId.startsWith('orca::bot::') ? bankId.slice('orca::bot::'.length) : null
+export {
+  botMemoryBankId,
+  contentSha256,
+  isCustomMemoryBankId,
+  projectKnowledgeBankId,
+  resolveEffectiveBankId
 }
 
 export type SharedKnowledgeAuth = {
   adminConfig?: MemoryProviderConfigRecord
   adminSecrets?: Record<string, string>
+  botConfig?: MemoryProviderConfigRecord
 }
 
 type KnowledgeCache = {
   linkedBotsByKb: Map<string, Set<string>>
+  linkedBanksByKb: Map<string, Set<string>>
   knownKbMeta: Map<
     string,
     { projectKey: string; name: string; docCount?: number; lastSyncedAt?: string }
@@ -56,7 +56,7 @@ export class HindsightSharedKnowledge implements SharedKnowledgeApi {
   private cacheFor(client: HindsightHttpClient): KnowledgeCache {
     let cache = this.backendCaches.get(client.endpoint)
     if (!cache) {
-      cache = { linkedBotsByKb: new Map(), knownKbMeta: new Map() }
+      cache = { linkedBotsByKb: new Map(), linkedBanksByKb: new Map(), knownKbMeta: new Map() }
       this.backendCaches.set(client.endpoint, cache)
     }
     return cache
@@ -70,21 +70,11 @@ export class HindsightSharedKnowledge implements SharedKnowledgeApi {
     this.resolveClient = resolveClient ?? (() => this.defaultClient)
   }
 
-  private async assertKnowledgeBanksSupported(client: HindsightHttpClient): Promise<void> {
-    const ver = client.cachedVersion ?? (await client.version())
-    if (ver.features && ver.features.knowledge_banks === false) {
-      throw new HindsightUnsupportedCapabilityError(
-        'knowledge_banks',
-        'Server advertised features.knowledge_banks=false'
-      )
-    }
-  }
-
   async ensureProjectKB(
     input: SharedKnowledgeEnsureProjectKBInput
   ): Promise<{ kbId: string; created: boolean }> {
     const client = this.resolveClient(input)
-    await this.assertKnowledgeBanksSupported(client)
+    await assertClientKnowledgeBanksSupported(client)
     const kbId = projectKnowledgeBankId(input.projectKey)
     const name = input.projectName ?? input.projectKey
     const existing = await client.getKnowledgeBank(kbId)
@@ -120,7 +110,7 @@ export class HindsightSharedKnowledge implements SharedKnowledgeApi {
     operationIds: string[]
   }> {
     const client = this.resolveClient(auth)
-    await this.assertKnowledgeBanksSupported(client)
+    await assertClientKnowledgeBanksSupported(client)
     if (sources.length === 0) {
       return {
         kbId,
@@ -188,21 +178,13 @@ export class HindsightSharedKnowledge implements SharedKnowledgeApi {
     }
   }
 
-  private async readBotLinkedKbIds(client: HindsightHttpClient, botId: string): Promise<string[]> {
-    const cfg = await client.getBankConfig(botMemoryBankId(botId))
-    if (!cfg) {
-      return []
-    }
-    const list = cfg.config.knowledge_banks ?? cfg.overrides.knowledge_banks
-    return Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : []
-  }
-
   async listBotLinkedKBIds(botId: string, auth?: SharedKnowledgeAuth): Promise<string[]> {
     const client = this.resolveClient(auth)
-    const fromServer = await this.readBotLinkedKbIds(client, botId).catch(() => [])
+    const bankId = resolveEffectiveBankId(botId, auth?.botConfig)
+    const fromServer = await readBankLinkedKbIds(client, bankId).catch(() => [])
     const cached: string[] = []
-    for (const [kbId, bots] of this.cacheFor(client).linkedBotsByKb.entries()) {
-      if (bots.has(botId)) {
+    for (const [kbId, banks] of this.cacheFor(client).linkedBanksByKb.entries()) {
+      if (banks.has(bankId)) {
         cached.push(kbId)
       }
     }
@@ -216,20 +198,24 @@ export class HindsightSharedKnowledge implements SharedKnowledgeApi {
       )
     }
     const client = this.resolveClient(input)
-    await this.assertKnowledgeBanksSupported(client)
+    await assertClientKnowledgeBanksSupported(client)
     const kbId = input.kbId ?? projectKnowledgeBankId(input.projectKey)
-    const bankId = botMemoryBankId(input.botId)
+    const bankId = resolveEffectiveBankId(input.botId, input.botConfig)
     await client.ensureMemoryBank(bankId, `Orca Bot ${input.botId}`)
-    const current = await this.readBotLinkedKbIds(client, input.botId)
+    const current = await readBankLinkedKbIds(client, bankId)
     const next = current.includes(kbId) ? current : [...current, kbId]
     if (next.length !== current.length) {
       await client.patchBankConfig(bankId, { knowledge_banks: next })
     }
-    const bots = this.cacheFor(client).linkedBotsByKb.get(kbId) ?? new Set<string>()
+    const cache = this.cacheFor(client)
+    const bots = cache.linkedBotsByKb.get(kbId) ?? new Set<string>()
     bots.add(input.botId)
-    this.cacheFor(client).linkedBotsByKb.set(kbId, bots)
-    if (!this.cacheFor(client).knownKbMeta.has(kbId)) {
-      this.cacheFor(client).knownKbMeta.set(kbId, {
+    cache.linkedBotsByKb.set(kbId, bots)
+    const banks = cache.linkedBanksByKb.get(kbId) ?? new Set<string>()
+    banks.add(bankId)
+    cache.linkedBanksByKb.set(kbId, banks)
+    if (!cache.knownKbMeta.has(kbId)) {
+      cache.knownKbMeta.set(kbId, {
         projectKey: input.projectKey,
         name: input.projectKey
       })
@@ -240,13 +226,15 @@ export class HindsightSharedKnowledge implements SharedKnowledgeApi {
   async unlinkBotFromProjectKB(input: SharedKnowledgeUnlinkBotInput): Promise<{ ok: boolean }> {
     const client = this.resolveClient(input)
     const kbId = input.kbId ?? projectKnowledgeBankId(input.projectKey)
-    const bankId = botMemoryBankId(input.botId)
-    const current = await this.readBotLinkedKbIds(client, input.botId)
+    const bankId = resolveEffectiveBankId(input.botId, input.botConfig)
+    const current = await readBankLinkedKbIds(client, bankId)
     const next = current.filter((id) => id !== kbId)
     if (next.length !== current.length) {
       await client.patchBankConfig(bankId, { knowledge_banks: next })
     }
-    this.cacheFor(client).linkedBotsByKb.get(kbId)?.delete(input.botId)
+    const cache = this.cacheFor(client)
+    cache.linkedBotsByKb.get(kbId)?.delete(input.botId)
+    cache.linkedBanksByKb.get(kbId)?.delete(bankId)
     return { ok: true }
   }
 
@@ -289,7 +277,9 @@ export class HindsightSharedKnowledge implements SharedKnowledgeApi {
       client.listKnowledgeBanks({ timeoutMs: 3_000 }).catch(() => []),
       client.listBanks().catch(() => []),
       input.botId
-        ? this.readBotLinkedKbIds(client, input.botId).catch(() => [])
+        ? readBankLinkedKbIds(client, resolveEffectiveBankId(input.botId, input.botConfig)).catch(
+            () => []
+          )
         : Promise.resolve([])
     ])
     for (const remote of remoteKbs) {
@@ -298,8 +288,12 @@ export class HindsightSharedKnowledge implements SharedKnowledgeApi {
         remote.document_count !== undefined ? { docCount: remote.document_count } : {}
       )
     }
+    const targetBankId = input.botId
+      ? resolveEffectiveBankId(input.botId, input.botConfig)
+      : undefined
     for (const bank of remoteBanks) {
-      const botId = botIdFromBankId(bank.bank_id)
+      const botId =
+        input.botId && targetBankId === bank.bank_id ? input.botId : botIdFromBankId(bank.bank_id)
       if (!botId) {
         continue
       }

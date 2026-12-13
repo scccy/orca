@@ -104,10 +104,19 @@ export class BotToolRelayScopeGuard {
   authorizeBankRequest(
     tokenOrClaims: string | BotKeyClaims,
     targetBankId: string,
-    action: 'read' | 'write'
+    action: 'read' | 'write',
+    expectedBotId?: string
   ): BotKeyClaims {
     const claims =
       typeof tokenOrClaims === 'string' ? this.verifyBotKey(tokenOrClaims) : tokenOrClaims
+    if (expectedBotId && claims.botId !== expectedBotId) {
+      throw new BotScopeViolationError(
+        claims.botId,
+        targetBankId,
+        action,
+        `botId "${expectedBotId}" is outside bot scope (${claims.botId})`
+      )
+    }
     const granted = claims.permissions[targetBankId]
     if (!granted) {
       throw new BotScopeViolationError(

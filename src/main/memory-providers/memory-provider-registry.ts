@@ -11,8 +11,7 @@ import {
   MemoryProviderDescriptorSchema,
   type MemoryProviderCapabilities,
   type MemoryProviderConfigValue,
-  type MemoryProviderDescriptor,
-  type MemoryScopeContext
+  type MemoryProviderDescriptor
 } from '../../shared/memory-providers/memory-provider-schemas'
 import {
   isInvalidDiscoveredPlugin,
@@ -276,7 +275,9 @@ export class MemoryProviderRegistry {
         return liveDescriptor
       },
       getStatus: (ctxOrInput) => invoke('getStatus', ctxOrInput, recallTimeoutMs),
-      describeScopes: (ctx: MemoryScopeContext) => invoke('describeScopes', ctx, recallTimeoutMs),
+      describeScopes: (ctx, auth) =>
+        invoke('describeScopes', auth ? { ctx, auth } : ctx, recallTimeoutMs),
+      listFieldOptions: (input) => invoke('listFieldOptions', input, recallTimeoutMs),
       onSessionStart: (ctx, auth) => invoke('onSessionStart', { ctx, auth }, recallTimeoutMs),
       beforeTurn: (input) =>
         invoke('beforeTurn', input, resolveMemoryRecallTimeoutMs(recallTimeoutMs, input.auth)),

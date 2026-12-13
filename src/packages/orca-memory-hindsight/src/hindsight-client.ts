@@ -54,6 +54,11 @@ export class HindsightHttpClient extends HindsightTransport {
 
   async ensureMemoryBank(bankId: string, name?: string, opts: RequestOptions = {}): Promise<void> {
     this.guard(bankId, 'write')
+    // Preserve existing/legacy banks instead of overwriting name, mission, or metadata via PUT.
+    const existing = await this.getBankConfig(bankId, opts)
+    if (existing !== null) {
+      return
+    }
     await this.requestJson('PUT', this.bankPath(bankId), name ? { name } : {}, opts)
   }
 

@@ -79,7 +79,10 @@ async function loadBotConfig(
 ): Promise<HindsightBotConfig> {
   const botKey = await readSecretSafe(orca, 'botKey')
   const modeRaw = await orca.settings.get('autoInjectMode').catch(() => undefined)
+  const bankRaw = await orca.settings.get('memoryBankId').catch(() => undefined)
+  const memoryBankId = typeof bankRaw === 'string' && bankRaw.trim() ? bankRaw.trim() : undefined
   return {
+    ...(memoryBankId ? { memoryBankId } : {}),
     ...(botKey ? { botKey } : {}),
     autoInjectMode: parseAutoInjectMode(modeRaw)
   }

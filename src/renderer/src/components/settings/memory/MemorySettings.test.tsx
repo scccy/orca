@@ -397,6 +397,171 @@ describe('BotMemoryConfigEditor decoupled switches, capabilities, and empty stat
       expect(screen.getByText('project-shared')).toBeTruthy()
     })
   })
+
+  it('supports dynamic bank options, custom value entry, duplicate binding warning, and re-provisioning', async () => {
+    const provider = makeProvider({
+      descriptor: {
+        ...makeProvider().descriptor,
+        botConfigSchema: [
+          {
+            key: 'memoryBankId',
+            label: 'Target Memory Bank ID',
+            type: 'string',
+            dynamicOptions: true,
+            allowCustomValue: true,
+            uniquePerBot: true,
+            required: false,
+            placeholder: 'Auto-create per bot'
+          },
+          { key: 'bot_key', label: 'Bot Key', type: 'string', secret: true }
+        ]
+      }
+    })
+
+    const peerBot = makeBot({
+      id: 'bot-beta',
+      name: 'Beta',
+      externalMemory: {
+        on: true,
+        providerId: 'acme-mem',
+        autoInjectMode: 'auto',
+        botConfig: { memoryBankId: 'shared-legacy-bank' }
+      }
+    })
+    const bot = makeBot({
+      externalMemory: {
+        on: true,
+        providerId: 'acme-mem',
+        autoInjectMode: 'auto'
+      }
+    })
+    hostBotsRef.current = [bot, peerBot]
+
+    callRuntimeRpcMock.mockImplementation(async (_target: unknown, method: string) => {
+      if (method === 'memoryProviders.list') {
+        return { providers: [provider] }
+      }
+      if (method === 'memoryProviders.describeBotScopes') {
+        return { providerId: 'acme-mem', ctx: {}, scopes: [] }
+      }
+      if (method === 'memoryProviders.listFieldOptions') {
+        return {
+          providerId: 'acme-mem',
+          fieldKey: 'memoryBankId',
+          options: [
+            { value: 'shared-legacy-bank', label: 'Shared Legacy Bank (shared-legacy-bank)' },
+            { value: 'custom-bank-2', label: 'custom-bank-2' }
+          ]
+        }
+      }
+      if (method === 'memoryProviders.provisionBotKey') {
+        return {
+          botId: 'bot-alpha',
+          providerId: 'acme-mem',
+          provisioned: true,
+          configuredKeys: ['bot_key']
+        }
+      }
+      return {}
+    })
+
+    const update = vi.fn(async (updates) => makeBot({ ...bot, ...updates }))
+    render(<BotMemoryConfigEditor bot={bot} target={LOCAL_TARGET} update={update} />)
+
+    const bankInput = await screen.findByLabelText<HTMLInputElement>('Target Memory Bank ID')
+    await waitFor(() => {
+      expect(callRuntimeRpcMock).toHaveBeenCalledWith(
+        LOCAL_TARGET,
+        'memoryProviders.listFieldOptions',
+        { providerId: 'acme-mem', fieldKey: 'memoryBankId', botId: 'bot-alpha' }
+      )
+    })
+
+    // Select an existing bank from the dynamic dropdown -> populates input and shows duplicate warning.
+    const combobox = screen.getByRole('combobox', { name: 'Target Memory Bank ID options' })
+    fireEvent.click(combobox)
+    const option = await screen.findByRole('option', {
+      name: 'Shared Legacy Bank (shared-legacy-bank)'
+    })
+    fireEvent.click(option)
+    expect(bankInput.value).toBe('shared-legacy-bank')
+    expect(screen.getByRole('status').textContent).toContain('Beta')
+
+    // Typing a custom bank ID and saving updates botConfig and auto-reprovisions botKey.
+    fireEvent.change(bankInput, { target: { value: 'manual-archive-bank' } })
+    expect(screen.queryByRole('status')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save configuration' }))
+
+    await waitFor(() => {
+      expect(update).toHaveBeenCalledWith({
+        externalMemory: {
+          on: true,
+          providerId: 'acme-mem',
+          autoInjectMode: 'auto',
+          botConfig: { memoryBankId: 'manual-archive-bank' }
+        }
+      })
+      expect(callRuntimeRpcMock).toHaveBeenCalledWith(
+        LOCAL_TARGET,
+        'memoryProviders.provisionBotKey',
+        { botId: 'bot-alpha', providerId: 'acme-mem', rotate: false }
+      )
+    })
+  })
+
+  it('degrades gracefully to manual input when listFieldOptions fails', async () => {
+    const provider = makeProvider({
+      descriptor: {
+        ...makeProvider().descriptor,
+        botConfigSchema: [
+          {
+            key: 'memoryBankId',
+            label: 'Target Memory Bank ID',
+            type: 'string',
+            dynamicOptions: true,
+            allowCustomValue: true,
+            uniquePerBot: true,
+            required: false
+          }
+        ]
+      }
+    })
+    callRuntimeRpcMock.mockImplementation(async (_target: unknown, method: string) => {
+      if (method === 'memoryProviders.list') {
+        return { providers: [provider] }
+      }
+      if (method === 'memoryProviders.describeBotScopes') {
+        return { providerId: 'acme-mem', ctx: {}, scopes: [] }
+      }
+      if (method === 'memoryProviders.listFieldOptions') {
+        throw new Error('Backend unreachable')
+      }
+      return {}
+    })
+
+    const update = vi.fn(async () => makeBot())
+    const bot = makeBot({
+      externalMemory: { on: true, providerId: 'acme-mem', autoInjectMode: 'auto' }
+    })
+
+    render(<BotMemoryConfigEditor bot={bot} target={LOCAL_TARGET} update={update} />)
+
+    const bankInput = await screen.findByLabelText('Target Memory Bank ID')
+    fireEvent.change(bankInput, { target: { value: 'offline-manual-bank' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save configuration' }))
+
+    await waitFor(() => {
+      expect(update).toHaveBeenCalledWith({
+        externalMemory: {
+          on: true,
+          providerId: 'acme-mem',
+          autoInjectMode: 'auto',
+          botConfig: { memoryBankId: 'offline-manual-bank' }
+        }
+      })
+    })
+  })
 })
 
 describe('BotMemoryScopeGrid dynamic scope count rendering', () => {

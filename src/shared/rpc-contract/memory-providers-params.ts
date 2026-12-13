@@ -92,6 +92,14 @@ export const MemoryProvidersSyncProjectKbParams = lazyZodSchema(() =>
   })
 )
 
+export const MemoryProvidersListFieldOptionsParams = lazyZodSchema(() =>
+  z.object({
+    providerId: z.string().min(1),
+    fieldKey: z.string().min(1),
+    botId: z.string().min(1).optional()
+  })
+)
+
 export const MemoryProvidersTestRecallParams = lazyZodSchema(() =>
   z.object({
     botId: z.string().min(1),

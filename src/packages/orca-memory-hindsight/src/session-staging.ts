@@ -1,10 +1,15 @@
 import type {
+  MemoryProviderConfigRecord,
   MemoryScopeBinding,
   MemoryScopeBindingPermission,
   MemoryScopeContext,
   MemoryTurnMessage
 } from './memory-provider-spi.js'
-import { botMemoryBankId, projectKnowledgeBankId } from './shared-knowledge.js'
+import {
+  isCustomMemoryBankId,
+  projectKnowledgeBankId,
+  resolveEffectiveBankId
+} from './shared-knowledge.js'
 
 const CORRECTION_RE = /^Correction:\s*(?:([^\n:]+?)\s*[:\n]|([^\s:]+))/i
 
@@ -87,8 +92,12 @@ function mergeBankPermission(ctx: MemoryScopeContext): MemoryScopeBindingPermiss
   return 'none'
 }
 
-export function buildHindsightScopes(ctx: MemoryScopeContext): MemoryScopeBinding[] {
-  const bankId = botMemoryBankId(ctx.botId)
+export function buildHindsightScopes(
+  ctx: MemoryScopeContext,
+  botConfig?: MemoryProviderConfigRecord
+): MemoryScopeBinding[] {
+  const bankId = resolveEffectiveBankId(ctx.botId, botConfig)
+  const isCustom = isCustomMemoryBankId(ctx.botId, bankId)
   const kbId = ctx.projectKey ? projectKnowledgeBankId(ctx.projectKey) : undefined
   const tags = resolveScopeTags(ctx)
   const kbPermission: MemoryScopeBindingPermission =
@@ -101,9 +110,10 @@ export function buildHindsightScopes(ctx: MemoryScopeContext): MemoryScopeBindin
       id: 'l1-l2-memory-bank',
       label: 'L1+L2 Merged Memory Bank',
       permission: mergeBankPermission(ctx),
-      location: `Bank: ${bankId} (tags: ${tags.join(', ')}, observation_scopes=per_tag)`,
-      description:
-        'Merged L1+L2 Hindsight Memory Bank using scope:private and project:<projectKey> tags with observation_scopes="per_tag".'
+      location: `Bank: ${bankId} [${isCustom ? 'custom/existing bank' : 'default per-bot bank'}] (tags: ${tags.join(', ')}, observation_scopes=per_tag)`,
+      description: isCustom
+        ? 'Bound to a custom or existing Hindsight Memory Bank using scope:private and project:<projectKey> tags with observation_scopes="per_tag".'
+        : 'Default auto-created L1+L2 Hindsight Memory Bank using scope:private and project:<projectKey> tags with observation_scopes="per_tag".'
     },
     {
       id: 'l3-project-kb',

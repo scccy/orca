@@ -66,6 +66,18 @@ export const HINDSIGHT_PROVIDER_DESCRIPTOR: MemoryProviderDescriptor = {
   ],
   botConfigSchema: [
     {
+      key: 'memoryBankId',
+      label: 'Target Memory Bank ID',
+      type: 'string',
+      placeholder: 'Auto-create per bot (orca::bot::<botId>)',
+      description:
+        'Bind this bot to an existing Hindsight bank ID, or leave blank to auto-create orca::bot::<botId>.',
+      dynamicOptions: true,
+      allowCustomValue: true,
+      uniquePerBot: true,
+      required: false
+    },
+    {
       key: 'botKey',
       label: 'Bot Scoped Key',
       type: 'string',

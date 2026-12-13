@@ -1,3 +1,10 @@
+import {
+  assertBotBankAccess,
+  buildHindsightSessionMcpConfig,
+  formatBeforeTurnRecallResult,
+  listBankFieldOptions,
+  provisionBotBankKey
+} from './bank-scope.js'
 import { BotToolRelayScopeGuard } from './bot-key-relay.js'
 import { HindsightHttpClient } from './hindsight-client.js'
 import {
@@ -15,8 +22,10 @@ import type {
   MemoryForgetInput,
   MemoryForgetResult,
   MemoryProvider,
+  MemoryProviderConfigFieldOption,
   MemoryProviderConfigRecord,
   MemoryProviderDescriptor,
+  MemoryProviderListFieldOptionsInput,
   MemoryProviderProvisionBotKeyInput,
   MemoryProviderProvisionBotKeyResult,
   MemoryProviderResolvedAuth,
@@ -43,7 +52,7 @@ import {
   type ClientAuthInput
 } from './provider-config-auth.js'
 import { buildHindsightScopes, resolveScopeTags } from './session-staging.js'
-import { HindsightSharedKnowledge, botMemoryBankId } from './shared-knowledge.js'
+import { HindsightSharedKnowledge, resolveEffectiveBankId } from './shared-knowledge.js'
 import { runBeforeTurnFallbackChain } from './turn-injection.js'
 
 export { HINDSIGHT_CAPABILITIES, HINDSIGHT_PROVIDER_DESCRIPTOR }
@@ -113,27 +122,65 @@ export class HindsightMemoryProvider implements MemoryProvider {
     return this.clientForAdminAuth(auth, botKey ?? resolveAuthBotKey(this.botConfig.botKey, auth))
   }
 
+  private effectiveBotConfig(auth?: {
+    botConfig?: MemoryProviderConfigRecord
+  }): MemoryProviderConfigRecord {
+    return { ...this.botConfig, ...auth?.botConfig }
+  }
+
+  private effectiveBankId(
+    botId: string,
+    auth?: { botConfig?: MemoryProviderConfigRecord }
+  ): string {
+    return resolveEffectiveBankId(botId, this.effectiveBotConfig(auth))
+  }
+
   private assertScopeAccess(
     bankId: string,
     action: 'read' | 'write',
-    auth?: MemoryProviderResolvedAuth
+    auth?: MemoryProviderResolvedAuth,
+    expectedBotId?: string
   ): string | undefined {
-    const token = resolveAuthBotKey(this.botConfig.botKey, auth)
-    if (token) {
-      this.relayGuard.authorizeBankRequest(token, bankId, action)
-    }
-    return token
+    return assertBotBankAccess({
+      relayGuard: this.relayGuard,
+      token: resolveAuthBotKey(this.botConfig.botKey, auth),
+      bankId,
+      action,
+      expectedBotId
+    })
   }
 
-  describeScopes(ctx: MemoryScopeContext): Promise<MemoryScopeBinding[]> {
-    return Promise.resolve(buildHindsightScopes(ctx))
+  async describeScopes(
+    ctx: MemoryScopeContext,
+    auth?: MemoryProviderResolvedAuth
+  ): Promise<MemoryScopeBinding[]> {
+    return buildHindsightScopes(ctx, this.effectiveBotConfig(auth))
   }
 
   async getStatus(
     ctxOrInput?: Partial<MemoryScopeContext> | MemoryProviderStatusInput
   ): Promise<MemoryProviderStatus> {
     const { ctx, auth } = unpackStatusInput(ctxOrInput)
-    return readProviderStatus(this.clientForAdminAuth(auth), ctx, this.degradedState)
+    return readProviderStatus(
+      this.clientForAdminAuth(auth),
+      ctx,
+      this.degradedState,
+      this.effectiveBotConfig(auth)
+    )
+  }
+
+  async listFieldOptions(
+    input: MemoryProviderListFieldOptionsInput
+  ): Promise<MemoryProviderConfigFieldOption[]> {
+    if (input.fieldKey !== 'memoryBankId') {
+      return []
+    }
+    return listBankFieldOptions(
+      this.clientForAdminAuth({
+        adminConfig: input.adminConfig,
+        adminSecrets: input.adminSecrets
+      })
+    )
   }
 
   async beforeTurn(
@@ -147,10 +194,10 @@ export class HindsightMemoryProvider implements MemoryProvider {
       input.auth?.botConfig?.autoInjectMode,
       this.botConfig.autoInjectMode
     )
-    const bankId = botMemoryBankId(input.ctx.botId)
+    const bankId = this.effectiveBankId(input.ctx.botId, input.auth)
     const botKey =
       mode !== 'off' && mode !== 'manual' && input.userText.trim()
-        ? this.assertScopeAccess(bankId, 'read', input.auth)
+        ? this.assertScopeAccess(bankId, 'read', input.auth, input.ctx.botId)
         : resolveAuthBotKey(this.botConfig.botKey, input.auth)
     const timeoutMs =
       input.timeoutMs ??
@@ -166,30 +213,12 @@ export class HindsightMemoryProvider implements MemoryProvider {
       defaultTimeoutMs: timeoutMs
     })
     this.degradedState = outcome.degradedState
-    if (!outcome.result) {
-      return null
-    }
-    return {
-      items: [
-        {
-          content: outcome.result.context,
-          scope: bankId,
-          metadata: {
-            strategyUsed: outcome.result.strategyUsed,
-            degraded: outcome.result.degraded,
-            fallbackChain: outcome.result.fallbackChain,
-            durationMs: outcome.result.durationMs,
-            bankId
-          }
-        }
-      ],
-      formattedContext: outcome.result.context
-    }
+    return formatBeforeTurnRecallResult(bankId, outcome)
   }
 
   async afterTurn(input: HindsightAfterTurnInput): Promise<void> {
-    const bankId = botMemoryBankId(input.ctx.botId)
-    const botKey = this.assertScopeAccess(bankId, 'write', input.auth)
+    const bankId = this.effectiveBankId(input.ctx.botId, input.auth)
+    const botKey = this.assertScopeAccess(bankId, 'write', input.auth, input.ctx.botId)
     await this.outbox.stageAndFlush(this.clientForCall(input.auth, botKey), bankId, input)
   }
 
@@ -197,8 +226,8 @@ export class HindsightMemoryProvider implements MemoryProvider {
     ctx: Pick<MemoryScopeContext, 'botId'>
     auth?: MemoryProviderResolvedAuth
   }): Promise<void> {
-    const bankId = botMemoryBankId(input.ctx.botId)
-    const botKey = this.assertScopeAccess(bankId, 'write', input.auth)
+    const bankId = this.effectiveBankId(input.ctx.botId, input.auth)
+    const botKey = this.assertScopeAccess(bankId, 'write', input.auth, input.ctx.botId)
     await this.outbox.flushPending(this.clientForCall(input.auth, botKey), bankId, input.ctx.botId)
   }
 
@@ -210,8 +239,8 @@ export class HindsightMemoryProvider implements MemoryProvider {
       timeoutMs?: number
     }
   ): Promise<MemoryRecallResult> {
-    const bankId = botMemoryBankId(input.ctx.botId)
-    const botKey = this.assertScopeAccess(bankId, 'read', input.auth)
+    const bankId = this.effectiveBankId(input.ctx.botId, input.auth)
+    const botKey = this.assertScopeAccess(bankId, 'read', input.auth, input.ctx.botId)
     const res = await this.clientForCall(input.auth, botKey).recall(
       bankId,
       {
@@ -229,8 +258,8 @@ export class HindsightMemoryProvider implements MemoryProvider {
   async write(
     input: MemoryWriteInput & { auth?: MemoryProviderResolvedAuth }
   ): Promise<MemoryWriteResult> {
-    const bankId = botMemoryBankId(input.ctx.botId)
-    const botKey = this.assertScopeAccess(bankId, 'write', input.auth)
+    const bankId = this.effectiveBankId(input.ctx.botId, input.auth)
+    const botKey = this.assertScopeAccess(bankId, 'write', input.auth, input.ctx.botId)
     const client = this.clientForCall(input.auth, botKey)
     await client.ensureMemoryBank(bankId, `Orca Bot ${input.ctx.botId}`)
     const { documentId, uri, payload } = buildWriteRetain(bankId, input)
@@ -241,42 +270,40 @@ export class HindsightMemoryProvider implements MemoryProvider {
   async forget(
     input: MemoryForgetInput & { auth?: MemoryProviderResolvedAuth }
   ): Promise<MemoryForgetResult> {
-    const botKey = this.assertScopeAccess(botMemoryBankId(input.ctx.botId), 'write', input.auth)
-    return forgetMemories(this.clientForCall(input.auth, botKey), input)
+    const bankId = this.effectiveBankId(input.ctx.botId, input.auth)
+    const botKey = this.assertScopeAccess(bankId, 'write', input.auth, input.ctx.botId)
+    return forgetMemories(
+      this.clientForCall(input.auth, botKey),
+      input,
+      this.effectiveBotConfig(input.auth)
+    )
   }
 
   async browse(
     input: MemoryBrowseInput & { auth?: MemoryProviderResolvedAuth }
   ): Promise<MemoryBrowseResult> {
-    const botKey = this.assertScopeAccess(botMemoryBankId(input.ctx.botId), 'read', input.auth)
-    return browseBank(this.clientForCall(input.auth, botKey), input)
+    const bankId = this.effectiveBankId(input.ctx.botId, input.auth)
+    const botKey = this.assertScopeAccess(bankId, 'read', input.auth, input.ctx.botId)
+    return browseBank(
+      this.clientForCall(input.auth, botKey),
+      input,
+      this.effectiveBotConfig(input.auth)
+    )
   }
 
   async provisionBotKey(
     input: MemoryProviderProvisionBotKeyInput
   ): Promise<MemoryProviderProvisionBotKeyResult> {
-    const bankId = botMemoryBankId(input.botId)
-    const client = this.clientForAdminAuth({
-      adminConfig: input.adminConfig,
-      adminSecrets: input.adminSecrets
-    })
-    if (client.endpoint) {
-      await client
-        .ensureMemoryBank(bankId, `Orca Bot ${input.botName || input.botId}`)
-        .catch(() => undefined)
-    }
-    const linkedKBIds = await this.sharedKnowledge
-      .listBotLinkedKBIds(input.botId, {
+    return provisionBotBankKey({
+      input,
+      fallbackBotConfig: this.botConfig,
+      client: this.clientForAdminAuth({
         adminConfig: input.adminConfig,
         adminSecrets: input.adminSecrets
-      })
-      .catch(() => [])
-    const { token } = this.relayGuard.provisionBotKey(input.botId, bankId, linkedKBIds)
-    const existingConfig: MemoryProviderConfigRecord = input.existingBotConfig ?? {}
-    return {
-      botSecrets: { botKey: token },
-      botConfig: { ...existingConfig, memoryBankId: bankId }
-    }
+      }),
+      sharedKnowledge: this.sharedKnowledge,
+      relayGuard: this.relayGuard
+    })
   }
 
   async getSessionMcpConfig(
@@ -288,22 +315,11 @@ export class HindsightMemoryProvider implements MemoryProvider {
       this.defaultReflectTimeoutMs,
       auth
     )
-    if (!endpoint) {
-      return null
-    }
-    const botKey = resolveAuthBotKey(this.botConfig.botKey, auth)
-    const headers: Record<string, string> = {}
-    if (adminToken) {
-      headers.authorization = `Bearer ${adminToken}`
-    }
-    if (botKey) {
-      headers['x-orca-bot-key'] = botKey
-    }
-    return {
-      name: 'memory-hindsight',
-      transport: 'http',
-      url: `${endpoint.replace(/\/+$/, '')}/mcp/${encodeURIComponent(botMemoryBankId(ctx.botId))}/`,
-      ...(Object.keys(headers).length > 0 ? { headers } : {})
-    }
+    return buildHindsightSessionMcpConfig({
+      endpoint,
+      adminToken,
+      botKey: resolveAuthBotKey(this.botConfig.botKey, auth),
+      bankId: this.effectiveBankId(ctx.botId, auth)
+    })
   }
 }

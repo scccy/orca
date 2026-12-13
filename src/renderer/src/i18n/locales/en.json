@@ -3313,6 +3313,13 @@
       "showSecret": "Show input",
       "clearSecret": "Clear stored secret",
       "selectOption": "Select an option",
+      "dynamicOptionsSelectAria": "{{label}} options",
+      "loadingOptions": "Loading options…",
+      "defaultAutoOption": "Default (auto-create per bot)",
+      "refreshOptions": "Refresh options",
+      "duplicateScopeWarning": "Also bound to {{bots}}. Sharing one bank merges private memories; use a Linked Knowledge Bank for shared project knowledge.",
+      "botConfigSavedAndReprovisioned": "Bot memory configuration saved and bot key re-provisioned.",
+      "reprovisionAfterConfigChangeFailed": "Configuration saved, but updating the bot key failed ({{reason}}). Click Auto-provision or Rotate bot key once the backend is reachable.",
       "saveConfiguration": "Save configuration",
       "capability": {
         "autoInject": "Auto-inject",

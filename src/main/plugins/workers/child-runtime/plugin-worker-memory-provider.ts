@@ -30,7 +30,9 @@ async function dispatchMemoryProviderMethod(
     case 'getStatus':
       return provider.getStatus(arg)
     case 'describeScopes':
-      return provider.describeScopes(arg)
+      return provider.describeScopes(sessionCtx, sessionAuth)
+    case 'listFieldOptions':
+      return provider.listFieldOptions ? await provider.listFieldOptions(arg) : []
     case 'onSessionStart':
       return provider.onSessionStart?.(sessionCtx, sessionAuth)
     case 'beforeTurn':

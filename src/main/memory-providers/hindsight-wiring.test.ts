@@ -223,6 +223,19 @@ describe('orca-memory-hindsight Core wiring end-to-end', () => {
     )
     expect(provAlpha.ok).toBe(true)
     expect(provBeta.ok).toBe(true)
+    const fieldOptions = await rpc('memoryProviders.listFieldOptions', {
+      providerId: 'hindsight',
+      fieldKey: 'memoryBankId',
+      botId: 'bot-alpha'
+    })
+    expect(fieldOptions).toMatchObject({
+      ok: true,
+      result: {
+        options: expect.arrayContaining([
+          expect.objectContaining({ value: 'orca::bot::bot-alpha' })
+        ])
+      }
+    })
     expect(JSON.stringify(provAlpha)).not.toContain('orca_hs_bot_v1.')
     const alphaSecrets = await service.credentialStore.getBotSecretsInternal(
       'bot-alpha',

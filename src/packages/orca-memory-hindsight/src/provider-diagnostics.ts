@@ -8,11 +8,12 @@ import type {
   MemoryForgetInput,
   MemoryForgetResult,
   MemoryPageSummary,
+  MemoryProviderConfigRecord,
   MemoryProviderStatus,
   MemoryScopeContext
 } from './memory-provider-spi.js'
 import { parseUriDocumentId } from './provider-config-auth.js'
-import { botMemoryBankId } from './shared-knowledge.js'
+import { resolveEffectiveBankId } from './shared-knowledge.js'
 
 export function flattenPageTree(
   nodes: HindsightPageTreeNode[],
@@ -39,9 +40,10 @@ export function flattenPageTree(
 
 export async function forgetMemories(
   client: HindsightHttpClient,
-  input: MemoryForgetInput
+  input: MemoryForgetInput,
+  botConfig?: MemoryProviderConfigRecord
 ): Promise<MemoryForgetResult> {
-  const bankId = botMemoryBankId(input.ctx.botId)
+  const bankId = resolveEffectiveBankId(input.ctx.botId, botConfig)
   const target = input.queryOrUri.trim()
   const documentId = target.includes('://') ? parseUriDocumentId(target, bankId) : target
   if (!documentId || documentId === '*' || documentId === '.' || documentId === '..') {
@@ -65,9 +67,10 @@ export async function forgetMemories(
 
 export async function browseBank(
   client: HindsightHttpClient,
-  input: MemoryBrowseInput
+  input: MemoryBrowseInput,
+  botConfig?: MemoryProviderConfigRecord
 ): Promise<MemoryBrowseResult> {
-  const bankId = botMemoryBankId(input.ctx.botId)
+  const bankId = resolveEffectiveBankId(input.ctx.botId, botConfig)
   const pathFilter = input.path?.trim().replace(/^\/+|\/+$/g, '') ?? ''
   const entries: MemoryBrowseEntry[] = []
 
@@ -112,7 +115,8 @@ export async function browseBank(
 export async function readProviderStatus(
   client: HindsightHttpClient,
   scope: Partial<MemoryScopeContext> | undefined,
-  degradedState: { degraded: boolean; reason?: string }
+  degradedState: { degraded: boolean; reason?: string },
+  botConfig?: MemoryProviderConfigRecord
 ): Promise<MemoryProviderStatus> {
   if (!client.endpoint) {
     return {
@@ -122,7 +126,7 @@ export async function readProviderStatus(
     }
   }
 
-  const bankId = scope?.botId ? botMemoryBankId(scope.botId) : 'default'
+  const bankId = scope?.botId ? resolveEffectiveBankId(scope.botId, botConfig) : 'default'
   try {
     const health = await client.health()
     const version = await client.version()

@@ -1084,6 +1084,7 @@
     "memoryProviders.diagnose",
     "memoryProviders.getDelegation",
     "memoryProviders.list",
+    "memoryProviders.listFieldOptions",
     "memoryProviders.listProjectKbs",
     "memoryProviders.provisionBotKey",
     "memoryProviders.setDelegation",

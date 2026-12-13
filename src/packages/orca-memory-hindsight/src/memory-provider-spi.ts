@@ -10,9 +10,11 @@ export type {
   MemoryProvider,
   MemoryProviderCapabilities,
   MemoryProviderConfigField,
+  MemoryProviderConfigFieldOption,
   MemoryProviderConfigRecord,
   MemoryProviderConfigValue,
   MemoryProviderDescriptor,
+  MemoryProviderListFieldOptionsInput,
   MemoryProviderProvisionBotKeyInput,
   MemoryProviderProvisionBotKeyResult,
   MemoryProviderResolvedAuth,
@@ -52,6 +54,7 @@ export type HindsightAdminConfig = {
 }
 
 export type HindsightBotConfig = {
+  memoryBankId?: string
   botKey?: string
   autoInjectMode?: HindsightInjectMode
 }

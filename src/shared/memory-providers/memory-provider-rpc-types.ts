@@ -1,4 +1,5 @@
 import type {
+  MemoryProviderConfigFieldOption,
   MemoryProviderConfigValue,
   MemoryProviderDescriptor,
   MemoryProviderStatus,
@@ -78,4 +79,8 @@ export type MemoryProviderTestRecallResult = {
   tookMs: number
   items: MemoryRecallItem[]
   formattedContext?: string
+}
+
+export type MemoryProviderListFieldOptionsResult = {
+  options: MemoryProviderConfigFieldOption[]
 }

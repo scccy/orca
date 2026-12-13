@@ -1,37 +1,30 @@
 import { useState } from 'react'
-import { ExternalLink, KeyRound, Loader2, RefreshCw } from 'lucide-react'
+import { KeyRound, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Label } from '@/components/ui/label'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue
-} from '@/components/ui/select'
 import { useTranslate } from '@/i18n/use-translate'
-import { refreshBotHost } from '@/lib/bot-catalog'
+import { refreshBotHost, useHostBots } from '@/lib/bot-catalog'
 import type { Bot } from '../../../../../shared/bot-types'
 import {
   botNativeMemoryOn,
   MEMORY_AUTO_INJECT_MODES,
-  stripSecretConfigFields,
   type BotExternalMemory,
   type MemoryAutoInjectMode,
   type MemoryProviderConfigValue
 } from '../../../../../shared/memory-providers'
 import type { RuntimeClientTarget } from '../../../../../shared/remote-runtime/host-catalog/runtime-client-target'
 import type { BotUpdateParams } from '../../../../../shared/rpc-contract/bots-params'
-import {
-  provisionBotMemoryKey,
-  updateBotMemorySecrets
-} from '@/runtime/memory-providers/memory-providers-client'
+import { provisionBotMemoryKey } from '@/runtime/memory-providers/memory-providers-client'
 import { useMemoryProviders } from '@/runtime/memory-providers/use-memory-providers'
 import { SettingsGroup } from '../section-layout/SettingsGroup'
-import { autoInjectModeLabel, runWithFinally } from './memory-provider-presentation'
+import {
+  fetchProviderFieldOptions,
+  resolveBotFieldWarning,
+  saveBotMemoryConfigAndReprovision
+} from './bot-memory-config-actions'
+import { runWithFinally } from './memory-provider-presentation'
 import { MemoryProviderSchemaForm } from './MemoryProviderSchemaForm'
+import { BotMemoryProviderSection } from './BotMemoryProviderSection'
 import { BotMemoryScopeGrid } from './BotMemoryScopeGrid'
 import { BotMemoryRecallTest } from './BotMemoryRecallTest'
 import { BotMemoryLayersGroup } from './BotMemoryLayersGroup'
@@ -56,6 +49,7 @@ export function BotMemoryConfigEditor({
   onOpenGlobalMemory
 }: BotMemoryConfigEditorProps): React.JSX.Element {
   const t = useTranslate()
+  const hostBots = useHostBots(bot.hostId, true)
   const { providers, loading, error, refresh } = useMemoryProviders(target, bot.id)
   const [provisioning, setProvisioning] = useState(false)
   const [provisionError, setProvisionError] = useState<string | null>(null)
@@ -131,26 +125,36 @@ export function BotMemoryConfigEditor({
     if (!selectedProvider) {
       return
     }
-    const cleanConfig = stripSecretConfigFields(config, selectedProvider.descriptor.botConfigSchema)
-    const saved = await update({
-      externalMemory: buildExternalPatch({
-        providerId: selectedProvider.descriptor.id,
-        botConfig: cleanConfig
-      })
+    const result = await saveBotMemoryConfigAndReprovision({
+      bot,
+      target,
+      selectedProvider,
+      config,
+      secrets,
+      saveBotConfig: (cleanConfig) =>
+        update({
+          externalMemory: buildExternalPatch({
+            providerId: selectedProvider.descriptor.id,
+            botConfig: cleanConfig
+          })
+        }),
+      refreshProviders: refresh,
+      t
     })
-    if (!saved) {
-      throw new Error(
-        t('settings.memory.botConfigSaveFailed', 'Could not save bot memory configuration.')
-      )
-    }
-    if (Object.keys(secrets).length > 0) {
-      await updateBotMemorySecrets(target, {
-        botId: bot.id,
-        providerId: selectedProvider.descriptor.id,
-        secrets
-      })
-    }
     setScopeRefreshToken((token) => token + 1)
+    if (result.reprovisioned) {
+      setProvisionError(null)
+      toast.success(
+        t(
+          'settings.memory.botConfigSavedAndReprovisioned',
+          'Bot memory configuration saved and bot key re-provisioned.'
+        )
+      )
+      return
+    }
+    if (result.reprovisionError) {
+      setProvisionError(result.reprovisionError)
+    }
     toast.success(t('settings.memory.botConfigSaved', 'Bot memory configuration saved.'))
   }
 
@@ -201,125 +205,21 @@ export function BotMemoryConfigEditor({
         onToggleExternal={(checked) => void handleToggleExternalMemory(checked)}
       />
 
-      <SettingsGroup
-        title={t('settings.memory.providerAndModeTitle', 'External memory plugin & mode')}
-      >
-        <div className="space-y-4 py-3">
-          {loading ? (
-            <div className="flex items-center gap-2 text-xs text-muted-foreground" role="status">
-              <Loader2 className="size-3.5 animate-spin" />
-              <span>{t('settings.memory.loadingProviders', 'Loading memory plugins…')}</span>
-            </div>
-          ) : error ? (
-            <div className="flex items-center justify-between gap-2">
-              <p role="alert" className="text-xs text-destructive">
-                {error}
-              </p>
-              <Button variant="outline" size="xs" onClick={() => void refresh()}>
-                <RefreshCw className="size-3" />
-                {t('settings.memory.retry', 'Retry')}
-              </Button>
-            </div>
-          ) : enabledProviders.length === 0 ? (
-            <div
-              data-testid="no-enabled-memory-providers"
-              className="flex flex-col items-start gap-2.5 rounded-lg border border-dashed border-border bg-muted/20 p-3.5"
-            >
-              <p className="text-xs font-medium text-foreground">
-                {t(
-                  'settings.memory.noEnabledPluginsTitle',
-                  'No enabled external memory plugins available'
-                )}
-              </p>
-              <p className="text-xs text-muted-foreground">
-                {t(
-                  'settings.memory.noEnabledPluginsDescription',
-                  'Install and enable a memory provider plugin in Memory Settings before binding a bot.'
-                )}
-              </p>
-              {onOpenGlobalMemory ? (
-                <Button variant="outline" size="xs" onClick={onOpenGlobalMemory}>
-                  <ExternalLink className="size-3" />
-                  {t('settings.memory.openGlobalMemory', 'Open Memory Settings')}
-                </Button>
-              ) : null}
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label htmlFor={`provider-select-${bot.id}`} variant="dialog-field">
-                  {t('settings.memory.providerLabel', 'Memory plugin')}
-                </Label>
-                <Select
-                  value={selectedProviderId ?? ''}
-                  disabled={disabled}
-                  onValueChange={(value) => void handleSelectProvider(value)}
-                >
-                  <SelectTrigger id={`provider-select-${bot.id}`} size="sm" className="w-full">
-                    <SelectValue
-                      placeholder={t('settings.memory.choosePlugin', 'Select a memory plugin…')}
-                    />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {enabledProviders.map((item) => (
-                      <SelectItem key={item.descriptor.id} value={item.descriptor.id}>
-                        {item.descriptor.name}
-                      </SelectItem>
-                    ))}
-                    {selectedProviderMissingOrDisabled && selectedProviderId ? (
-                      <SelectItem value={selectedProviderId} disabled>
-                        {selectedProvider
-                          ? t('settings.memory.disabledPluginOption', '{{name}} (disabled)', {
-                              name: selectedProvider.descriptor.name
-                            })
-                          : t('settings.memory.missingPluginOption', '{{id}} (unavailable)', {
-                              id: selectedProviderId
-                            })}
-                      </SelectItem>
-                    ) : null}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor={`inject-mode-${bot.id}`} variant="dialog-field">
-                  {t('settings.memory.autoInjectModeLabel', 'Auto-inject mode')}
-                </Label>
-                <Select
-                  value={autoInjectMode}
-                  disabled={disabled}
-                  onValueChange={(value) => void handleSelectAutoInjectMode(value)}
-                >
-                  <SelectTrigger id={`inject-mode-${bot.id}`} size="sm" className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {MEMORY_AUTO_INJECT_MODES.map((mode) => (
-                      <SelectItem key={mode} value={mode}>
-                        {autoInjectModeLabel(mode, t)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-          )}
-
-          {selectedProviderMissingOrDisabled ? (
-            <div className="flex items-center gap-2 text-xs text-status-warning-text">
-              <Badge variant="warning">
-                {t('settings.memory.providerInactiveBadge', 'Inactive')}
-              </Badge>
-              <span>
-                {t(
-                  'settings.memory.providerInactiveNotice',
-                  'Selected plugin is currently disabled or uninstalled. Enable it or choose another plugin.'
-                )}
-              </span>
-            </div>
-          ) : null}
-        </div>
-      </SettingsGroup>
+      <BotMemoryProviderSection
+        botId={bot.id}
+        loading={loading}
+        error={error}
+        disabled={disabled}
+        enabledProviders={enabledProviders}
+        selectedProviderId={selectedProviderId}
+        selectedProvider={selectedProvider}
+        selectedProviderMissingOrDisabled={selectedProviderMissingOrDisabled}
+        autoInjectMode={autoInjectMode}
+        onRefresh={() => void refresh()}
+        onOpenGlobalMemory={onOpenGlobalMemory}
+        onSelectProvider={(value) => void handleSelectProvider(value)}
+        onSelectAutoInjectMode={(value) => void handleSelectAutoInjectMode(value)}
+      />
 
       {selectedProvider && selectedProvider.enabled ? (
         <>
@@ -337,6 +237,25 @@ export function BotMemoryConfigEditor({
                 savedValues={externalMemory?.botConfig}
                 secretConfigured={selectedProvider.botSecretConfigured}
                 disabled={disabled}
+                loadFieldOptions={(fieldKey) =>
+                  fetchProviderFieldOptions(
+                    target,
+                    selectedProvider.descriptor.id,
+                    fieldKey,
+                    bot.id
+                  )
+                }
+                getFieldWarning={(fieldKey, value) =>
+                  resolveBotFieldWarning({
+                    schema: selectedProvider.descriptor.botConfigSchema,
+                    hostBots,
+                    currentBotId: bot.id,
+                    providerId: selectedProvider.descriptor.id,
+                    fieldKey,
+                    value,
+                    t
+                  })
+                }
                 onSave={handleSaveBotConfig}
                 extraActions={
                   selectedProvider.descriptor.capabilities.autoProvisionBotKey ? (

@@ -7,7 +7,6 @@ import type {
   HindsightAdminConfig,
   HindsightInjectMode,
   MemoryAfterTurnInput,
-  MemoryProviderConfigRecord,
   MemoryProviderResolvedAuth,
   MemoryProviderStatusInput,
   MemoryRecallItem,
@@ -94,7 +93,7 @@ export function unpackStatusInput(
   ctxOrInput?: Partial<MemoryScopeContext> | MemoryProviderStatusInput
 ): {
   ctx?: Partial<MemoryScopeContext>
-  auth?: { adminConfig?: MemoryProviderConfigRecord; adminSecrets?: Record<string, string> }
+  auth?: MemoryProviderResolvedAuth
 } {
   if (ctxOrInput && typeof ctxOrInput === 'object') {
     if (isStatusEnvelope(ctxOrInput)) {
