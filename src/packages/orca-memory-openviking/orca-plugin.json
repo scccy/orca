@@ -1,0 +1,49 @@
+{
+  "manifestVersion": 2,
+  "execution": "trusted-worker",
+  "id": "memory-openviking",
+  "name": "OpenViking",
+  "version": "0.1.0",
+  "description": "Bot-owned OpenViking resources and operator-managed read-only project trees.",
+  "engines": { "orca": ">=1.4.307" },
+  "pluginApi": 1,
+  "main": "worker.mjs",
+  "capabilities": [],
+  "contributes": {
+    "memoryProviders": [
+      {
+        "id": "openviking",
+        "name": "OpenViking",
+        "summary": "Dedicated user per bot, L0/L1/L2 retrieval and read-only project resources.",
+        "capabilities": {
+          "autoInject": true,
+          "autoRetain": true,
+          "sharedKnowledgeBase": false,
+          "autoProvisionBotKey": true,
+          "hierarchicalRead": true,
+          "uriGuard": true,
+          "nativeAclIsolation": true
+        },
+        "adminConfigSchema": [
+          { "key": "endpoint", "label": "API origin", "type": "url", "required": true },
+          { "key": "account", "label": "Account ID", "type": "string", "required": true },
+          {
+            "key": "adminToken",
+            "label": "Account ADMIN key for provisioning",
+            "type": "string",
+            "secret": true
+          },
+          {
+            "key": "sharedTree",
+            "label": "Read preconfigured project trees (requires restricted ACL)",
+            "type": "boolean",
+            "defaultValue": false
+          }
+        ],
+        "botConfigSchema": [
+          { "key": "botKey", "label": "Dedicated USER key", "type": "string", "secret": true }
+        ]
+      }
+    ]
+  }
+}

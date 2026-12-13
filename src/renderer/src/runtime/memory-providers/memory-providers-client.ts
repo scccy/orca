@@ -4,6 +4,7 @@ import type {
   MemoryProviderDelegation,
   MemoryProviderDescribeBotScopesResult,
   MemoryProviderDiagnoseResult,
+  MemoryProviderListFieldOptionsResult,
   MemoryProviderListProjectKbsResult,
   MemoryProviderProvisionBotKeyRpcResult,
   MemoryProviderSyncProjectKbResult,
@@ -156,6 +157,13 @@ export async function updateBotMemorySecrets(
   const result = await call<MemoryProviderUpdateBotSecretsResult>(target, 'updateBotSecrets', input)
   emitMemoryProvidersChanged(getRuntimeTargetHostId(target))
   return result
+}
+
+export function listMemoryProviderFieldOptions(
+  target: RuntimeClientTarget,
+  input: { providerId: string; fieldKey: string; botId?: string }
+): Promise<MemoryProviderListFieldOptionsResult> {
+  return call<MemoryProviderListFieldOptionsResult>(target, 'listFieldOptions', input)
 }
 
 export function listMemoryProjectKbs(

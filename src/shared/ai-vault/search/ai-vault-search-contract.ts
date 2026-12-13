@@ -31,6 +31,8 @@ export const AiVaultSearchRequestSchema = lazyZodSchema(() =>
   z
     .object({
       query: z.string(),
+      /** Local CLI caller; consumed by the host before forwarding to the index. */
+      callerSessionId: z.string().min(1).max(512).optional(),
       scope: z.enum(['conversation', 'all']).optional(),
       freshness: z.enum(['indexed', 'wait-until-current']).optional(),
       limit: z.number().optional().transform(resolveSessionSearchLimit),

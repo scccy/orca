@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import {
   handleKnowledgeBankRoute,
+  handlePagesRoute,
   isRecordValue,
   type StoredKnowledgeDoc
 } from './mock-hindsight-kb.js'
@@ -97,6 +98,15 @@ export class MockHindsightServer {
           body,
           send
         )
+      }
+      if (url.pathname === '/v1/default/banks' || url.pathname === '/v1/default/banks/') {
+        return send(200, {
+          banks: [...this.banks.entries()].map(([bank_id, state]) => ({
+            bank_id,
+            name: state.name ?? bank_id,
+            knowledge_banks: state.knowledgeBanks
+          }))
+        })
       }
       if (url.pathname.startsWith('/v1/default/banks/')) {
         return this.handleMemoryBank(req.method ?? 'GET', url, body, send)
@@ -288,29 +298,7 @@ export class MockHindsightServer {
       if (this.behavior.pagesStatus !== 200) {
         return send(this.behavior.pagesStatus, { detail: 'pages error' })
       }
-      if (sub[1] === 'tree') {
-        return send(200, {
-          roots: bank.pages.map((p) => ({
-            id: p.id,
-            kind: 'page',
-            name: p.name,
-            description: p.description ?? null
-          }))
-        })
-      }
-      if (sub[1] === 'search') {
-        const q = (url.searchParams.get('q') ?? '').toLowerCase()
-        const hits = bank.pages.filter(
-          (p) =>
-            !q || p.name.toLowerCase().includes(q) || (p.snippet ?? '').toLowerCase().includes(q)
-        )
-        return send(200, { results: hits, total: hits.length })
-      }
-      const pageId = isLegacyPages && sub[1] === 'pages' ? sub[2] : sub[1]
-      const hit = bank.pages.find((p) => p.id === pageId)
-      return hit
-        ? send(200, { id: hit.id, name: hit.name, markdown: hit.snippet ?? '' })
-        : send(404, { detail: 'Not Found' })
+      return handlePagesRoute(sub, url, bank.pages, isLegacyPages, send)
     }
 
     return send(404, { detail: 'Not Found' })

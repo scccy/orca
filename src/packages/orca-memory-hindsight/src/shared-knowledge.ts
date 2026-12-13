@@ -1,166 +1,319 @@
-import { createHash } from 'node:crypto'
+import {
+  assertClientKnowledgeBanksSupported,
+  botIdFromBankId,
+  botMemoryBankId,
+  isCustomMemoryBankId,
+  projectKeyFromKbId,
+  projectKnowledgeBankId,
+  readBankLinkedKbIds,
+  resolveEffectiveBankId
+} from './bank-scope.js'
 import type { HindsightHttpClient } from './hindsight-client.js'
-import { HindsightUnsupportedCapabilityError } from './hindsight-types.js'
 import type {
-  BotReference,
-  IngestProjectDocsResult,
-  ProjectDescriptor,
   ProjectDocSource,
-  SharedKnowledgeApi
+  SharedKnowledgeApi,
+  SharedKnowledgeEnsureProjectKBInput,
+  SharedKnowledgeIngestProjectDocsInput,
+  SharedKnowledgeLinkBotInput,
+  SharedKnowledgeListLinkedKBsInput,
+  SharedKnowledgeProjectKbInfo,
+  SharedKnowledgeUnlinkBotInput
 } from './memory-provider-spi.js'
+import {
+  contentSha256,
+  diffKnowledgeDocs,
+  discoverProjectDocSources
+} from './project-doc-discovery.js'
 
-const HASH_TAG_PREFIX = 'sha256:'
-
-export function projectKnowledgeBankId(projectKey: string): string {
-  return `kb::proj::${projectKey}`
+export {
+  botMemoryBankId,
+  contentSha256,
+  isCustomMemoryBankId,
+  projectKnowledgeBankId,
+  resolveEffectiveBankId
 }
 
-export function botMemoryBankId(botId: string): string {
-  return `orca::bot::${botId}`
+export type SharedKnowledgeAuth = {
+  adminConfig?: MemoryProviderConfigRecord
+  adminSecrets?: Record<string, string>
+  botConfig?: MemoryProviderConfigRecord
 }
 
-export function contentSha256(content: string): string {
-  return createHash('sha256').update(content, 'utf8').digest('hex')
+type KnowledgeCache = {
+  linkedBotsByKb: Map<string, Set<string>>
+  linkedBanksByKb: Map<string, Set<string>>
+  knownKbMeta: Map<
+    string,
+    { projectKey: string; name: string; docCount?: number; lastSyncedAt?: string }
+  >
 }
 
 export class HindsightSharedKnowledge implements SharedKnowledgeApi {
-  private readonly client: HindsightHttpClient
-  private readonly knownHashes = new Map<string, string>()
+  private readonly defaultClient: HindsightHttpClient
+  private readonly resolveClient: (auth?: SharedKnowledgeAuth) => HindsightHttpClient
+  private readonly backendCaches = new Map<string, KnowledgeCache>()
 
-  constructor(client: HindsightHttpClient) {
-    this.client = client
-  }
-
-  private async assertKnowledgeBanksSupported(): Promise<void> {
-    const ver = this.client.cachedVersion ?? (await this.client.version())
-    if (ver.features && ver.features.knowledge_banks === false) {
-      throw new HindsightUnsupportedCapabilityError(
-        'knowledge_banks',
-        'Server advertised features.knowledge_banks=false'
-      )
+  private cacheFor(client: HindsightHttpClient): KnowledgeCache {
+    let cache = this.backendCaches.get(client.endpoint)
+    if (!cache) {
+      cache = { linkedBotsByKb: new Map(), linkedBanksByKb: new Map(), knownKbMeta: new Map() }
+      this.backendCaches.set(client.endpoint, cache)
     }
+    return cache
   }
 
-  async ensureProjectKB(project: ProjectDescriptor): Promise<{ kbId: string; created: boolean }> {
-    await this.assertKnowledgeBanksSupported()
-    const kbId = projectKnowledgeBankId(project.projectKey)
-    const existing = await this.client.getKnowledgeBank(kbId)
+  constructor(
+    client: HindsightHttpClient,
+    resolveClient?: (auth?: SharedKnowledgeAuth) => HindsightHttpClient
+  ) {
+    this.defaultClient = client
+    this.resolveClient = resolveClient ?? (() => this.defaultClient)
+  }
+
+  async ensureProjectKB(
+    input: SharedKnowledgeEnsureProjectKBInput
+  ): Promise<{ kbId: string; created: boolean }> {
+    const client = this.resolveClient(input)
+    await assertClientKnowledgeBanksSupported(client)
+    const kbId = projectKnowledgeBankId(input.projectKey)
+    const name = input.projectName ?? input.projectKey
+    const existing = await client.getKnowledgeBank(kbId)
+    this.cacheFor(client).knownKbMeta.set(kbId, {
+      ...this.cacheFor(client).knownKbMeta.get(kbId),
+      projectKey: input.projectKey,
+      name,
+      ...(existing?.document_count !== undefined ? { docCount: existing.document_count } : {})
+    })
     if (existing) {
       return { kbId, created: false }
     }
-    await this.client.createKnowledgeBank(kbId)
+    await client.createKnowledgeBank(kbId)
+    this.cacheFor(client).knownKbMeta.set(kbId, {
+      ...this.cacheFor(client).knownKbMeta.get(kbId),
+      projectKey: input.projectKey,
+      name,
+      docCount: 0
+    })
     return { kbId, created: true }
   }
 
-  async ingestProjectDocs(
+  async ingestDocSources(
     kbId: string,
-    sources: ProjectDocSource[]
-  ): Promise<IngestProjectDocsResult> {
-    await this.assertKnowledgeBanksSupported()
+    sources: readonly ProjectDocSource[],
+    auth?: SharedKnowledgeAuth
+  ): Promise<{
+    kbId: string
+    ingestedCount: number
+    skippedCount: number
+    ingestedDocumentIds: string[]
+    skippedUnchangedDocumentIds: string[]
+    operationIds: string[]
+  }> {
+    const client = this.resolveClient(auth)
+    await assertClientKnowledgeBanksSupported(client)
     if (sources.length === 0) {
-      return { kbId, ingestedDocumentIds: [], skippedUnchangedDocumentIds: [], operationIds: [] }
-    }
-
-    const remoteDocs = await this.client.listKnowledgeBankDocuments(kbId)
-    const remoteHashes = new Map<string, string>()
-    for (const doc of remoteDocs.documents ?? []) {
-      const hashTag = (doc.tags ?? []).find((t) => t.startsWith(HASH_TAG_PREFIX))
-      if (hashTag) {
-        remoteHashes.set(doc.document_id, hashTag.slice(HASH_TAG_PREFIX.length))
-      }
-    }
-
-    const skippedUnchangedDocumentIds: string[] = []
-    const toIngest: { source: ProjectDocSource; hash: string }[] = []
-
-    for (const source of sources) {
-      const hash = contentSha256(source.content)
-      const cacheKey = `${kbId}::${source.documentId}`
-      const existingHash = remoteHashes.get(source.documentId) ?? this.knownHashes.get(cacheKey)
-      if (existingHash === hash) {
-        skippedUnchangedDocumentIds.push(source.documentId)
-        continue
-      }
-      toIngest.push({ source, hash })
-    }
-
-    if (toIngest.length === 0) {
-      return { kbId, ingestedDocumentIds: [], skippedUnchangedDocumentIds, operationIds: [] }
-    }
-
-    const items = toIngest.map(({ source, hash }) => {
-      const baseTags = (source.tags ?? []).filter((t) => !t.startsWith(HASH_TAG_PREFIX))
       return {
-        document_id: source.documentId,
-        text: source.content,
-        filename: source.filename ?? `${source.documentId}.md`,
-        tags: [...baseTags, `${HASH_TAG_PREFIX}${hash}`],
-        ...(source.strategy ? { strategy: source.strategy } : {})
+        kbId,
+        ingestedCount: 0,
+        skippedCount: 0,
+        ingestedDocumentIds: [],
+        skippedUnchangedDocumentIds: [],
+        operationIds: []
       }
-    })
+    }
 
-    const res = await this.client.ingestKnowledgeTexts(kbId, items, false)
+    const remoteDocs = await client.listKnowledgeBankDocuments(kbId)
+    const { skippedIds, toIngest, items } = diffKnowledgeDocs(sources, remoteDocs.documents ?? [])
+    if (toIngest.length === 0) {
+      return {
+        kbId,
+        ingestedCount: 0,
+        skippedCount: skippedIds.length,
+        ingestedDocumentIds: [],
+        skippedUnchangedDocumentIds: skippedIds,
+        operationIds: []
+      }
+    }
+
+    const res = await client.ingestKnowledgeTexts(kbId, items, false)
     const serverUnchanged = new Set(res.unchanged_document_ids ?? [])
     const ingestedDocumentIds: string[] = []
 
-    for (const { source, hash } of toIngest) {
-      this.knownHashes.set(`${kbId}::${source.documentId}`, hash)
+    for (const { source } of toIngest) {
       if (serverUnchanged.has(source.documentId)) {
-        skippedUnchangedDocumentIds.push(source.documentId)
+        skippedIds.push(source.documentId)
       } else {
         ingestedDocumentIds.push(source.documentId)
       }
     }
 
+    const projectKey = projectKeyFromKbId(kbId)
+    const prevMeta = this.cacheFor(client).knownKbMeta.get(kbId)
+    this.cacheFor(client).knownKbMeta.set(kbId, {
+      projectKey: prevMeta?.projectKey ?? projectKey,
+      name: prevMeta?.name ?? projectKey,
+      docCount: sources.length,
+      lastSyncedAt: new Date().toISOString()
+    })
+
     return {
       kbId,
+      ingestedCount: ingestedDocumentIds.length,
+      skippedCount: skippedIds.length,
       ingestedDocumentIds,
-      skippedUnchangedDocumentIds,
+      skippedUnchangedDocumentIds: skippedIds,
       operationIds: res.operation_ids ?? []
     }
   }
 
-  async linkBotToProjectKB(
-    botRef: BotReference,
-    kbId: string,
-    permission: 'ro'
-  ): Promise<{ bankId: string; linkedKBIds: string[] }> {
-    if (permission !== 'ro') {
+  async ingestProjectDocs(
+    input: SharedKnowledgeIngestProjectDocsInput
+  ): Promise<{ ingestedCount: number; skippedCount: number }> {
+    const kbId = input.kbId ?? projectKnowledgeBankId(input.projectKey)
+    const sources = await discoverProjectDocSources(input.repoRoot, input.paths)
+    const res = await this.ingestDocSources(kbId, sources, input)
+    return {
+      ingestedCount: res.ingestedCount,
+      skippedCount: res.skippedCount
+    }
+  }
+
+  async listBotLinkedKBIds(botId: string, auth?: SharedKnowledgeAuth): Promise<string[]> {
+    const client = this.resolveClient(auth)
+    const bankId = resolveEffectiveBankId(botId, auth?.botConfig)
+    const fromServer = await readBankLinkedKbIds(client, bankId).catch(() => [])
+    const cached: string[] = []
+    for (const [kbId, banks] of this.cacheFor(client).linkedBanksByKb.entries()) {
+      if (banks.has(bankId)) {
+        cached.push(kbId)
+      }
+    }
+    return [...new Set([...fromServer, ...cached])]
+  }
+
+  async linkBotToProjectKB(input: SharedKnowledgeLinkBotInput): Promise<{ ok: boolean }> {
+    if (input.permission && input.permission !== 'ro') {
       throw new Error(
-        `Hindsight linked knowledge banks only support "ro" permission, got "${String(permission)}"`
+        `Hindsight linked knowledge banks only support "ro" permission, got "${String(input.permission)}"`
       )
     }
-    await this.assertKnowledgeBanksSupported()
-    const bankId = botMemoryBankId(botRef.botId)
-    await this.client.ensureMemoryBank(bankId, `Orca Bot ${botRef.botId}`)
-    const current = await this.listLinkedKBs(botRef)
+    const client = this.resolveClient(input)
+    await assertClientKnowledgeBanksSupported(client)
+    const kbId = input.kbId ?? projectKnowledgeBankId(input.projectKey)
+    const bankId = resolveEffectiveBankId(input.botId, input.botConfig)
+    await client.ensureMemoryBank(bankId, `Orca Bot ${input.botId}`)
+    const current = await readBankLinkedKbIds(client, bankId)
     const next = current.includes(kbId) ? current : [...current, kbId]
     if (next.length !== current.length) {
-      await this.client.patchBankConfig(bankId, { knowledge_banks: next })
+      await client.patchBankConfig(bankId, { knowledge_banks: next })
     }
-    return { bankId, linkedKBIds: next }
+    const cache = this.cacheFor(client)
+    const bots = cache.linkedBotsByKb.get(kbId) ?? new Set<string>()
+    bots.add(input.botId)
+    cache.linkedBotsByKb.set(kbId, bots)
+    const banks = cache.linkedBanksByKb.get(kbId) ?? new Set<string>()
+    banks.add(bankId)
+    cache.linkedBanksByKb.set(kbId, banks)
+    if (!cache.knownKbMeta.has(kbId)) {
+      cache.knownKbMeta.set(kbId, {
+        projectKey: input.projectKey,
+        name: input.projectKey
+      })
+    }
+    return { ok: true }
   }
 
-  async unlinkBotFromProjectKB(
-    botRef: BotReference,
-    kbId: string
-  ): Promise<{ bankId: string; linkedKBIds: string[] }> {
-    const bankId = botMemoryBankId(botRef.botId)
-    const current = await this.listLinkedKBs(botRef)
+  async unlinkBotFromProjectKB(input: SharedKnowledgeUnlinkBotInput): Promise<{ ok: boolean }> {
+    const client = this.resolveClient(input)
+    const kbId = input.kbId ?? projectKnowledgeBankId(input.projectKey)
+    const bankId = resolveEffectiveBankId(input.botId, input.botConfig)
+    const current = await readBankLinkedKbIds(client, bankId)
     const next = current.filter((id) => id !== kbId)
     if (next.length !== current.length) {
-      await this.client.patchBankConfig(bankId, { knowledge_banks: next })
+      await client.patchBankConfig(bankId, { knowledge_banks: next })
     }
-    return { bankId, linkedKBIds: next }
+    const cache = this.cacheFor(client)
+    cache.linkedBotsByKb.get(kbId)?.delete(input.botId)
+    cache.linkedBanksByKb.get(kbId)?.delete(bankId)
+    return { ok: true }
   }
 
-  async listLinkedKBs(botRef: BotReference): Promise<string[]> {
-    const bankId = botMemoryBankId(botRef.botId)
-    const cfg = await this.client.getBankConfig(bankId)
-    if (!cfg) {
-      return []
+  async listLinkedKBs(
+    input: SharedKnowledgeListLinkedKBsInput = {}
+  ): Promise<SharedKnowledgeProjectKbInfo[]> {
+    const client = this.resolveClient(input)
+    const kbsById = new Map<string, SharedKnowledgeProjectKbInfo>()
+
+    const upsert = (kbId: string, patch: Partial<SharedKnowledgeProjectKbInfo>) => {
+      const existing = kbsById.get(kbId)
+      const localMeta = this.cacheFor(client).knownKbMeta.get(kbId)
+      const projectKey =
+        patch.projectKey ??
+        existing?.projectKey ??
+        localMeta?.projectKey ??
+        projectKeyFromKbId(kbId)
+      const docCount = patch.docCount ?? existing?.docCount ?? localMeta?.docCount
+      const lastSyncedAt = patch.lastSyncedAt ?? existing?.lastSyncedAt ?? localMeta?.lastSyncedAt
+      kbsById.set(kbId, {
+        projectKey,
+        kbId,
+        name: patch.name ?? existing?.name ?? localMeta?.name ?? projectKey,
+        linkedBotIds: [
+          ...new Set([
+            ...(existing?.linkedBotIds ?? []),
+            ...(patch.linkedBotIds ?? []),
+            ...(this.cacheFor(client).linkedBotsByKb.get(kbId) ?? [])
+          ])
+        ],
+        ...(docCount !== undefined ? { docCount } : {}),
+        ...(lastSyncedAt ? { lastSyncedAt } : {})
+      })
     }
-    const list = cfg.config.knowledge_banks ?? cfg.overrides.knowledge_banks
-    return Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : []
+
+    for (const [kbId, meta] of this.cacheFor(client).knownKbMeta.entries()) {
+      upsert(kbId, { projectKey: meta.projectKey, name: meta.name })
+    }
+    const [remoteKbs, remoteBanks, directBotKbs] = await Promise.all([
+      client.listKnowledgeBanks({ timeoutMs: 3_000 }).catch(() => []),
+      client.listBanks().catch(() => []),
+      input.botId
+        ? readBankLinkedKbIds(client, resolveEffectiveBankId(input.botId, input.botConfig)).catch(
+            () => []
+          )
+        : Promise.resolve([])
+    ])
+    for (const remote of remoteKbs) {
+      upsert(
+        remote.bank_id,
+        remote.document_count !== undefined ? { docCount: remote.document_count } : {}
+      )
+    }
+    const targetBankId = input.botId
+      ? resolveEffectiveBankId(input.botId, input.botConfig)
+      : undefined
+    for (const bank of remoteBanks) {
+      const botId =
+        input.botId && targetBankId === bank.bank_id ? input.botId : botIdFromBankId(bank.bank_id)
+      if (!botId) {
+        continue
+      }
+      for (const kbId of bank.knowledge_banks ?? []) {
+        upsert(kbId, { linkedBotIds: [botId] })
+      }
+    }
+    if (input.botId) {
+      for (const kbId of directBotKbs) {
+        upsert(kbId, { linkedBotIds: [input.botId] })
+      }
+    }
+
+    let results = [...kbsById.values()]
+    if (input.projectKey) {
+      results = results.filter((entry) => entry.projectKey === input.projectKey)
+    }
+    if (input.botId) {
+      results = results.filter((entry) => entry.linkedBotIds.includes(input.botId!))
+    }
+    return results
   }
 }

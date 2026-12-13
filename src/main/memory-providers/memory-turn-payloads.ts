@@ -16,6 +16,16 @@ export function extractMessageText(message: AgentJournalMessageItem): string {
     .trim()
 }
 
+export function resolveMemoryRecallTimeoutMs(
+  baseTimeoutMs: number,
+  auth?: { adminConfig?: Readonly<Record<string, unknown>> }
+): number {
+  const configured = Number(auth?.adminConfig?.reflectTimeoutMs)
+  return Number.isFinite(configured) && configured > 0
+    ? Math.min(60_000, Math.max(baseTimeoutMs, configured + 500))
+    : baseTimeoutMs
+}
+
 export function formatRecallResult(
   providerName: string,
   result: MemoryRecallResult | null

@@ -5,6 +5,7 @@ import type {
   MemoryBrowseResult,
   MemoryForgetInput,
   MemoryForgetResult,
+  MemoryProviderConfigFieldOption,
   MemoryProviderConfigValue,
   MemoryProviderDescriptor,
   MemoryProviderStatus,
@@ -51,6 +52,7 @@ export type SharedKnowledgeLinkBotInput = {
   permission?: 'ro' | 'rw'
   adminConfig?: MemoryProviderConfigRecord
   adminSecrets?: Record<string, string>
+  botConfig?: MemoryProviderConfigRecord
 }
 
 export type SharedKnowledgeUnlinkBotInput = {
@@ -59,6 +61,7 @@ export type SharedKnowledgeUnlinkBotInput = {
   kbId?: string
   adminConfig?: MemoryProviderConfigRecord
   adminSecrets?: Record<string, string>
+  botConfig?: MemoryProviderConfigRecord
 }
 
 export type SharedKnowledgeListLinkedKBsInput = {
@@ -66,6 +69,7 @@ export type SharedKnowledgeListLinkedKBsInput = {
   projectKey?: string
   adminConfig?: MemoryProviderConfigRecord
   adminSecrets?: Record<string, string>
+  botConfig?: MemoryProviderConfigRecord
 }
 
 export type SharedKnowledgeApi = {
@@ -107,12 +111,25 @@ export type MemoryProviderSessionAuthInput = {
   auth?: MemoryProviderResolvedAuth
 }
 
+export type MemoryProviderListFieldOptionsInput = {
+  fieldKey: string
+  adminConfig?: MemoryProviderConfigRecord
+  adminSecrets?: Record<string, string>
+  botId?: string
+}
+
 export type MemoryProvider = {
   readonly descriptor: MemoryProviderDescriptor
   getStatus(
     ctxOrInput?: Partial<MemoryScopeContext> | MemoryProviderStatusInput
   ): Promise<MemoryProviderStatus>
-  describeScopes(ctx: MemoryScopeContext): Promise<MemoryScopeBinding[]>
+  describeScopes(
+    ctx: MemoryScopeContext,
+    auth?: MemoryProviderResolvedAuth
+  ): Promise<MemoryScopeBinding[]>
+  listFieldOptions?(
+    input: MemoryProviderListFieldOptionsInput
+  ): Promise<MemoryProviderConfigFieldOption[]>
   onSessionStart?(ctx: MemoryScopeContext, auth?: MemoryProviderResolvedAuth): Promise<void>
   beforeTurn?(
     input: MemoryBeforeTurnInput & { auth?: MemoryProviderResolvedAuth }
@@ -149,6 +166,7 @@ export const MEMORY_PROVIDER_WORKER_METHODS = [
   'getDescriptor',
   'getStatus',
   'describeScopes',
+  'listFieldOptions',
   'onSessionStart',
   'beforeTurn',
   'afterTurn',

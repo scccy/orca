@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { Eye, EyeOff, KeyRound, Loader2, Trash2 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -15,8 +15,14 @@ import { Switch } from '@/components/ui/switch'
 import { useTranslate } from '@/i18n/use-translate'
 import type {
   MemoryProviderConfigField,
+  MemoryProviderConfigFieldOption,
   MemoryProviderConfigValue
 } from '../../../../../shared/memory-providers'
+import {
+  fetchFieldOptionsSafely,
+  loadAllDynamicFieldOptions,
+  MemoryDynamicOptionsField
+} from './MemoryDynamicOptionsField'
 import {
   buildSchemaSavePayload,
   initialSchemaValues,
@@ -32,6 +38,8 @@ type MemoryProviderSchemaFormProps = {
   saveLabel?: string
   emptyLabel?: string
   extraActions?: React.ReactNode
+  loadFieldOptions?: (fieldKey: string) => Promise<MemoryProviderConfigFieldOption[]>
+  getFieldWarning?: (fieldKey: string, value: MemoryProviderConfigValue) => string | undefined
   onSave: (payload: {
     config: Record<string, MemoryProviderConfigValue>
     secrets: Record<string, string | null>
@@ -46,6 +54,8 @@ export function MemoryProviderSchemaForm({
   saveLabel,
   emptyLabel,
   extraActions,
+  loadFieldOptions,
+  getFieldWarning,
   onSave
 }: MemoryProviderSchemaFormProps): React.JSX.Element {
   const t = useTranslate()
@@ -59,6 +69,45 @@ export function MemoryProviderSchemaForm({
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const [dynamicOptionsByKey, setDynamicOptionsByKey] = useState<
+    Record<string, MemoryProviderConfigFieldOption[]>
+  >({})
+  const [loadingDynamicOptions, setLoadingDynamicOptions] = useState(false)
+
+  useEffect(() => {
+    const dynamicFieldKeys = schema
+      .filter((field) => field.dynamicOptions === true)
+      .map((field) => field.key)
+    if (!loadFieldOptions || dynamicFieldKeys.length === 0) {
+      return
+    }
+    let cancelled = false
+    setLoadingDynamicOptions(true)
+    void loadAllDynamicFieldOptions(
+      dynamicFieldKeys,
+      loadFieldOptions,
+      () => cancelled,
+      (loaded) => setDynamicOptionsByKey(loaded),
+      () => setLoadingDynamicOptions(false)
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [schema, loadFieldOptions])
+
+  const handleRefreshFieldOptions = async (fieldKey: string): Promise<void> => {
+    if (!loadFieldOptions) {
+      return
+    }
+    setLoadingDynamicOptions(true)
+    await runWithFinally(
+      async () => {
+        const options = await fetchFieldOptionsSafely(loadFieldOptions, fieldKey)
+        setDynamicOptionsByKey((prev) => ({ ...prev, [fieldKey]: options }))
+      },
+      () => setLoadingDynamicOptions(false)
+    )
+  }
 
   if (schema.length === 0) {
     return (
@@ -94,7 +143,13 @@ export function MemoryProviderSchemaForm({
     await runWithFinally(
       async () => {
         try {
-          const payload = buildSchemaSavePayload(schema, values, secretDrafts, clearedSecrets)
+          const payload = buildSchemaSavePayload(
+            schema,
+            values,
+            secretDrafts,
+            clearedSecrets,
+            savedValues
+          )
           await onSave(payload)
           setSecretDrafts({})
           setClearedSecrets({})
@@ -222,10 +277,33 @@ export function MemoryProviderSchemaForm({
             )
           }
 
+          if (field.dynamicOptions) {
+            const dynamicOptions = dynamicOptionsByKey[field.key] ?? field.options ?? []
+            const stringValue =
+              typeof values[field.key] === 'string' ? String(values[field.key]) : ''
+            return (
+              <MemoryDynamicOptionsField
+                key={field.key}
+                field={field}
+                inputId={inputId}
+                value={stringValue}
+                options={dynamicOptions}
+                loading={loadingDynamicOptions}
+                disabled={disabled || saving}
+                canRefresh={Boolean(loadFieldOptions)}
+                warning={getFieldWarning?.(field.key, values[field.key] ?? '')}
+                error={error}
+                onChange={(next) => setValues((prev) => ({ ...prev, [field.key]: next }))}
+                onRefresh={() => void handleRefreshFieldOptions(field.key)}
+              />
+            )
+          }
+
           if (field.type === 'select') {
             const options = field.options ?? []
             const currentValue =
               typeof values[field.key] === 'string' ? String(values[field.key]) : ''
+            const warning = getFieldWarning?.(field.key, values[field.key] ?? '')
             return (
               <div key={field.key} className="space-y-1.5">
                 <Label htmlFor={inputId} variant="dialog-field">
@@ -252,12 +330,21 @@ export function MemoryProviderSchemaForm({
                     ))}
                   </SelectContent>
                 </Select>
+                {field.description ? (
+                  <p className="text-xs text-muted-foreground">{field.description}</p>
+                ) : null}
+                {warning ? (
+                  <p role="status" className="text-xs text-status-warning-text">
+                    {warning}
+                  </p>
+                ) : null}
                 {error ? <p className="text-xs text-destructive">{error}</p> : null}
               </div>
             )
           }
 
           const stringValue = typeof values[field.key] === 'string' ? String(values[field.key]) : ''
+          const warning = getFieldWarning?.(field.key, values[field.key] ?? '')
           return (
             <div key={field.key} className="space-y-1.5">
               <Label htmlFor={inputId} variant="dialog-field">
@@ -278,6 +365,14 @@ export function MemoryProviderSchemaForm({
                   setValues((prev) => ({ ...prev, [field.key]: next }))
                 }}
               />
+              {field.description ? (
+                <p className="text-xs text-muted-foreground">{field.description}</p>
+              ) : null}
+              {warning ? (
+                <p role="status" className="text-xs text-status-warning-text">
+                  {warning}
+                </p>
+              ) : null}
               {error ? <p className="text-xs text-destructive">{error}</p> : null}
             </div>
           )

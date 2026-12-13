@@ -3224,6 +3224,7 @@
     },
     "memory": {
       "botConfigSaved": "Bot memory configuration saved.",
+      "botConfigSaveFailed": "Could not save bot memory configuration.",
       "botKeyRotated": "Bot key rotated and saved to Keychain.",
       "botKeyProvisioned": "Bot key provisioned and saved to Keychain.",
       "botSwitchesTitle": "Memory layers",
@@ -3312,6 +3313,13 @@
       "showSecret": "Show input",
       "clearSecret": "Clear stored secret",
       "selectOption": "Select an option",
+      "dynamicOptionsSelectAria": "{{label}} options",
+      "loadingOptions": "Loading options…",
+      "defaultAutoOption": "Default (auto-create per bot)",
+      "refreshOptions": "Refresh options",
+      "duplicateScopeWarning": "Also bound to {{bots}}. Sharing one bank merges private memories; use a Linked Knowledge Bank for shared project knowledge.",
+      "botConfigSavedAndReprovisioned": "Bot memory configuration saved and bot key re-provisioned.",
+      "reprovisionAfterConfigChangeFailed": "Configuration saved, but updating the bot key failed ({{reason}}). Click Auto-provision or Rotate bot key once the backend is reachable.",
       "saveConfiguration": "Save configuration",
       "capability": {
         "autoInject": "Auto-inject",
@@ -33308,6 +33316,13 @@
       "personHomeDetail": "{{name}}’s Home: their main chat with this agent.",
       "homeBanner": "Open {{name}}'s page",
       "homeTitle": "Home"
+    },
+    "peerAccess": {
+      "title": "Bot collaboration",
+      "limit": "Allow only selected bots",
+      "detail": "Applies to incoming messages from other bots. With no selection, no other bot can ask. People are not affected.",
+      "empty": "No other bots are available on this computer.",
+      "save": "Save"
     },
     "settingsView": {
       "pathCopied": "Path copied",

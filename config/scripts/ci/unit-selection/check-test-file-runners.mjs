@@ -70,6 +70,13 @@ const NON_UNIT_TEST_RUNNERS = [
       "'src/**/*.test.ts', 'src/**/*.test.tsx', 'scripts/**/*.test.ts'"
     ]
   },
+  {
+    name: 'openviking verify (node --test src/packages/orca-memory-openviking/verify.mjs)',
+    manual: true,
+    include: ['src/packages/orca-memory-openviking/verify.mjs'],
+    sources: ['src/packages/orca-memory-openviking/README.md'],
+    mirrors: ['node --test verify.mjs']
+  },
   ...['push', 'relay'].map((app) => ({
     name: `cloud ${app}`,
     include: [`cloud/apps/${app}/src/**/*.test.ts`],

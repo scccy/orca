@@ -98,7 +98,7 @@ export class HttpMemoryBridgeBackend implements MemoryBridgeBackend {
     prompt: string
     target: string
   }): Promise<string | null> {
-    if (!params.prompt.trim()) {
+    if (params.provider !== DEFAULT_BRIDGE_PROVIDER || !params.prompt.trim()) {
       return null
     }
     const base = params.endpoint.replace(/\/+$/, '')
@@ -135,6 +135,9 @@ export class HttpMemoryBridgeBackend implements MemoryBridgeBackend {
     target: string
     messages: { role: string; content: string }[]
   }): Promise<boolean> {
+    if (params.provider !== DEFAULT_BRIDGE_PROVIDER) {
+      return false
+    }
     const content = params.messages
       .filter((m) => m.content.trim().length > 0)
       .map((m) => `[${m.role}] ${m.content.trim()}`)

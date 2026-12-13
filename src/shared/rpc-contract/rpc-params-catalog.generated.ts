@@ -764,6 +764,7 @@ import {
 import {
   MemoryProvidersDescribeBotScopesParams,
   MemoryProvidersDiagnoseParams,
+  MemoryProvidersListFieldOptionsParams,
   MemoryProvidersListParams,
   MemoryProvidersListProjectKbsParams,
   MemoryProvidersProvisionBotKeyParams,
@@ -2199,6 +2200,7 @@ export const RPC_PARAMS_BY_METHOD = {
   'memoryProviders.diagnose': MemoryProvidersDiagnoseParams,
   'memoryProviders.getDelegation': null,
   'memoryProviders.list': MemoryProvidersListParams,
+  'memoryProviders.listFieldOptions': MemoryProvidersListFieldOptionsParams,
   'memoryProviders.listProjectKbs': MemoryProvidersListProjectKbsParams,
   'memoryProviders.provisionBotKey': MemoryProvidersProvisionBotKeyParams,
   'memoryProviders.setDelegation': MemoryProvidersSetDelegationParams,

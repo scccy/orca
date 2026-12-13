@@ -1,12 +1,14 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import {
   MANAGED_START,
-  isRecord,
+  hasManagedBlock,
+  optionalObject,
   mergeTaggedArrayEntry,
   readJsonObject,
   stripManagedBlock,
-  stripTaggedArrayEntry,
+  removeManagedHooks,
+  writeConfigText,
   unwrapDeferredBlocks,
   upsertManagedBlock,
   wrapLinesAsDeferred,
@@ -120,8 +122,7 @@ export function installDsh(ctx: TargetContext): TargetInstallResult {
   const next = upsertManagedBlock(working, block)
   const changed = next !== existing
   if (changed) {
-    mkdirSync(dirname(path), { recursive: true })
-    writeFileSync(path, next, 'utf8')
+    writeConfigText(path, next, ctx.pendingWrites)
   }
 
   return { target: 'dsh', installed: true, changed, filesTouched: [path], conflicts, warnings }
@@ -137,9 +138,9 @@ export function uninstallDsh(ctx: TargetContext): TargetUninstallResult {
   const restored = unwrapDeferredBlocks(withoutBridge)
   const trimmed = restored.text.trim()
   const next = trimmed ? `${trimmed}\n` : '[]\n'
-  const changed = next !== existing
+  const changed = (hasManagedBlock(existing) || restored.restoredCount > 0) && next !== existing
   if (changed) {
-    writeFileSync(path, next, 'utf8')
+    writeConfigText(path, next, ctx.pendingWrites)
   }
   return {
     target: 'dsh',
@@ -165,7 +166,7 @@ export function statusDsh(ctx: TargetContext): TargetStatusResult {
 export function installCodex(ctx: TargetContext): TargetInstallResult {
   const hooksFile = join(ctx.homeDir, '.codex', 'hooks.json')
   const hooksCfg = readJsonObject(hooksFile)
-  const hooksObj = isRecord(hooksCfg.hooks) ? hooksCfg.hooks : {}
+  const hooksObj = optionalObject(hooksCfg.hooks, hooksFile)
   for (const [evName, hookEvent, timeout] of [
     ['SessionStart', 'session-start', 15],
     ['UserPromptSubmit', 'prompt', 15],
@@ -177,7 +178,6 @@ export function installCodex(ctx: TargetContext): TargetInstallResult {
     })
   }
   hooksCfg.hooks = hooksObj
-  const hooksChanged = writeJsonObject(hooksFile, hooksCfg)
 
   const tomlFile = join(ctx.homeDir, '.codex', 'config.toml')
   const existingToml = existsSync(tomlFile) ? readFileSync(tomlFile, 'utf8') : ''
@@ -193,10 +193,10 @@ export function installCodex(ctx: TargetContext): TargetInstallResult {
     tomlLines.push('', '[features]', 'hooks = true')
   }
   const nextToml = upsertManagedBlock(stripped, tomlLines.join('\n'))
+  const hooksChanged = writeJsonObject(hooksFile, hooksCfg, ctx.pendingWrites)
   const tomlChanged = nextToml !== existingToml
   if (tomlChanged) {
-    mkdirSync(dirname(tomlFile), { recursive: true })
-    writeFileSync(tomlFile, nextToml, 'utf8')
+    writeConfigText(tomlFile, nextToml, ctx.pendingWrites)
   }
 
   return {
@@ -217,21 +217,13 @@ export function uninstallCodex(ctx: TargetContext): TargetUninstallResult {
 
   if (existsSync(hooksFile)) {
     const cfg = readJsonObject(hooksFile)
-    const hooksObj = isRecord(cfg.hooks) ? cfg.hooks : undefined
-    if (hooksObj) {
-      for (const evName of ['SessionStart', 'UserPromptSubmit', 'Stop']) {
-        const kept = stripTaggedArrayEntry(hooksObj[evName], ORCA_MEMORY_BRIDGE_MARKER)
-        if (kept.length > 0) {
-          hooksObj[evName] = kept
-        } else {
-          delete hooksObj[evName]
-        }
-      }
-      if (Object.keys(hooksObj).length === 0) {
-        delete cfg.hooks
-      }
-    }
-    if (writeJsonObject(hooksFile, cfg)) {
+    const removed = removeManagedHooks(
+      cfg,
+      true,
+      ['SessionStart', 'UserPromptSubmit', 'Stop'],
+      ORCA_MEMORY_BRIDGE_MARKER
+    )
+    if (removed && writeJsonObject(hooksFile, cfg, ctx.pendingWrites)) {
       changed = true
       touched.push(hooksFile)
     }
@@ -241,8 +233,8 @@ export function uninstallCodex(ctx: TargetContext): TargetUninstallResult {
     const existing = readFileSync(tomlFile, 'utf8')
     const cleaned = stripManagedBlock(existing)
     const next = cleaned ? `${cleaned}\n` : ''
-    if (next !== existing) {
-      writeFileSync(tomlFile, next, 'utf8')
+    if (hasManagedBlock(existing) && next !== existing) {
+      writeConfigText(tomlFile, next, ctx.pendingWrites)
       changed = true
       touched.push(tomlFile)
     }

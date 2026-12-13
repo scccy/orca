@@ -164,7 +164,8 @@ export function buildSchemaSavePayload(
   schema: readonly MemoryProviderConfigField[],
   values: Readonly<Record<string, MemoryProviderConfigValue>>,
   secretDrafts: Readonly<Record<string, string>>,
-  clearedSecrets: Readonly<Record<string, boolean>>
+  clearedSecrets: Readonly<Record<string, boolean>>,
+  savedValues?: Readonly<Record<string, MemoryProviderConfigValue>>
 ): {
   config: Record<string, MemoryProviderConfigValue>
   secrets: Record<string, string | null>
@@ -187,7 +188,7 @@ export function buildSchemaSavePayload(
       config[field.key] = Boolean(value)
     } else if (typeof value === 'string') {
       const trimmed = value.trim()
-      if (trimmed.length > 0 || field.required) {
+      if (trimmed.length > 0 || field.required || savedValues?.[field.key] !== undefined) {
         config[field.key] = trimmed
       }
     }

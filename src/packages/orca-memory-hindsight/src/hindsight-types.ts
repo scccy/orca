@@ -200,6 +200,21 @@ export type HindsightKnowledgeBankResponse = {
   failed_count?: number
 }
 
+export type HindsightKnowledgeBankListResponse = {
+  knowledge_banks?: HindsightKnowledgeBankResponse[]
+  items?: HindsightKnowledgeBankResponse[]
+}
+
+export type HindsightBankSummary = {
+  bank_id: string
+  name?: string
+  knowledge_banks?: string[]
+}
+
+export type HindsightBankListResponse = {
+  banks?: HindsightBankSummary[]
+}
+
 export type HindsightKnowledgeIngestItem = {
   document_id?: string
   text: string
