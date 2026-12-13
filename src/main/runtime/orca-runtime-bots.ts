@@ -5,8 +5,9 @@ import type { Bot } from '../../shared/bot-types'
 import type { AgentStatusOrchestrationContext } from '../../shared/agent-status/contracts/agent-status-types'
 import type { BotAccessRequestWatch } from '../bots/bot-access-request-watch'
 import type { ConnectorGitHubInstallations } from '../connector-cloud/connector-github-installations'
-import type { TelegramHostService } from '../telegram/telegram-host-service'
-import type { LarkHostService } from '../lark/lark-host-service'
+import type { InstalledTelegramHost, TelegramHostService } from '../telegram/telegram-host-install'
+import type { IMessageHost } from '../imessage/imessage-host'
+import type { InstalledLarkHost, LarkHostService } from '../lark/lark-host-install'
 import { BotChangeNotices } from '../bots/bot-change-notices'
 import { deleteAutomationsOfBot } from '../bots/bot-automations-removal'
 import { syncBotAutomationAgents } from '../bots/bot-automation-agent-sync'
@@ -19,10 +20,10 @@ import {
 import { botsRootFolder, localBotHomeFilesystem } from '../bots/bot-home'
 import { journaledItemsNotice } from '../bots/bot-memory-journal-runtime'
 import { botMemoryEditorSave } from '../bots/bot-memory-editor-save'
+import { hostSalvageStore } from '../bots/bot-memory-salvage-store'
 import {
   computeNextProjectBoundBotMcpScopes,
-  createBotItemDispatchHolds,
-  forgetRuntimeBotResources
+  createBotItemDispatchHolds
 } from '../bots/runtime-bot-forget'
 import type { BotSharePicksStore } from '../bots/sharing/bot-share-picks-store'
 import type { BotShareDownloadPolicy } from '../bots/sharing/bot-share-receive'
@@ -49,7 +50,6 @@ import {
   snapshotProjectBoundBotMcpScopes,
   type ProjectBoundBotMcpScopesSnapshot
 } from '../bots/bot-project-session-context'
-import type { MemoryProviderService } from '../memory-providers/memory-provider-service'
 import { createRuntimeMemoryProviderService } from '../memory-providers/runtime-memory-providers'
 
 export abstract class OrcaRuntimeWithBots extends OrcaRuntimeWithBotTeamShare {
@@ -67,10 +67,11 @@ export abstract class OrcaRuntimeWithBots extends OrcaRuntimeWithBotTeamShare {
   connectorGitHubInstallations: Pick<ConnectorGitHubInstallations, 'track'> | null = null
   /** Local Telegram host lifecycle manager; lazily initialized once configured or setup starts. */
   telegramHost: TelegramHostService | null = null
-  /** Lazily boots telegramHost on demand when setup or a bot action runs. */
-  ensureTelegramHost: (() => Promise<TelegramHostService | null>) | null = null
-  /** Local Feishu/Lark host lifecycle manager; dark until the cloud allowlist flag is on. */
+  telegramHostLifecycle: Omit<InstalledTelegramHost, 'stop'> | null = null
+  /** Local Feishu/Lark host lifecycle manager; lazily initialized once a bot has a Lark app or setup starts. */
   larkHost: LarkHostService | null = null
+  larkHostLifecycle: Omit<InstalledLarkHost, 'stop'> | null = null
+  imessageHost: IMessageHost | null = null
 
   private readonly botWriteListeners = new Set<() => void>()
   private lastProjectBoundBotMcpScopes: ProjectBoundBotMcpScopesSnapshot | null = null
@@ -125,24 +126,27 @@ export abstract class OrcaRuntimeWithBots extends OrcaRuntimeWithBotTeamShare {
     botsRoot: () => botsRootFolder(),
     slackIconsRoot: () => join(getProfileUserDataPath(), 'bot-slack-icons'),
     filesystem: localBotHomeFilesystem,
-    accountUserId: () => this.readAccountUserId(),
-    forgetBot: (botId) =>
-      forgetRuntimeBotResources({
-        botId,
-        botSharePicks: () => this.botSharePicks(),
-        lookAround: this.lookAround,
-        unsettledBotSessions: this.unsettledBotSessions,
-        botWork: this.botWork,
-        botItems: this.botItems,
-        bots: this.bots,
-        forgetSharedBot: (id) => this.forgetSharedBot(id),
-        forgetTelegram: (id) =>
-          this.telegramHost
-            ? this.telegramHost.forgetBot(id)
-            : this.ensureTelegramHost?.().then((host) => host?.forgetBot(id)),
-        forgetLark: (id) => this.larkHost?.forgetBot(id),
-        forgetMemoryProviders: (id) => this.memoryProvidersInstance?.forgetBot(id)
-      })
+    accountUserId: () => this.accountUserId(),
+    forgetBot: async (botId) => {
+      const pendingPicks = this.botSharePicks()
+      void pendingPicks.then((picks) => picks.forget(botId)).catch(() => undefined)
+      this.lookAround.forget(botId)
+      this.unsettledBotSessions.forget(botId)
+      void this.botWork.forgetBot(botId)
+      await this.botItems.forgetBot(botId)
+      this.bots.memory.removed(botId)
+      const salvage = hostSalvageStore()
+      void salvage.forget(botId).catch(() => undefined)
+      await this.forgetSharedBot(botId)
+      void (
+        this.telegramHost
+          ? this.telegramHost.forgetBot(botId)
+          : this.telegramHostLifecycle?.startIfConfigured().then((h) => h?.forgetBot(botId))
+      )?.catch(() => undefined)
+      void this.larkHost?.forgetBot(botId).catch(() => undefined)
+      void this.bots.slackIcons.forget(botId).catch(() => undefined)
+      void this.memoryService?.forgetBot(botId).catch(() => undefined)
+    }
   })
 
   private readonly shareServices = new LazyBotShareServices({
@@ -363,17 +367,14 @@ export abstract class OrcaRuntimeWithBots extends OrcaRuntimeWithBotTeamShare {
     }
   }
 
-  private memoryProvidersInstance: MemoryProviderService | null = null
+  private memoryService: ReturnType<typeof createRuntimeMemoryProviderService> | null = null
 
-  private readAccountUserId(): string | null {
-    return this.servedOrcaProfileId
-      ? profileAccountUserId(this.servedOrcaProfileId, getProfileUserDataPath())
-      : null
-  }
+  private readonly accountUserId = () =>
+    profileAccountUserId(this.servedOrcaProfileId, getProfileUserDataPath())
 
   /** External memory SPI registry, scope resolver, keychain credential vault, and runtime coordinator. */
-  get memoryProviders(): MemoryProviderService {
-    return (this.memoryProvidersInstance ??= createRuntimeMemoryProviderService({
+  get memoryProviders(): ReturnType<typeof createRuntimeMemoryProviderService> {
+    return (this.memoryService ??= createRuntimeMemoryProviderService({
       userDataPath: getProfileUserDataPath(),
       host: {
         bots: this.bots,
@@ -381,7 +382,7 @@ export abstract class OrcaRuntimeWithBots extends OrcaRuntimeWithBotTeamShare {
         getExistingOrchestrationDb: () => this.getExistingOrchestrationDb()
       },
       botsRoot: () => botsRootFolder(),
-      defaultActorId: () => this.readAccountUserId()
+      defaultActorId: () => this.accountUserId()
     }))
   }
 }
