@@ -24,11 +24,7 @@ import {
   type PendingCall,
   type PluginWorkerRequestChannel
 } from './plugin-worker-requests'
-import {
-  pluginWorkerEnv,
-  resolvePluginHostAotLaunch,
-  waitForPluginWorkerShutdown
-} from './plugin-worker-env'
+import * as workerEnv from './plugin-worker-env'
 import { pipePluginWorkerOutput } from './plugin-worker-output-buffer'
 import { PluginWorkerHostCalls } from './plugin-worker-host-calls'
 import { createPluginWorkerEventWindow } from './plugin-worker-event-window'
@@ -53,24 +49,24 @@ export async function startPluginWorker(
   const eventTimeoutMs = options.eventTimeoutMs ?? PLUGIN_WORKER_EVENT_TIMEOUT_MS
   const tag = `[plugin:${pluginId}]`
 
-  const stdio: ['ignore', 'pipe', 'pipe', 'ipc'] = ['ignore', 'pipe', 'pipe', 'ipc']
-  const baseOpts = { cwd: dirname(process.execPath), stdio }
-  const aotLaunch = resolvePluginHostAotLaunch()
+  const aotLaunch = workerEnv.resolvePluginHostAotLaunch()
   const child: ChildProcess = aotLaunch
     ? spawn(aotLaunch.program, aotLaunch.args, {
-        ...baseOpts,
+        cwd: dirname(process.execPath),
+        stdio: workerEnv.pluginWorkerStdio,
         env: aotLaunch.env,
         serialization: aotLaunch.serialization,
         ...(process.platform === 'win32' ? { windowsHide: true } : {})
       })
     : fork(entryPath, [], {
-        ...baseOpts,
-        env: pluginWorkerEnv(),
+        cwd: dirname(process.execPath),
+        ...workerEnv.pluginWorkerForkOptions(workerEnv.pluginWorkerEnv()),
         serialization: 'advanced',
         execArgv: ['--max-semi-space-size=4']
       })
   pipePluginWorkerOutput(child.stdout, 'info', log)
   pipePluginWorkerOutput(child.stderr, 'error', log)
+  workerEnv.attachPluginWorkerWatchdogPipe(child)
 
   const pendingCommands = new Map<number, PendingCall>()
   const exitCallbacks: ((code: number | null) => void)[] = []
@@ -285,7 +281,7 @@ export async function startPluginWorker(
         return
       }
       sendToChild(pluginEvent(WORKER_EVENTS.shutdown))
-      await waitForPluginWorkerShutdown({
+      await workerEnv.waitForPluginWorkerShutdown({
         child,
         isExited: () => exited,
         graceMs: PLUGIN_WORKER_SHUTDOWN_GRACE_MS,

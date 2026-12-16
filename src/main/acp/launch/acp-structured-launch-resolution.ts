@@ -40,6 +40,7 @@ import {
   canLoadAcpVisuals
 } from './acp-visuals-instructions'
 import { withAcpToolFreeFolder } from '../session/acp-tool-free-run'
+export type { AcpToolFreeStore } from '../session/acp-tool-free-run'
 export { acpProcessEnvironment } from './acp-launch-invocation'
 export type {
   AcpStructuredLaunch,
@@ -201,7 +202,8 @@ export function acpStructuredLaunchPart(
       visuals && !skillLoaded ? visuals : null
     )
     const instructions = delivered.launch
-    const visualsLoaded = skillLoaded ?? (delivered.visuals ? visuals : null)
+    const visualsLoaded =
+      skillLoaded ?? (delivered.visuals || spec.sharedToolProcess?.deliverVisuals ? visuals : null)
     const guard = await prepareOptionalDshMemoryGuard(spec.agent, basis.readOnly, basis.memoryGuard)
     const launched = overlayLaunchEnvironment(
       afterSkill,
