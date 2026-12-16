@@ -12,16 +12,43 @@ concurrency:
   group: zangai-preview-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  ORCA_BACKGROUND_LAUNCH: '1'
+  NODE_OPTIONS: --max-old-space-size=6144
+
 jobs:
+  checks:
+    if: github.repository == 'scccy/orca'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 32
+          persist-credentials: false
+      - uses: ./.github/actions/install-node-dependencies
+        with:
+          native-runtime: node
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            mobile/pnpm-lock.yaml
+      - uses: ./.github/actions/install-mobile-dependencies
+      - name: Check the fork preview changes
+        run: |
+          base=HEAD^
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            git fetch --no-tags --depth=32 origin refs/heads/main:refs/remotes/origin/main
+            base=origin/main
+          fi
+          pnpm check:changed --base="$base" --maxWorkers=2
+
   package:
     if: github.repository == 'scccy/orca'
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 60
     env:
-      ORCA_BACKGROUND_LAUNCH: '1'
       ORCA_ZANGAI_BUILD: '1'
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-      NODE_OPTIONS: --max-old-space-size=6144
     steps:
       - uses: actions/checkout@v6
         with:
@@ -36,8 +63,6 @@ jobs:
             pnpm-lock.yaml
             mobile/pnpm-lock.yaml
       - uses: ./.github/actions/install-mobile-dependencies
-      - name: Check changes against the parent commit
-        run: pnpm check:changed --base=HEAD^
       - name: Prepare the pinned macOS runtime
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON config/scripts/orcad-distribution/prebuilds/pinned-node-downloads.mjs darwin-arm64
       - name: Build and ad-hoc sign the Apple silicon app
