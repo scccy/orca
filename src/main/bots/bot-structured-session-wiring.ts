@@ -39,20 +39,11 @@ import { botSessionInstructions } from './bot-session-instructions'
 import { createBotSessionMentions } from './bot-session-mentions'
 import type { BotController } from './bot-controller'
 import type { BotWorkRecord } from './bot-work-record'
-import {
-  botLinkedSkillsFolder,
-  linkedSkillListing,
-  linkedSkillProjects
-} from './bot-skill-projects'
-import { linkedSkillsSection, NO_LINKED_SKILLS } from '../native-chat/native-chat-skill-roots'
+import { createWiredBotLinkedSkills } from './bot-linked-skills-wiring'
+import { NO_LINKED_SKILLS } from '../native-chat/native-chat-skill-roots'
 import type { Repo } from '../../shared/repository/repo-types'
 import type { AgentSessionRecord } from '../../shared/agent-session/lifecycle/agent-session-record'
-import {
-  getBotProjectDisabledSkills,
-  mergeBotEffectiveSkillRepoIds,
-  resolveBotSessionEnv,
-  type BotProjectRuntimeEnvStore
-} from './bot-project-runtime-env'
+import { resolveBotSessionEnv, type BotProjectRuntimeEnvStore } from './bot-project-runtime-env'
 import {
   appendBotBoundProjectInstructions,
   getBotMcpWorkspaceKey
@@ -139,40 +130,19 @@ export function botStructuredSessionWiring(
   }
   /** Chats whose agent loaded the bot's folder and rereads it: a change needs only the names. */
   const liveSkills = new Set<string>()
-  const disabledOf = (bot: Bot | undefined, store = deps.store()) =>
-    bot ? getBotProjectDisabledSkills(bot, store) : undefined
+  const wiredLinkedSkills = createWiredBotLinkedSkills({
+    store: deps.store,
+    botById,
+    liveSkills,
+    launchScans
+  })
   const turnContext = createBotTurnContext(
     localBotHomeFilesystem,
     botFirstRun(botById, (botId) => deps.bots.endFirstRun(botId)),
     deps.chats,
     (sessionId, message) => deps.work.turnNote(sessionId, message),
     deps.bots.memory,
-    {
-      projects: (botId) => {
-        const bot = botById(botId)
-        const ids = bot ? mergeBotEffectiveSkillRepoIds(bot, deps.store()) : []
-        return ids.length > 0 ? ids : null
-      },
-      launchScanned: (sessionId) => launchScans.get(sessionId)?.ids ?? null,
-      disabledSkills: (id) => disabledOf(botById(id)),
-      launchDisabledSkills: (sessionId) => launchScans.get(sessionId)?.disabled,
-      listed: async (botId, projects, sessionId) => {
-        const store = deps.store()
-        const disabled = disabledOf(botById(botId), store)
-        if (!liveSkills.has(sessionId)) {
-          const linked = await linkedSkillListing(projects, store.getRepos(), disabled)
-          return linkedSkillsSection(linked, linked)
-        }
-        // The running agent rereads the folder, so it is brought up to date before the names go.
-        const linked = await linkedSkillProjects(
-          { skillProjects: [...projects] },
-          store.getRepos(),
-          botLinkedSkillsFolder(botId),
-          disabled
-        )
-        return linkedSkillsSection(linked.projects, [], true)
-      }
-    },
+    wiredLinkedSkills.turnLinkedSkills,
     deps.recentChats,
     deps.unansweredQuestionNote,
     (botId) => botById(botId)?.name ?? null,
@@ -192,22 +162,6 @@ export function botStructuredSessionWiring(
   })
   const botOfRecord = (record: AgentSessionRecord): Bot | null =>
     lookup.byHome(record.location.workspaceId)
-  /** The bot's linked-skills folder brought up to date; rejects when it can't be. */
-  const syncLinkedSkills = async (bot: Bot) => {
-    const store = deps.store()
-    const ids = mergeBotEffectiveSkillRepoIds(bot, store)
-    const disabled = getBotProjectDisabledSkills(bot, store)
-    return {
-      linked: await linkedSkillProjects(
-        { ...bot, skillProjects: ids },
-        store.getRepos(),
-        botLinkedSkillsFolder(bot.id),
-        disabled
-      ),
-      ids,
-      disabled
-    }
-  }
   const mentions = createBotSessionMentions({ botById, ...deps })
   return {
     resolveSessionInstructions: async (record, launchDirectory, linkedSkills, eachStart) => {
@@ -292,29 +246,18 @@ export function botStructuredSessionWiring(
     },
     prepareSessionLinkedSkills: async (record) => {
       const bot = botOfRecord(record)
-      return bot ? (await syncLinkedSkills(bot)).linked : NO_LINKED_SKILLS
+      return bot ? (await wiredLinkedSkills.syncLinkedSkills(bot)).linked : NO_LINKED_SKILLS
     },
     resolveSessionLinkedSkills: async (record) => {
       const bot = botOfRecord(record)
       if (!bot) {
         return NO_LINKED_SKILLS
       }
-      try {
-        const { linked, ids, disabled } = await syncLinkedSkills(bot)
-        launchScans.set(record.sessionId, { ids: ids.length > 0 ? ids : null, disabled })
-        if (LIVE_SKILLS_PROVIDERS.has(record.provider)) {
-          liveSkills.add(record.sessionId)
-        } else {
-          liveSkills.delete(record.sessionId)
-        }
-        return linked
-      } catch (error) {
-        // The chat starts without the folder; its turns list the skills instead.
-        console.warn('[bots] linked project skills could not be prepared', bot.id, error)
-        launchScans.delete(record.sessionId)
-        liveSkills.delete(record.sessionId)
-        return NO_LINKED_SKILLS
-      }
+      return wiredLinkedSkills.resolveBotLinkedSkills(
+        bot,
+        record.sessionId,
+        LIVE_SKILLS_PROVIDERS.has(record.provider)
+      )
     },
     turnContext: {
       ...turnContext,

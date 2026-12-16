@@ -12,7 +12,7 @@ import {
   SelectValue
 } from '@/components/ui/select'
 import { useTranslate } from '@/i18n/use-translate'
-import { useAppStore } from '@/store'
+import { useAppStoreKey } from '@/store/use-app-store-keys'
 import { getRepoExecutionHostId } from '../../../../../shared/execution-host/execution-host'
 import type {
   PublicMemoryProviderInfo,
@@ -91,7 +91,7 @@ function ProviderProjectKbs({
 }): React.JSX.Element {
   const t = useTranslate()
   const hostId = getRuntimeTargetHostId(target)
-  const allRepos = useAppStore((state) => state.repos)
+  const allRepos = useAppStoreKey('repos')
   const scopedRepos = allRepos.filter((repo) => getRepoExecutionHostId(repo) === hostId)
 
   const [kbs, setKbs] = useState<SharedKnowledgeProjectKbInfo[]>([])
