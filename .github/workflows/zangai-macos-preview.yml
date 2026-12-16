@@ -1,0 +1,67 @@
+name: Zangai macOS preview
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/preview-macos]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zangai-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    if: github.repository == 'scccy/orca'
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      ORCA_BACKGROUND_LAUNCH: '1'
+      ORCA_ZANGAI_BUILD: '1'
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      NODE_OPTIONS: --max-old-space-size=6144
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: ./.github/actions/install-node-dependencies
+        with:
+          native-runtime: node
+          persist-native-cache: 'false'
+          cache-electron-package: 'true'
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            mobile/pnpm-lock.yaml
+      - uses: ./.github/actions/install-mobile-dependencies
+      - name: Check changes against the parent commit
+        run: pnpm check:changed --base=HEAD^
+      - name: Prepare the pinned macOS runtime
+        run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON config/scripts/orcad-distribution/prebuilds/pinned-node-downloads.mjs darwin-arm64
+      - name: Build and ad-hoc sign the Apple silicon app
+        run: pnpm run build:mac:zangai
+      - name: Verify the app and make a disk image
+        shell: bash
+        run: |
+          set -euo pipefail
+          app='dist/mac-arm64/orca葬爱版.app'
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = com.scccy.orca.zangai
+          codesign --verify --deep --strict "$app"
+          mkdir -p "$RUNNER_TEMP/preview"
+          ditto "$app" "$RUNNER_TEMP/preview/orca葬爱版.app"
+          ln -s /Applications "$RUNNER_TEMP/preview/Applications"
+          image="orca-zangai-arm64-${GITHUB_SHA:0:12}.dmg"
+          hdiutil create -quiet -volname 'orca葬爱版' -srcfolder "$RUNNER_TEMP/preview" -format UDZO "$image"
+          hdiutil verify "$image"
+          shasum -a 256 "$image" | tee "$image.sha256" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: orca-zangai-macos-arm64
+          path: |
+            orca-zangai-arm64-*.dmg
+            orca-zangai-arm64-*.dmg.sha256
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14

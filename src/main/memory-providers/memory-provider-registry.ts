@@ -13,11 +13,7 @@ import {
   type MemoryProviderConfigValue,
   type MemoryProviderDescriptor
 } from '../../shared/memory-providers/memory-provider-schemas'
-import {
-  isInvalidDiscoveredPlugin,
-  type DiscoveredPlugin,
-  type ValidDiscoveredPlugin
-} from '../plugins/discovery/plugin-discovery'
+import type { DiscoveredPlugin, ValidDiscoveredPlugin } from '../plugins/discovery/plugin-discovery'
 import type { PluginWorkerHandle } from '../plugins/workers/parent-process/plugin-host-process-types'
 import type { PluginRunState } from '../plugins/workers/worker-supervision/plugin-supervisor'
 import type { MemoryProviderConfigStore } from './memory-provider-config-store'
@@ -131,7 +127,7 @@ export class MemoryProviderRegistry {
       return
     }
     for (const discovered of this.pluginHost.getDiscovered()) {
-      if (isInvalidDiscoveredPlugin(discovered) || !this.pluginHost.isApprovedPlugin(discovered)) {
+      if ('error' in discovered || !this.pluginHost.isApprovedPlugin(discovered)) {
         continue
       }
       for (const contribution of discovered.manifest.contributes.memoryProviders) {

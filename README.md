@@ -27,6 +27,23 @@
   <img src="docs/assets/readme-hero.jpg" alt="Orca desktop app with a coordinator agent running worker agents in parallel workspaces, and the Orca mobile app in the corner" width="960" />
 </p>
 
+## Fork preview for Apple silicon
+
+[Zangai macOS preview](https://github.com/scccy/orca/actions/workflows/zangai-macos-preview.yml)
+builds an ad-hoc signed, unnotarized app. Download the artifact from a successful run, unzip
+it and open the disk image. The app uses its own user data directory and shares `~/.orca`
+with a standard install. Use a new test bot to avoid simultaneous edits to existing bot files.
+
+In **Settings → Plugins**, install one of these repositories using **Git URL** and review
+the worker permissions. Both plugins use this fork's `contributes.memoryProviders` API.
+Install and configure the corresponding backend separately.
+
+- [Hindsight](https://github.com/scccy/orca-memory-hindsight) supports private banks and linked project knowledge.
+- [OpenViking](https://github.com/scccy/orca-memory-openviking) uses a separate user identity for each bot.
+
+Open **Settings → Memory** to configure the provider, then select it in the bot's
+**External memory** settings and test recall. Neither plugin is bundled with the app.
+
 ## Features
 
 <table>
