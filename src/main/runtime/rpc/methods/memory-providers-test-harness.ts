@@ -271,15 +271,16 @@ export async function seedBotBinding(
 export async function makeBotHome(
   botsRoot: string,
   bot: Bot,
-  marker: string
+  marker: string,
+  topic = 'Native Memory'
 ): Promise<{ memoryPath: string; topicPath: string }> {
   const folder = join(botsRoot, bot.folder)
   await mkdir(join(folder, 'memory'), { recursive: true })
   const memoryPath = join(folder, 'MEMORY.md')
   const topicPath = join(folder, 'memory', 'topic.md')
   await writeFile(join(folder, 'SOUL.md'), `Soul of ${bot.name}\n`)
-  await writeFile(memoryPath, `# Native Memory\n- ${marker}\n- shared routine\n`)
-  await writeFile(topicPath, `- topic for ${bot.name}: ${marker}\n`)
+  await writeFile(memoryPath, `# ${topic}\n- ${marker}\n- shared routine\n`)
+  await writeFile(topicPath, `# ${topic}\n- ${marker}\n`)
   return { memoryPath, topicPath }
 }
 

@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { ArrowRightLeft, Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
@@ -10,25 +9,16 @@ import {
 } from '@/components/ui/select'
 import { useTranslate } from '@/i18n/use-translate'
 import { useHostBots } from '@/lib/bot-catalog'
-import type {
-  MemoryProviderMigrationConfirmResult,
-  MemoryProviderMigrationPreviewResult,
-  PublicMemoryProviderInfo
-} from '../../../../../shared/memory-providers'
+import type { PublicMemoryProviderInfo } from '../../../../../shared/memory-providers'
 import type { RuntimeClientTarget } from '../../../../../shared/remote-runtime/host-catalog/runtime-client-target'
-import {
-  cancelMemoryMigration,
-  confirmMemoryMigration,
-  previewMemoryMigration
-} from '@/runtime/memory-providers/memory-providers-client'
 import { getRuntimeTargetHostId } from '@/runtime/rpc/targets/runtime-client-target'
 import { SettingsGroup } from '../section-layout/SettingsGroup'
-import { runWithFinally } from './memory-provider-presentation'
 import {
   MigrationConfirmResults,
   MigrationPreviewResults,
   targetBankFor
 } from './MemoryMigrationParts'
+import { useMemoryMigration } from './memory-migration-state'
 
 type MemoryMigrationSectionProps = {
   target: RuntimeClientTarget
@@ -45,106 +35,11 @@ export function MemoryMigrationSection({
   const migrationProviders = providers.filter(
     (provider) => provider.descriptor.capabilities.nativeMemoryMigration === true
   )
-  const [selectedProviderId, setSelectedProviderId] = useState('')
-  const providerId = selectedProviderId || migrationProviders[0]?.descriptor.id || ''
+  const migration = useMemoryMigration(target, hostId, migrationProviders)
+  const providerId = migration.providerId
   const selectedProvider = migrationProviders.find(
     (provider) => provider.descriptor.id === providerId
   )
-  const [selectedBotIds, setSelectedBotIds] = useState<string[]>([])
-  const [previews, setPreviews] = useState<MemoryProviderMigrationPreviewResult | null>(null)
-  const [confirmResults, setConfirmResults] = useState<MemoryProviderMigrationConfirmResult | null>(
-    null
-  )
-  const [confirmChecked, setConfirmChecked] = useState(false)
-  const [previewing, setPreviewing] = useState(false)
-  const [confirming, setConfirming] = useState(false)
-  const [cancelling, setCancelling] = useState(false)
-  const [migrationError, setMigrationError] = useState<string | null>(null)
-
-  const toggleBot = (botId: string): void => {
-    setSelectedBotIds((prev) =>
-      prev.includes(botId) ? prev.filter((id) => id !== botId) : [...prev, botId]
-    )
-  }
-
-  const resetLocal = (): void => {
-    setPreviews(null)
-    setConfirmResults(null)
-    setConfirmChecked(false)
-    setMigrationError(null)
-  }
-
-  const handlePreview = async (): Promise<void> => {
-    if (!providerId || selectedBotIds.length === 0) {
-      return
-    }
-    setPreviewing(true)
-    setMigrationError(null)
-    setConfirmResults(null)
-    setConfirmChecked(false)
-    await runWithFinally(
-      async () => {
-        try {
-          setPreviews(await previewMemoryMigration(target, { providerId, botIds: selectedBotIds }))
-        } catch (error) {
-          setMigrationError(error instanceof Error ? error.message : String(error))
-        }
-      },
-      () => setPreviewing(false)
-    )
-  }
-
-  const readyPreviews =
-    previews?.bots.filter((bot) => bot.status === 'ready' && bot.previewToken) ?? []
-
-  const handleConfirm = async (): Promise<void> => {
-    if (!providerId || readyPreviews.length === 0 || !confirmChecked) {
-      return
-    }
-    setConfirming(true)
-    setMigrationError(null)
-    await runWithFinally(
-      async () => {
-        try {
-          setConfirmResults(
-            await confirmMemoryMigration(target, {
-              providerId,
-              bots: readyPreviews.map((bot) => ({
-                botId: bot.botId,
-                previewToken: bot.previewToken!
-              }))
-            })
-          )
-          setConfirmChecked(false)
-        } catch (error) {
-          setMigrationError(error instanceof Error ? error.message : String(error))
-        }
-      },
-      () => setConfirming(false)
-    )
-  }
-
-  const handleCancel = async (): Promise<void> => {
-    if (!providerId) {
-      return
-    }
-    setCancelling(true)
-    await runWithFinally(
-      async () => {
-        try {
-          await cancelMemoryMigration(target, {
-            providerId,
-            ...(readyPreviews.length > 0 ? { botIds: readyPreviews.map((bot) => bot.botId) } : {})
-          })
-          setPreviews(null)
-          setConfirmChecked(false)
-        } catch (error) {
-          setMigrationError(error instanceof Error ? error.message : String(error))
-        }
-      },
-      () => setCancelling(false)
-    )
-  }
 
   return (
     <SettingsGroup
@@ -164,7 +59,7 @@ export function MemoryMigrationSection({
       ) : (
         <div className="space-y-3 py-2">
           <div className="flex flex-wrap items-center gap-3">
-            <Select value={providerId} onValueChange={setSelectedProviderId}>
+            <Select value={providerId} onValueChange={migration.selectProvider}>
               <SelectTrigger
                 size="sm"
                 aria-label={t('settings.memory.migrationProviderLabel', 'Migration provider')}
@@ -184,16 +79,16 @@ export function MemoryMigrationSection({
               type="button"
               variant="outline"
               size="xs"
-              disabled={previewing || selectedBotIds.length === 0}
-              onClick={() => void handlePreview()}
+              disabled={migration.previewing || migration.selectedBotIds.length === 0}
+              onClick={() => void migration.handlePreview()}
             >
-              {previewing ? (
+              {migration.previewing ? (
                 <Loader2 className="size-3 animate-spin" />
               ) : (
                 <ArrowRightLeft className="size-3" />
               )}
               {t('settings.memory.migrationPreviewAction', 'Preview selected bots ({{count}})', {
-                count: selectedBotIds.length
+                count: migration.selectedBotIds.length
               })}
             </Button>
           </div>
@@ -207,8 +102,8 @@ export function MemoryMigrationSection({
                   <label className="flex flex-wrap items-center gap-2 text-xs">
                     <input
                       type="checkbox"
-                      checked={selectedBotIds.includes(bot.id)}
-                      onChange={() => toggleBot(bot.id)}
+                      checked={migration.selectedBotIds.includes(bot.id)}
+                      onChange={() => migration.toggleBot(bot.id)}
                     />
                     <span className="font-medium text-foreground">{bot.name}</span>
                     <span className="text-muted-foreground">
@@ -226,33 +121,35 @@ export function MemoryMigrationSection({
               )
             })}
           </ul>
-          {migrationError ? (
+          {migration.migrationError ? (
             <p role="alert" className="text-xs text-destructive">
-              {migrationError}
+              {migration.migrationError}
             </p>
           ) : null}
-          {previews || confirmResults ? (
+          {migration.previews || migration.confirmResults ? (
             <div>
-              <Button type="button" variant="ghost" size="xs" onClick={resetLocal}>
+              <Button type="button" variant="ghost" size="xs" onClick={migration.resetLocal}>
                 {t('settings.memory.migrationReturnAction', 'Back')}
               </Button>
             </div>
           ) : null}
-          {previews ? (
+          {migration.previews ? (
             <MigrationPreviewResults
-              previews={previews}
+              previews={migration.previews}
               selectedProvider={selectedProvider}
               bots={bots}
-              confirmChecked={confirmChecked}
-              confirming={confirming}
-              cancelling={cancelling}
-              readyCount={readyPreviews.length}
-              onConfirmCheckedChange={setConfirmChecked}
-              onConfirm={() => void handleConfirm()}
-              onCancel={() => void handleCancel()}
+              confirmChecked={migration.confirmChecked}
+              confirming={migration.confirming}
+              cancelling={migration.cancelling}
+              readyCount={migration.readyCount}
+              onConfirmCheckedChange={migration.setConfirmChecked}
+              onConfirm={() => void migration.handleConfirm()}
+              onCancel={() => void migration.handleCancel()}
             />
           ) : null}
-          {confirmResults ? <MigrationConfirmResults confirmResults={confirmResults} /> : null}
+          {migration.confirmResults ? (
+            <MigrationConfirmResults confirmResults={migration.confirmResults} />
+          ) : null}
         </div>
       )}
     </SettingsGroup>

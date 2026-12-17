@@ -9,6 +9,26 @@ import {
 } from '../../shared/memory-providers/memory-provider-schemas'
 import { lazyZodSchema } from '../../shared/schema/lazy-zod-schema'
 import { inCredentialFileOrder, stageCredentialFile } from '../credentials/credential-file-io'
+import {
+  cancelMigrationRecords,
+  claimMigrationRecord,
+  completeMigrationRecord,
+  failMigrationRecord,
+  MemoryProviderMigrationRecordSchema,
+  memoryProviderMigrationKey,
+  type MemoryProviderMigrationClaimResult,
+  type MemoryProviderMigrationMap,
+  type MemoryProviderMigrationRecord
+} from './memory-provider-migration-records'
+
+export {
+  MEMORY_PROVIDER_MIGRATION_STATUSES,
+  memoryProviderMigrationKey,
+  type MemoryProviderMigrationClaimRejection,
+  type MemoryProviderMigrationClaimResult,
+  type MemoryProviderMigrationRecord,
+  type MemoryProviderMigrationStatus
+} from './memory-provider-migration-records'
 
 const DEFAULT_DELEGATE_OPERATIONS = ['provisionBotKey', 'syncProjectKb', 'diagnose'] as const
 
@@ -27,36 +47,12 @@ const DelegationSchema = lazyZodSchema(() =>
   })
 )
 
-export const MEMORY_PROVIDER_MIGRATION_STATUSES = [
-  'previewed',
-  'completed',
-  'failed',
-  'cancelled'
-] as const
-export type MemoryProviderMigrationStatus = (typeof MEMORY_PROVIDER_MIGRATION_STATUSES)[number]
-
-const MigrationSchema = lazyZodSchema(() =>
-  z.object({
-    status: z.enum(MEMORY_PROVIDER_MIGRATION_STATUSES),
-    previewTokenHash: z.string().min(1).optional(),
-    expiresAt: z.number().optional(),
-    sourceDigest: z.string().min(1).optional(),
-    targetFingerprint: z.string().min(1).optional(),
-    filesImported: z.number().int().nonnegative().optional(),
-    charsImported: z.number().int().nonnegative().optional(),
-    recallVerified: z.boolean().optional(),
-    message: z.string().optional(),
-    confirmed: z.boolean().optional(),
-    updatedAt: z.number()
-  })
-)
-
 const ConfigFileSchema = lazyZodSchema(() =>
   z.object({
     version: z.literal(1),
     providers: z.record(z.string().min(1), ProviderEntrySchema).optional(),
     delegation: DelegationSchema.optional(),
-    migrations: z.record(z.string().min(1), MigrationSchema).optional()
+    migrations: z.record(z.string().min(1), MemoryProviderMigrationRecordSchema).optional()
   })
 )
 
@@ -66,20 +62,6 @@ export type MemoryProviderDelegation = {
   updatedAt?: number
 }
 
-export type MemoryProviderMigrationRecord = {
-  status: MemoryProviderMigrationStatus
-  previewTokenHash?: string
-  expiresAt?: number
-  sourceDigest?: string
-  targetFingerprint?: string
-  filesImported?: number
-  charsImported?: number
-  recallVerified?: boolean
-  message?: string
-  confirmed?: boolean
-  updatedAt: number
-}
-
 type PersistedConfigFile = {
   version: 1
   providers: Record<
@@ -87,11 +69,7 @@ type PersistedConfigFile = {
     { enabled?: boolean; adminConfig?: Record<string, MemoryProviderConfigValue> }
   >
   delegation?: MemoryProviderDelegation
-  migrations?: Record<string, MemoryProviderMigrationRecord>
-}
-
-export function memoryProviderMigrationKey(providerId: string, botId: string): string {
-  return `${providerId}\u0000${botId}`
+  migrations?: MemoryProviderMigrationMap
 }
 
 export function defaultMemoryProviderConfigPath(userDataPath: string): string {
@@ -212,27 +190,70 @@ export class MemoryProviderConfigStore {
     })
   }
 
-  async cancelMigrationPreviews(providerId: string, botIds?: readonly string[]): Promise<string[]> {
-    const cancelled: string[] = []
-    const filter = botIds ? new Set(botIds) : null
+  async claimMigration(
+    providerId: string,
+    botId: string,
+    input: { previewTokenHash: string; claimToken: string; now: number }
+  ): Promise<MemoryProviderMigrationClaimResult> {
+    let result: MemoryProviderMigrationClaimResult = { status: 'rejected', reason: 'not_previewed' }
     await this.mutate((file) => {
-      const migrations = { ...file.migrations }
-      const prefix = `${providerId}\u0000`
-      for (const [key, record] of Object.entries(migrations)) {
-        if (
-          !key.startsWith(prefix) ||
-          (record.status !== 'previewed' && record.status !== 'failed')
-        ) {
-          continue
-        }
-        const botId = key.slice(prefix.length)
-        if (filter && !filter.has(botId)) {
-          continue
-        }
-        migrations[key] = { status: 'cancelled', updatedAt: Date.now() }
-        cancelled.push(botId)
+      const next = claimMigrationRecord(file.migrations, providerId, botId, input)
+      result = next.result
+      if (next.migrations) {
+        file.migrations = next.migrations
       }
-      file.migrations = migrations
+    })
+    return result
+  }
+
+  async completeMigration(
+    providerId: string,
+    botId: string,
+    input: {
+      claimToken: string
+      filesImported: number
+      charsImported: number
+      now: number
+    }
+  ): Promise<boolean> {
+    let completed = false
+    await this.mutate((file) => {
+      const next = completeMigrationRecord(file.migrations, providerId, botId, input)
+      completed = next.completed
+      if (next.migrations) {
+        file.migrations = next.migrations
+      }
+    })
+    return completed
+  }
+
+  async failMigration(
+    providerId: string,
+    botId: string,
+    input: {
+      claimToken: string
+      message: string
+      recallVerified?: boolean
+      now: number
+    }
+  ): Promise<boolean> {
+    let failed = false
+    await this.mutate((file) => {
+      const next = failMigrationRecord(file.migrations, providerId, botId, input)
+      failed = next.failed
+      if (next.migrations) {
+        file.migrations = next.migrations
+      }
+    })
+    return failed
+  }
+
+  async cancelMigrationPreviews(providerId: string, botIds?: readonly string[]): Promise<string[]> {
+    let cancelled: string[] = []
+    await this.mutate((file) => {
+      const next = cancelMigrationRecords(file.migrations, providerId, botIds, Date.now())
+      cancelled = next.cancelled
+      file.migrations = next.migrations
     })
     return cancelled
   }

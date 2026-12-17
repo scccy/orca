@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { withTimeout } from '../../../../shared/concurrency/promise-timeout-fallback'
 import { redactMemoryProviderSecrets } from '../../../../shared/memory-providers/memory-provider-diagnostics'
 import type {
@@ -5,134 +6,191 @@ import type {
   MemoryProviderMigrationFailureKind,
   MemoryProviderMigrationRecallVerification
 } from '../../../../shared/memory-providers/memory-provider-rpc-types'
-import type { Bot } from '../../../../shared/bot-types'
-import {
-  deriveRecallProbe,
-  readNativeMemorySource,
-  verifyRecallContainsProbe,
-  type NativeMemorySource
-} from '../../../memory-providers/memory-migration-source'
 import type { RegisteredMemoryProviderEntry } from '../../../memory-providers/memory-provider-registry'
 import type { MemoryProviderService } from '../../../memory-providers/memory-provider-service'
 import { buildMemoryProviderRedactionOptions } from './memory-providers-provisioning'
+import { verifyMigrationRecall } from './memory-providers-migration-recall'
 import {
   buildMigrationAuthorization,
   classifyMigrationError,
-  computeTargetFingerprint,
   isBotAuthorizedForProvider,
   isRecord,
   migrationVerification,
   previewTokenHash,
   MIGRATION_WRITE_TIMEOUT_MS
 } from './memory-providers-migration-preview-state'
+import {
+  checkMigrationSource,
+  migrationErrorMessage
+} from './memory-providers-migration-source-check'
 
 export async function migrateBotForProvider(input: {
   service: MemoryProviderService
   entry: RegisteredMemoryProviderEntry
   providerId: string
-  bot: Bot
+  botId: string
   previewToken: string
 }): Promise<MemoryProviderMigrationBotResult> {
-  const { service, entry, providerId, bot, previewToken } = input
-  const fail = async (
+  const { service, entry, providerId, botId, previewToken } = input
+  const tokenHash = previewTokenHash(previewToken)
+  const botName = (): string => service.getBot(botId)?.name ?? botId
+  const reject = (
     failureKind: MemoryProviderMigrationFailureKind,
     message: string,
     recallVerification?: MemoryProviderMigrationRecallVerification
-  ): Promise<MemoryProviderMigrationBotResult> => {
-    await service.configStore.setMigration(providerId, bot.id, {
-      status: 'failed',
-      message,
-      confirmed: true,
-      updatedAt: Date.now()
-    })
-    return {
-      botId: bot.id,
-      botName: bot.name,
-      status: 'failed',
-      failureKind,
-      message,
-      ...(recallVerification ? { recallVerification } : {}),
-      retryable: true
-    }
-  }
-  if (!isBotAuthorizedForProvider(bot, providerId)) {
-    return fail(
+  ): MemoryProviderMigrationBotResult => ({
+    botId,
+    botName: botName(),
+    status: 'failed',
+    failureKind,
+    message,
+    ...(recallVerification ? { recallVerification } : {}),
+    retryable: true
+  })
+
+  const latestBot = service.getBot(botId)
+  if (!latestBot || !isBotAuthorizedForProvider(latestBot, providerId)) {
+    const name = latestBot?.name ?? botId
+    return reject(
       'not_authorized',
-      `Bot "${bot.name}" is not authorized for memory provider "${providerId}"`
+      `Bot "${name}" is not authorized for memory provider "${providerId}"`
     )
   }
-  const state = await service.configStore.getMigration(providerId, bot.id)
+  const state = await service.configStore.getMigration(providerId, botId)
   if (
     !state ||
     state.status !== 'previewed' ||
     !state.previewTokenHash ||
-    !state.expiresAt ||
+    state.expiresAt === undefined ||
     !state.sourceDigest ||
     !state.targetFingerprint
   ) {
-    return fail(
+    return reject(
       'stale_preview',
-      `No pending migration preview for bot "${bot.name}" on "${providerId}"`
+      `No pending migration preview for bot "${latestBot.name}" on "${providerId}"`
     )
   }
-  if (state.previewTokenHash !== previewTokenHash(previewToken)) {
-    return fail('stale_preview', `Migration preview token is no longer valid for bot "${bot.name}"`)
+  if (state.claimToken || state.previewTokenHash !== tokenHash) {
+    return reject(
+      'stale_preview',
+      `Migration preview token is no longer valid for bot "${latestBot.name}"`
+    )
   }
   if (Date.now() > state.expiresAt) {
-    return fail('expired_preview', `Migration preview expired for bot "${bot.name}"; preview again`)
-  }
-  await service.configStore.setMigration(providerId, bot.id, {
-    ...state,
-    confirmed: true,
-    updatedAt: Date.now()
-  })
-  if (!(await service.isBotFolderContained(bot))) {
-    return fail(
-      'source_unreadable',
-      `Native memory source escapes the bot home root for "${bot.name}"`
+    return reject(
+      'expired_preview',
+      `Migration preview expired for bot "${latestBot.name}"; preview again`
     )
   }
-  let source: NativeMemorySource
-  try {
-    source = await readNativeMemorySource(service.botFolder(bot))
-  } catch {
-    return fail('source_unreadable', `Native memory source could not be read for "${bot.name}"`)
+  const initialCheck = await checkMigrationSource({ service, entry, providerId, bot: latestBot })
+  if (!initialCheck.ok) {
+    return reject(initialCheck.failureKind, initialCheck.message)
   }
-  const targetFingerprint = await computeTargetFingerprint(service, entry, providerId, bot)
-  if (source.digest !== state.sourceDigest || targetFingerprint !== state.targetFingerprint) {
-    return fail(
+  if (initialCheck.source.totalFiles === 0) {
+    return reject('no_source', `Bot "${latestBot.name}" has no native memory to migrate`)
+  }
+  if (
+    initialCheck.source.digest !== state.sourceDigest ||
+    initialCheck.targetFingerprint !== state.targetFingerprint
+  ) {
+    return reject(
       'stale_preview',
-      `Native memory source or provider target changed since preview for bot "${bot.name}"; preview again`
+      `Native memory source or provider target changed since preview for bot "${latestBot.name}"; preview again`
     )
   }
-  if (source.totalFiles === 0) {
-    return fail('no_source', `Bot "${bot.name}" has no native memory to migrate`)
-  }
-  const auth = await service.registry.resolveAuthFor(providerId, bot.id)
-  const botConfig = bot.externalMemory?.botConfig ?? {}
-  const resolvedAuth = { ...auth, botConfig }
-  const redaction = buildMemoryProviderRedactionOptions(entry, auth)
-  const authorization = buildMigrationAuthorization({
-    providerId,
-    botId: bot.id,
-    sourceDigest: state.sourceDigest
+
+  const claimToken = randomUUID()
+  const claim = await service.configStore.claimMigration(providerId, botId, {
+    previewTokenHash: tokenHash,
+    claimToken,
+    now: Date.now()
   })
+  if (claim.status === 'rejected') {
+    if (claim.reason === 'expired') {
+      return reject(
+        'expired_preview',
+        `Migration preview expired for bot "${latestBot.name}"; preview again`
+      )
+    }
+    return reject(
+      'stale_preview',
+      claim.reason === 'not_previewed'
+        ? `No pending migration preview for bot "${latestBot.name}" on "${providerId}"`
+        : `Migration preview token is no longer valid for bot "${latestBot.name}"`
+    )
+  }
+  const claimed = claim.record
+  const failClaimed = async (
+    failureKind: MemoryProviderMigrationFailureKind,
+    message: string,
+    recallVerification?: MemoryProviderMigrationRecallVerification
+  ): Promise<MemoryProviderMigrationBotResult> => {
+    await service.configStore.failMigration(providerId, botId, {
+      claimToken,
+      message,
+      now: Date.now(),
+      ...(recallVerification ? { recallVerified: recallVerification.verified } : {})
+    })
+    return reject(failureKind, message, recallVerification)
+  }
+
+  let redaction: ReturnType<typeof buildMemoryProviderRedactionOptions>
   let ctx
   try {
-    ctx = (await service.resolveBotScope({ botId: bot.id })).ctx
+    const auth = await service.registry.resolveAuthFor(providerId, botId)
+    redaction = buildMemoryProviderRedactionOptions(entry, auth)
+    ctx = (await service.resolveBotScope({ botId })).ctx
   } catch (error) {
-    const message = redactMemoryProviderSecrets(
-      error instanceof Error ? error.message : String(error),
-      redaction
-    )
-    return fail('provider_error', message)
+    return failClaimed('provider_error', migrationErrorMessage(error))
   }
+
+  const authorization = buildMigrationAuthorization({
+    providerId,
+    botId,
+    sourceDigest: claimed.sourceDigest ?? state.sourceDigest
+  })
   let filesImported = 0
   let charsImported = 0
   const writeTimeoutMs = Math.max(entry.retainTimeoutMs, MIGRATION_WRITE_TIMEOUT_MS)
-  for (const file of source.files) {
+  for (let index = 0; ; index += 1) {
+    const check = await checkMigrationSource({
+      service,
+      entry,
+      providerId,
+      bot: service.getBot(botId) ?? latestBot
+    })
+    if (!check.ok) {
+      return failClaimed(check.failureKind, check.message)
+    }
+    if (
+      check.source.digest !== claimed.sourceDigest ||
+      check.targetFingerprint !== claimed.targetFingerprint
+    ) {
+      return failClaimed(
+        'stale_preview',
+        `Native memory source or provider target changed since preview for bot "${check.bot.name}"; preview again`
+      )
+    }
+    if (check.source.totalFiles === 0) {
+      return failClaimed('no_source', `Bot "${check.bot.name}" has no native memory to migrate`)
+    }
+    const file = check.source.files[index]
+    if (!file) {
+      break
+    }
     let outcome: unknown
     let writeError: unknown
+    let auth
+    try {
+      auth = await service.registry.resolveAuthFor(providerId, botId)
+    } catch (error) {
+      return failClaimed(
+        'provider_error',
+        redactMemoryProviderSecrets(migrationErrorMessage(error), redaction)
+      )
+    }
+    const resolvedAuth = { ...auth, botConfig: check.bot.externalMemory?.botConfig ?? {} }
+    const writeRedaction = buildMemoryProviderRedactionOptions(entry, auth)
     outcome = await withTimeout(
       entry.provider
         .write({
@@ -156,76 +214,84 @@ export async function migrateBotForProvider(input: {
       null
     )
     if (writeError) {
-      const message = redactMemoryProviderSecrets(
-        writeError instanceof Error ? writeError.message : String(writeError),
-        redaction
-      )
-      return fail(classifyMigrationError(message), message)
+      const message = redactMemoryProviderSecrets(migrationErrorMessage(writeError), writeRedaction)
+      return failClaimed(classifyMigrationError(message), message)
     }
     if (!isRecord(outcome) || outcome.ok !== true) {
-      return fail(
+      return failClaimed(
         'provider_error',
-        `Memory provider "${providerId}" did not accept file "${file.path}" for bot "${bot.name}"`
+        `Memory provider "${providerId}" did not accept file "${file.path}" for bot "${check.bot.name}"`
       )
     }
     filesImported += 1
     charsImported += file.chars
   }
-  const probe = deriveRecallProbe(source.files)
-  let recallResult: unknown
-  let recallError: unknown
-  recallResult = await withTimeout(
-    entry.provider
-      .recall({
-        ctx,
-        query: probe,
-        maxItems: 10,
-        auth: resolvedAuth,
-        authorization
-      })
-      .catch((error: unknown) => {
-        recallError = error
-        return null
-      }),
-    Math.max(entry.recallTimeoutMs, 5_000),
-    null
-  )
-  if (recallError) {
-    const message = redactMemoryProviderSecrets(
-      recallError instanceof Error ? recallError.message : String(recallError),
-      redaction
-    )
-    return fail('recall_unverified', message, migrationVerification(false, 0))
+
+  const finalCheck = await checkMigrationSource({
+    service,
+    entry,
+    providerId,
+    bot: service.getBot(botId) ?? latestBot
+  })
+  if (!finalCheck.ok) {
+    return failClaimed(finalCheck.failureKind, finalCheck.message)
   }
-  const rawItems =
-    isRecord(recallResult) && Array.isArray(recallResult.items) ? recallResult.items : []
-  const items = rawItems.flatMap((item) =>
-    isRecord(item) && typeof item.content === 'string' ? [{ ...item, content: item.content }] : []
-  )
-  if (!verifyRecallContainsProbe(items, probe)) {
-    return fail(
+  if (
+    finalCheck.source.digest !== claimed.sourceDigest ||
+    finalCheck.targetFingerprint !== claimed.targetFingerprint
+  ) {
+    return failClaimed(
+      'stale_preview',
+      `Native memory source or provider target changed since preview for bot "${finalCheck.bot.name}"; preview again`
+    )
+  }
+  let recallAuth
+  try {
+    recallAuth = await service.registry.resolveAuthFor(providerId, botId)
+  } catch (error) {
+    return failClaimed(
+      'provider_error',
+      redactMemoryProviderSecrets(migrationErrorMessage(error), redaction)
+    )
+  }
+  const recall = await verifyMigrationRecall({
+    entry,
+    ctx,
+    files: finalCheck.source.files,
+    auth: { ...recallAuth, botConfig: finalCheck.bot.externalMemory?.botConfig ?? {} },
+    authorization
+  })
+  if (!recall.ok) {
+    const recallRedaction = buildMemoryProviderRedactionOptions(entry, recallAuth)
+    const message =
+      recall.error !== undefined
+        ? redactMemoryProviderSecrets(migrationErrorMessage(recall.error), recallRedaction)
+        : `Recall verification did not return migrated content for bot "${finalCheck.bot.name}"`
+    return failClaimed(
       'recall_unverified',
-      `Recall verification did not return migrated content for bot "${bot.name}"`,
-      migrationVerification(false, items.length)
+      message,
+      migrationVerification(false, recall.matchedCount)
     )
   }
-  await service.configStore.setMigration(providerId, bot.id, {
-    status: 'completed',
-    sourceDigest: state.sourceDigest,
-    targetFingerprint: state.targetFingerprint,
+  const completed = await service.configStore.completeMigration(providerId, botId, {
+    claimToken,
     filesImported,
     charsImported,
-    recallVerified: true,
-    confirmed: true,
-    updatedAt: Date.now()
+    now: Date.now()
   })
+  if (!completed) {
+    return reject(
+      'stale_preview',
+      `Migration preview token is no longer valid for bot "${finalCheck.bot.name}"`
+    )
+  }
   return {
-    botId: bot.id,
-    botName: bot.name,
+    botId,
+    botName: finalCheck.bot.name,
     status: 'migrated',
     filesImported,
     charsImported,
-    recallVerification: migrationVerification(true, items.length),
+    recallVerification: migrationVerification(true, recall.matchedCount),
     retryable: false
   }
 }

@@ -9,6 +9,11 @@ import type {
 } from '../../../../shared/memory-providers'
 import type { MemoryProviderCapabilities } from '../../../../shared/memory-providers/memory-provider-schemas'
 import {
+  deriveRecallExpectedMarkers,
+  deriveRecallTopic,
+  verifyRecallMatchesMarkers
+} from '../../../memory-providers/memory-migration-source'
+import {
   ADMIN_SECRET,
   expectFail,
   expectResult,
@@ -35,6 +40,7 @@ describe('ORCA-39/40 per-bot native memory migration', () => {
   const setup = async (options: {
     bots: Bot[]
     markers?: Record<string, string>
+    topics?: Record<string, string>
     capabilities?: Partial<MemoryProviderCapabilities>
   }) => {
     const dir = await mkdtemp(join(tmpdir(), 'orca-mem-migration-'))
@@ -52,7 +58,12 @@ describe('ORCA-39/40 per-bot native memory migration', () => {
       if (bot.externalMemory?.on) {
         await seedBotBinding(harness.memoryProviders, options.bots, bot.id)
       }
-      await makeBotHome(botsRoot, bot, options.markers?.[bot.id] ?? `${bot.id} marker`)
+      await makeBotHome(
+        botsRoot,
+        bot,
+        options.markers?.[bot.id] ?? `${bot.id} marker`,
+        options.topics?.[bot.id] ?? `${bot.id} memories`
+      )
     }
     return { ...harness, dir, botsRoot, fake }
   }
@@ -73,7 +84,8 @@ describe('ORCA-39/40 per-bot native memory migration', () => {
     ]
     const { call, botsRoot, fake, botsList } = await setup({
       bots,
-      markers: { 'bot-a': 'alpha ZEBRA-A-7f3a', 'bot-b': 'beta ZEBRA-B-9c2d' }
+      markers: { 'bot-a': 'alpha ZEBRA-A-7f3a', 'bot-b': 'beta ZEBRA-B-9c2d' },
+      topics: { 'bot-a': 'alpha memories', 'bot-b': 'beta memories' }
     })
     const before = await snapshotFiles(botsRoot)
 
@@ -142,27 +154,36 @@ describe('ORCA-39/40 per-bot native memory migration', () => {
     expect(confirmB.results[0].status).toBe('migrated')
     expect(JSON.stringify(fake.banks.get('bank-bot-b'))).toContain('ZEBRA-B-9c2d')
     expect(JSON.stringify(fake.banks.get('bank-bot-b'))).not.toContain('ZEBRA-A-7f3a')
+    expect(fake.recallCalls.slice(0, 2)).toEqual([
+      { botId: 'bot-a', query: 'alpha memories' },
+      { botId: 'bot-b', query: 'beta memories' }
+    ])
+    expect(fake.recallCalls.some((recall) => recall.query.includes('ZEBRA'))).toBe(false)
 
     const recallA = expectResult<{ items: { content: string }[] }>(
       await call('memoryProviders.testRecall', {
         botId: 'bot-a',
-        query: 'ZEBRA-A-7f3a',
+        query: 'alpha memories',
         providerId: 'fake-mem'
       })
     )
-    expect(recallA.items.map((item) => item.content).join('\n')).toContain('ZEBRA-A-7f3a')
+    const recallAContent = recallA.items.map((item) => item.content).join('\n')
+    expect(recallAContent).toContain('ZEBRA-A-7f3a')
+    expect(recallAContent).not.toContain('ZEBRA-B-9c2d')
     const recallB = expectResult<{ items: { content: string }[] }>(
       await call('memoryProviders.testRecall', {
         botId: 'bot-b',
-        query: 'ZEBRA-B-9c2d',
+        query: 'beta memories',
         providerId: 'fake-mem'
       })
     )
-    expect(recallB.items.map((item) => item.content).join('\n')).toContain('ZEBRA-B-9c2d')
+    const recallBContent = recallB.items.map((item) => item.content).join('\n')
+    expect(recallBContent).toContain('ZEBRA-B-9c2d')
+    expect(recallBContent).not.toContain('ZEBRA-A-7f3a')
     const crossA = expectResult<{ items: unknown[] }>(
       await call('memoryProviders.testRecall', {
         botId: 'bot-a',
-        query: 'ZEBRA-B-9c2d',
+        query: 'beta memories',
         providerId: 'fake-mem'
       })
     )
@@ -170,14 +191,16 @@ describe('ORCA-39/40 per-bot native memory migration', () => {
     const crossB = expectResult<{ items: unknown[] }>(
       await call('memoryProviders.testRecall', {
         botId: 'bot-b',
-        query: 'ZEBRA-A-7f3a',
+        query: 'alpha memories',
         providerId: 'fake-mem'
       })
     )
     expect(crossB.items).toEqual([])
-    expect(fake.recallCalls.slice(-2)).toEqual([
-      { botId: 'bot-a', query: 'ZEBRA-B-9c2d' },
-      { botId: 'bot-b', query: 'ZEBRA-A-7f3a' }
+    expect(fake.recallCalls.slice(-4)).toEqual([
+      { botId: 'bot-a', query: 'alpha memories' },
+      { botId: 'bot-b', query: 'beta memories' },
+      { botId: 'bot-a', query: 'beta memories' },
+      { botId: 'bot-b', query: 'alpha memories' }
     ])
 
     expect(await snapshotFiles(botsRoot)).toEqual(before)
@@ -398,5 +421,85 @@ describe('ORCA-39/40 per-bot native memory migration', () => {
     })
     expect(expectFail(duplicate)).toContain('Duplicate botId in migration confirmation')
     expect(fake.writeCalls).toHaveLength(0)
+  })
+
+  it('derives a topic-only query separately from expected markers and rejects echoes, short matches and misses', () => {
+    const files = [
+      { path: 'MEMORY.md', text: '# Alpha memories\n- alpha ZEBRA-A-7f3a\n- shared routine\n' }
+    ]
+    const topic = deriveRecallTopic(files)
+    expect(topic).toBe('Alpha memories')
+    expect(topic).not.toContain('ZEBRA')
+    const markers = deriveRecallExpectedMarkers(files, topic)
+    expect(markers).toContain('alpha ZEBRA-A-7f3a')
+    expect(markers.join(' ')).not.toContain('Alpha memories')
+    expect(verifyRecallMatchesMarkers([{ content: 'Alpha memories' }], markers)).toBe(false)
+    expect(verifyRecallMatchesMarkers([{ content: 'alpha ZE' }], markers)).toBe(false)
+    expect(verifyRecallMatchesMarkers([{ content: 'ok' }], markers)).toBe(false)
+    expect(verifyRecallMatchesMarkers([{ content: 'unrelated text' }], markers)).toBe(false)
+    expect(verifyRecallMatchesMarkers([], markers)).toBe(false)
+    expect(verifyRecallMatchesMarkers([{ content: 'alpha ZEBRA-A-7f3a' }], markers)).toBe(true)
+  })
+
+  it('fails recall verification for topic echoes, unrelated short text and misses, then succeeds after restore', async () => {
+    const bots = [makeBoundBot('bot-a', 'Bot Alpha', 'alpha')]
+    const { call, fake } = await setup({
+      bots,
+      markers: { 'bot-a': 'alpha ZEBRA-A-7f3a' },
+      topics: { 'bot-a': 'alpha memories' }
+    })
+    const originalRecall = fake.provider.recall
+    const confirmOnce = async () => {
+      const preview = expectResult<MemoryProviderMigrationPreviewResult>(
+        await call('memoryProviders.previewMigration', {
+          providerId: 'fake-mem',
+          botIds: ['bot-a']
+        })
+      )
+      expect(preview.bots[0].status).toBe('ready')
+      const confirm = expectResult<MemoryProviderMigrationConfirmResult>(
+        await call('memoryProviders.confirmMigration', {
+          providerId: 'fake-mem',
+          confirm: true,
+          bots: [{ botId: 'bot-a', previewToken: preview.bots[0].previewToken! }]
+        })
+      )
+      return confirm.results[0]
+    }
+    fake.provider.recall = async () => ({
+      items: [{ id: 'echo', content: 'alpha memories', score: 1 }],
+      formattedContext: 'alpha memories'
+    })
+    expect(await confirmOnce()).toMatchObject({
+      status: 'failed',
+      failureKind: 'recall_unverified',
+      recallVerification: { verified: false }
+    })
+    fake.provider.recall = async () => ({
+      items: [{ id: 'short', content: 'alpha ZE', score: 1 }],
+      formattedContext: 'alpha ZE'
+    })
+    expect(await confirmOnce()).toMatchObject({
+      status: 'failed',
+      failureKind: 'recall_unverified',
+      recallVerification: { verified: false }
+    })
+    fake.provider.recall = async () => ({
+      items: [{ id: 'unrelated', content: 'ok', score: 1 }],
+      formattedContext: 'ok'
+    })
+    expect(await confirmOnce()).toMatchObject({
+      status: 'failed',
+      failureKind: 'recall_unverified',
+      recallVerification: { verified: false }
+    })
+    fake.provider.recall = async () => ({ items: [], formattedContext: '' })
+    expect(await confirmOnce()).toMatchObject({
+      status: 'failed',
+      failureKind: 'recall_unverified',
+      recallVerification: { verified: false }
+    })
+    fake.provider.recall = originalRecall
+    expect(await confirmOnce()).toMatchObject({ status: 'migrated' })
   })
 })

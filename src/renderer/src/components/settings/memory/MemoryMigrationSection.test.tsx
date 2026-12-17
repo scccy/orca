@@ -23,6 +23,7 @@ vi.mock('@/lib/bot-catalog', () => ({
 }))
 
 const LOCAL_TARGET: RuntimeClientTarget = { kind: 'local' }
+const REMOTE_TARGET: RuntimeClientTarget = { kind: 'environment', environmentId: 'remote-2' }
 
 const PROVIDER: PublicMemoryProviderInfo = {
   descriptor: {
@@ -49,6 +50,89 @@ const PROVIDER: PublicMemoryProviderInfo = {
   pluginKey: 'fake.memory',
   recallTimeoutMs: 5000,
   retainTimeoutMs: 15000
+}
+
+const SECOND_PROVIDER: PublicMemoryProviderInfo = {
+  ...PROVIDER,
+  descriptor: {
+    ...PROVIDER.descriptor,
+    id: 'other-mem',
+    pluginId: 'other.memory',
+    name: 'Other Memory'
+  }
+}
+
+const previewFor = (
+  providerId: string,
+  botIds: string[]
+): MemoryProviderMigrationPreviewResult => ({
+  providerId,
+  supported: true,
+  capabilitiesDeclared: true,
+  source: 'native-memory',
+  bots: botIds.map((botId) => ({
+    botId,
+    botName: botId === 'bot-a' ? 'Bot Alpha' : 'Bot Beta',
+    authorized: true,
+    status: 'ready',
+    blockers: [],
+    source: {
+      files: [{ path: 'MEMORY.md', bytes: 20, chars: 20, sha256: 'a' }],
+      totalFiles: 1,
+      totalChars: 20,
+      totalBytes: 20,
+      digest: `digest-${botId}`
+    },
+    previewToken: `${providerId}-${botId}-token`,
+    expiresAt: 1_900_000_000_000
+  }))
+})
+
+function installDynamicMock(): void {
+  callRuntimeRpcMock.mockImplementation(
+    async (
+      _target: unknown,
+      method: string,
+      params?: {
+        providerId?: string
+        botIds?: string[]
+        bots?: { botId: string; previewToken: string }[]
+      }
+    ) => {
+      if (method === 'memoryProviders.previewMigration') {
+        return previewFor(params?.providerId ?? 'fake-mem', params?.botIds ?? [])
+      }
+      if (method === 'memoryProviders.cancelMigration') {
+        return {
+          providerId: params?.providerId ?? 'fake-mem',
+          cancelledBotIds: params?.botIds ?? []
+        }
+      }
+      if (method === 'memoryProviders.confirmMigration') {
+        const bots = params?.bots ?? []
+        return {
+          providerId: params?.providerId ?? 'fake-mem',
+          results: bots.map((bot) => ({
+            botId: bot.botId,
+            botName: bot.botId === 'bot-a' ? 'Bot Alpha' : 'Bot Beta',
+            status: 'migrated',
+            filesImported: 1,
+            charsImported: 20,
+            recallVerification: { verified: true, matchedCount: 1 },
+            retryable: false
+          })),
+          summary: {
+            total: bots.length,
+            migrated: bots.length,
+            alreadyMigrated: 0,
+            failed: 0,
+            skipped: 0
+          }
+        }
+      }
+      return {}
+    }
+  )
 }
 
 function makeBoundBot(id: string, name: string, bank: string): Bot {
@@ -200,5 +284,159 @@ describe('MemoryMigrationSection', () => {
     expect(await screen.findByText('Recall verified')).toBeTruthy()
     const calledMethods = callRuntimeRpcMock.mock.calls.map((call) => String(call[1]))
     expect(calledMethods.some((method) => method.includes('Takeover'))).toBe(false)
+  })
+
+  it('invalidates the preview when bot selection changes and ignores late preview responses', async () => {
+    installDynamicMock()
+    render(<MemoryMigrationSection target={LOCAL_TARGET} providers={[PROVIDER]} />)
+    fireEvent.click(screen.getByLabelText(/Bot Alpha/))
+    fireEvent.click(screen.getByLabelText(/Bot Beta/))
+    let resolvePreview!: (value: MemoryProviderMigrationPreviewResult) => void
+    callRuntimeRpcMock.mockImplementation((_target: unknown, method: string) =>
+      method === 'memoryProviders.previewMigration'
+        ? new Promise<MemoryProviderMigrationPreviewResult>((resolve) => {
+            resolvePreview = resolve
+          })
+        : Promise.resolve({})
+    )
+    fireEvent.click(screen.getByRole('button', { name: /Preview selected bots/ }))
+    await waitFor(() => expect(callRuntimeRpcMock).toHaveBeenCalledTimes(1))
+    fireEvent.click(screen.getByLabelText(/Bot Beta/))
+    resolvePreview(previewFor('fake-mem', ['bot-a', 'bot-b']))
+    await waitFor(() => expect(screen.queryByText('MEMORY.md')).toBeNull())
+    expect(screen.queryByRole('button', { name: /Confirm migration/ })).toBeNull()
+
+    installDynamicMock()
+    fireEvent.click(screen.getByRole('button', { name: /Preview selected bots/ }))
+    await screen.findByText('MEMORY.md')
+    expect(screen.getAllByText('Bot Alpha')).toHaveLength(2)
+    fireEvent.click(screen.getByLabelText(/I confirm importing/))
+    fireEvent.click(screen.getByRole('button', { name: /Confirm migration/ }))
+    await waitFor(() =>
+      expect(callRuntimeRpcMock).toHaveBeenCalledWith(
+        LOCAL_TARGET,
+        'memoryProviders.confirmMigration',
+        {
+          providerId: 'fake-mem',
+          confirm: true,
+          bots: [{ botId: 'bot-a', previewToken: 'fake-mem-bot-a-token' }]
+        }
+      )
+    )
+  })
+
+  it('invalidates a resolved preview when deselecting a bot and confirms only the new preview', async () => {
+    installDynamicMock()
+    render(<MemoryMigrationSection target={LOCAL_TARGET} providers={[PROVIDER]} />)
+    fireEvent.click(screen.getByLabelText(/Bot Alpha/))
+    fireEvent.click(screen.getByLabelText(/Bot Beta/))
+    fireEvent.click(screen.getByRole('button', { name: /Preview selected bots/ }))
+    expect(await screen.findAllByText('MEMORY.md')).toHaveLength(2)
+    expect(screen.getAllByText(/Target bank: bank-bot-b/)).toHaveLength(2)
+    fireEvent.click(screen.getByLabelText(/Bot Beta/))
+    expect(screen.queryByText('MEMORY.md')).toBeNull()
+    expect(screen.queryByRole('button', { name: /Confirm migration/ })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Preview selected bots/ }))
+    await screen.findByText('MEMORY.md')
+    fireEvent.click(screen.getByLabelText(/I confirm importing/))
+    fireEvent.click(screen.getByRole('button', { name: /Confirm migration/ }))
+    await waitFor(() =>
+      expect(callRuntimeRpcMock).toHaveBeenCalledWith(
+        LOCAL_TARGET,
+        'memoryProviders.confirmMigration',
+        {
+          providerId: 'fake-mem',
+          confirm: true,
+          bots: [{ botId: 'bot-a', previewToken: 'fake-mem-bot-a-token' }]
+        }
+      )
+    )
+  })
+
+  it('invalidates previews on provider switch, ignores late old-provider previews, and re-previews', async () => {
+    render(<MemoryMigrationSection target={LOCAL_TARGET} providers={[PROVIDER, SECOND_PROVIDER]} />)
+    fireEvent.click(screen.getByLabelText(/Bot Alpha/))
+    let resolvePreview!: (value: MemoryProviderMigrationPreviewResult) => void
+    callRuntimeRpcMock.mockImplementation((_target: unknown, method: string) =>
+      method === 'memoryProviders.previewMigration'
+        ? new Promise<MemoryProviderMigrationPreviewResult>((resolve) => {
+            resolvePreview = resolve
+          })
+        : Promise.resolve({})
+    )
+    fireEvent.click(screen.getByRole('button', { name: /Preview selected bots/ }))
+    await waitFor(() => expect(callRuntimeRpcMock).toHaveBeenCalledTimes(1))
+    fireEvent.click(screen.getByRole('combobox', { name: 'Migration provider' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'Other Memory' }))
+    resolvePreview(previewFor('fake-mem', ['bot-a']))
+    await waitFor(() => expect(screen.queryByText('MEMORY.md')).toBeNull())
+    expect(screen.queryByRole('button', { name: /Confirm migration/ })).toBeNull()
+
+    installDynamicMock()
+    fireEvent.click(screen.getByLabelText(/Bot Alpha/))
+    fireEvent.click(screen.getByRole('button', { name: /Preview selected bots/ }))
+    await screen.findByText('MEMORY.md')
+    fireEvent.click(screen.getByLabelText(/I confirm importing/))
+    fireEvent.click(screen.getByRole('button', { name: /Confirm migration/ }))
+    await waitFor(() =>
+      expect(callRuntimeRpcMock).toHaveBeenCalledWith(
+        LOCAL_TARGET,
+        'memoryProviders.confirmMigration',
+        {
+          providerId: 'other-mem',
+          confirm: true,
+          bots: [{ botId: 'bot-a', previewToken: 'other-mem-bot-a-token' }]
+        }
+      )
+    )
+  })
+
+  it('invalidates previews on host switch and re-previews on the new target', async () => {
+    installDynamicMock()
+    const { rerender } = render(
+      <MemoryMigrationSection target={LOCAL_TARGET} providers={[PROVIDER]} />
+    )
+    fireEvent.click(screen.getByLabelText(/Bot Alpha/))
+    fireEvent.click(screen.getByRole('button', { name: /Preview selected bots/ }))
+    await screen.findByText('MEMORY.md')
+    rerender(<MemoryMigrationSection target={REMOTE_TARGET} providers={[PROVIDER]} />)
+    expect(screen.queryByText('MEMORY.md')).toBeNull()
+    expect(screen.queryByRole('button', { name: /Confirm migration/ })).toBeNull()
+    fireEvent.click(screen.getByLabelText(/Bot Alpha/))
+    fireEvent.click(screen.getByRole('button', { name: /Preview selected bots/ }))
+    await screen.findByText('MEMORY.md')
+    fireEvent.click(screen.getByLabelText(/I confirm importing/))
+    fireEvent.click(screen.getByRole('button', { name: /Confirm migration/ }))
+    await waitFor(() =>
+      expect(callRuntimeRpcMock).toHaveBeenCalledWith(
+        REMOTE_TARGET,
+        'memoryProviders.confirmMigration',
+        {
+          providerId: 'fake-mem',
+          confirm: true,
+          bots: [{ botId: 'bot-a', previewToken: 'fake-mem-bot-a-token' }]
+        }
+      )
+    )
+  })
+
+  it('cancels only the bots in the current preview scope', async () => {
+    installDynamicMock()
+    render(<MemoryMigrationSection target={LOCAL_TARGET} providers={[PROVIDER]} />)
+    fireEvent.click(screen.getByLabelText(/Bot Alpha/))
+    fireEvent.click(screen.getByLabelText(/Bot Beta/))
+    fireEvent.click(screen.getByRole('button', { name: /Preview selected bots/ }))
+    expect(await screen.findAllByText('MEMORY.md')).toHaveLength(2)
+    fireEvent.click(screen.getByRole('button', { name: /Cancel preview/ }))
+    await waitFor(() =>
+      expect(callRuntimeRpcMock).toHaveBeenCalledWith(
+        LOCAL_TARGET,
+        'memoryProviders.cancelMigration',
+        { providerId: 'fake-mem', botIds: ['bot-a', 'bot-b'] }
+      )
+    )
+    const calledMethods = callRuntimeRpcMock.mock.calls.map((call) => String(call[1]))
+    expect(calledMethods).not.toContain('memoryProviders.confirmMigration')
+    expect(screen.queryByText('MEMORY.md')).toBeNull()
   })
 })

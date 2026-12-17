@@ -70,11 +70,15 @@ export class MemoryProviderService {
     return botHomeFolder(bot, this.deps.botsRoot?.())
   }
 
+  getBot(botId: string): Bot | undefined {
+    return this.deps.bots().find((bot) => bot.id === botId)
+  }
+
   async isBotFolderContained(bot: Pick<Bot, 'folder'>): Promise<boolean> {
     const root = await realpath(this.deps.botsRoot?.() ?? botsRootFolder()).catch(() => null)
     const folder = await realpath(this.botFolder(bot)).catch(() => null)
     if (!root || !folder) {
-      return true
+      return false
     }
     return folder === root || folder.startsWith(`${root}${sep}`)
   }

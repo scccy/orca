@@ -186,12 +186,11 @@ export const MEMORY_PROVIDER_MIGRATION_METHODS = [
       }
       const results: MemoryProviderMigrationBotResult[] = []
       for (const item of params.bots) {
-        const bot = allById.get(item.botId)!
         const result = await migrateBotForProvider({
           service,
           entry,
           providerId: params.providerId,
-          bot,
+          botId: item.botId,
           previewToken: item.previewToken
         })
         results.push(result)

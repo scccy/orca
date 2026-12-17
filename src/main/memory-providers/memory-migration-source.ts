@@ -97,12 +97,7 @@ async function collectMemoryFiles(
 
 export async function readNativeMemorySource(folder: string): Promise<NativeMemorySource> {
   const collected: { path: string; text: string; bytes: Buffer }[] = []
-  let root: string
-  try {
-    root = await realpath(folder)
-  } catch {
-    root = folder
-  }
+  const root = await realpath(folder)
   const memoryLogPath = join(folder, 'MEMORY.md')
   try {
     const memoryLogInfo = await lstat(memoryLogPath)
@@ -155,32 +150,76 @@ export async function readNativeMemorySource(folder: string): Promise<NativeMemo
   }
 }
 
-export function deriveRecallProbe(files: readonly { path: string; text: string }[]): string {
-  const first = files[0]
-  if (!first) {
-    return ''
+function deriveTopicFromText(text: string): string | null {
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line) {
+      continue
+    }
+    const match = /^#{1,6}\s+(.+?)\s*#*$/.exec(line)
+    if (match?.[1]) {
+      return match[1].trim().slice(0, 120)
+    }
   }
-  const lines = first.text
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0)
-  const probe = lines.find((line) => !line.startsWith('#')) ?? lines[0] ?? first.text.trim()
-  return probe.slice(0, 120)
+  return null
 }
 
-export function verifyRecallContainsProbe(
+export function deriveRecallTopic(files: readonly { path: string; text: string }[]): string {
+  for (const file of files) {
+    const heading = deriveTopicFromText(file.text)
+    if (heading) {
+      return heading
+    }
+  }
+  for (const file of files) {
+    const first = file.text
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find((line) => line.length > 0)
+    if (first) {
+      return first.slice(0, 120)
+    }
+  }
+  return ''
+}
+
+export function deriveRecallExpectedMarkers(
+  files: readonly { path: string; text: string }[],
+  topic = deriveRecallTopic(files)
+): string[] {
+  const normalizedTopic = topic.trim().toLowerCase()
+  const seen = new Set<string>()
+  const markers: string[] = []
+  for (const file of files) {
+    for (const rawLine of file.text.split(/\r?\n/)) {
+      const line = rawLine.trim()
+      if (!line || line.startsWith('#')) {
+        continue
+      }
+      const text = line.replace(/^[-*+]\s+/, '').trim()
+      if (!text || text.length < 8 || text.toLowerCase() === normalizedTopic) {
+        continue
+      }
+      const marker = text.slice(0, 120)
+      if (!seen.has(marker)) {
+        seen.add(marker)
+        markers.push(marker)
+      }
+    }
+  }
+  return markers
+}
+
+export function verifyRecallMatchesMarkers(
   items: readonly { content: string }[],
-  probe: string
+  markers: readonly string[]
 ): boolean {
-  const normalizedProbe = probe.trim()
-  if (!normalizedProbe) {
+  const usable = markers.map((marker) => marker.trim()).filter((marker) => marker.length >= 8)
+  if (usable.length === 0) {
     return false
   }
   return items.some((item) => {
     const content = item.content.trim()
-    if (content.includes(normalizedProbe)) {
-      return true
-    }
-    return content.length >= 8 && normalizedProbe.includes(content)
+    return content.length > 0 && usable.some((marker) => content.includes(marker))
   })
 }

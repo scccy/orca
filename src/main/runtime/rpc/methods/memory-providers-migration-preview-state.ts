@@ -43,19 +43,14 @@ export async function computeTargetFingerprint(
   bot: Bot
 ): Promise<string> {
   const descriptor = entry.provider.descriptor
-  const [enabled, adminConfig, adminSecretConfigured, botSecretConfigured] = await Promise.all([
+  const [enabled, adminConfig, adminSecrets, botSecrets] = await Promise.all([
     service.registry.isEnabled(providerId),
     service.configStore.getAdminConfig(providerId),
-    service.credentialStore.getAdminSecretConfigured(
-      providerId,
-      descriptor.adminConfigSchema.filter((field) => field.secret).map((field) => field.key)
-    ),
-    service.credentialStore.getBotSecretConfigured(
-      bot.id,
-      providerId,
-      descriptor.botConfigSchema.filter((field) => field.secret).map((field) => field.key)
-    )
+    service.credentialStore.getAdminSecretsInternal(providerId),
+    service.credentialStore.getBotSecretsInternal(bot.id, providerId)
   ])
+  const adminSecretFingerprint = createHash('sha256').update(stableJson(adminSecrets)).digest('hex')
+  const botSecretFingerprint = createHash('sha256').update(stableJson(botSecrets)).digest('hex')
   return createHash('sha256')
     .update(
       stableJson({
@@ -65,11 +60,11 @@ export async function computeTargetFingerprint(
         enabled,
         nativeMemoryMigration: descriptor.capabilities.nativeMemoryMigration === true,
         adminConfig,
-        adminSecretConfigured,
+        adminSecretFingerprint,
         botId: bot.id,
         botFolder: bot.folder,
         botConfig: bot.externalMemory?.botConfig ?? {},
-        botSecretConfigured
+        botSecretFingerprint
       })
     )
     .digest('hex')
