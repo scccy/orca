@@ -6,7 +6,12 @@ import type { RelayAdmission } from './bot-tool-relay-admission'
 import type { ToolRelayKeep } from './bot-tool-relay-fronts'
 import * as grants from './bot-tool-relay-grants'
 import type { KeptRelayGrants } from './bot-tool-relay-kept-grants'
-import { CREDENTIAL_ENDED, type MemoryScopeRelayStore } from './bot-tool-relay-memory-store'
+import {
+  CREDENTIAL_ENDED,
+  type MemoryScopeChannelConfirmation,
+  type MemoryScopeChannelValidation,
+  type MemoryScopeRelayStore
+} from './bot-tool-relay-memory-store'
 
 export type MemoryScopeGrantAnswer = {
   token: string
@@ -26,7 +31,8 @@ export type MemoryScopeContextGrantInput = {
   keepFor?: ToolRelayKeep
   validate?: () => Promise<MemoryScopeContext | null>
   channelId?: string
-  validateChannel?: () => Promise<MemoryScopeContext | 'pending' | null>
+  validateChannel?: () => Promise<MemoryScopeChannelValidation>
+  confirmChannel?: (ctx: MemoryScopeContext) => MemoryScopeChannelConfirmation
   onExpired?: () => void
 }
 

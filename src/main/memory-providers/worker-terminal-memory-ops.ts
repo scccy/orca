@@ -32,8 +32,8 @@ export function activateTerminalChannel(
   if (!incarnation) {
     return
   }
-  host.channels.activate(channel.id, incarnation, processHandle)
-  if (processHandle !== terminalHandle) {
+  const activated = host.channels.activate(channel.id, incarnation, processHandle)
+  if (activated && processHandle !== terminalHandle) {
     for (const binding of host.bindings.listActive()) {
       if (binding.terminalHandle === terminalHandle) {
         binding.terminalHandle = processHandle

@@ -10,6 +10,7 @@ import type { ScopeResolver } from './scope-resolver'
 import type { WorkerMemoryBinding } from './worker-memory-bindings'
 import {
   intersectMemoryPermissions,
+  type WorkerTerminalMemoryChannel,
   type WorkerTerminalMemoryChannelRegistry
 } from './worker-terminal-memory-channels'
 
@@ -24,10 +25,25 @@ export type TerminalChannelOptions = {
 
 export type TerminalChannelGrant = {
   channelId: string
-  validateChannel: () => Promise<MemoryScopeContext | 'pending' | null>
+  validateChannel: () => Promise<MemoryScopeContext | 'pending' | 'stale' | null>
+  confirmChannel: (ctx: MemoryScopeContext) => 'ok' | 'pending' | 'stale' | null
   ttlMs: number
   onExpired: () => void
 }
+
+type ChannelEntry = {
+  channelId: string
+  bindingInstanceId: string
+  dispatchId: string
+  sessionId: string
+  botId: string
+  terminalHandle: string
+  processIncarnation: string
+}
+
+type ChannelState =
+  | { status: 'ok'; channel: WorkerTerminalMemoryChannel; binding: WorkerMemoryBinding }
+  | { status: 'pending' | 'stale' | null }
 
 export function openTerminalChannelGrant(input: {
   deps: {
@@ -55,7 +71,6 @@ export function openTerminalChannelGrant(input: {
       terminalChannel.getTerminalProcessIncarnation?.(terminalChannel.terminalHandle) ?? null,
     botId: resolved.botId,
     providerId,
-    upstream,
     ceiling: resolved.ctx.permissions,
     projectKey: resolved.ctx.projectKey ?? null,
     dispatchId: terminalChannel.dispatchId,
@@ -70,7 +85,54 @@ export function openTerminalChannelGrant(input: {
   const onExpired = (): void => {
     terminalChannel.registry.revoke(channel.id, 'expired')
   }
-  const validateChannel = async (): Promise<MemoryScopeContext | 'pending' | null> => {
+  const readState = (entry: ChannelEntry): ChannelState => {
+    const current = terminalChannel.registry.get(entry.channelId)
+    if (!current?.active) {
+      return { status: null }
+    }
+    if (current.expiresAt <= Date.now()) {
+      return { status: revokeChannel('expired') }
+    }
+    if (!current.processIncarnation) {
+      return { status: 'pending' }
+    }
+    if (
+      current.terminalHandle !== entry.terminalHandle ||
+      current.processIncarnation !== entry.processIncarnation
+    ) {
+      return { status: 'stale' }
+    }
+    const currentIncarnation =
+      terminalChannel.getTerminalProcessIncarnation?.(current.terminalHandle) ?? null
+    if (!currentIncarnation || currentIncarnation !== current.processIncarnation) {
+      return { status: revokeChannel('terminal_process_changed') }
+    }
+    const binding = terminalChannel.getActiveBinding(current.terminalHandle)
+    if (!binding) {
+      return { status: 'pending' }
+    }
+    if (binding.botId !== current.botId) {
+      return { status: revokeChannel('cross_bot_takeover') }
+    }
+    if (
+      binding.instanceId !== entry.bindingInstanceId ||
+      binding.dispatchId !== entry.dispatchId ||
+      binding.sessionId !== entry.sessionId ||
+      binding.botId !== entry.botId ||
+      binding.terminalHandle !== entry.terminalHandle ||
+      current.currentDispatchId !== entry.dispatchId ||
+      current.currentSessionId !== entry.sessionId
+    ) {
+      return { status: 'stale' }
+    }
+    return { status: 'ok', channel: current, binding }
+  }
+  const contexts = new WeakMap<MemoryScopeContext, ChannelEntry>()
+  const confirmChannel = (ctx: MemoryScopeContext): 'ok' | 'pending' | 'stale' | null => {
+    const entry = contexts.get(ctx)
+    return entry ? readState(entry).status : null
+  }
+  const validateChannel = async (): Promise<MemoryScopeContext | 'pending' | 'stale' | null> => {
     const current = terminalChannel.registry.get(channel.id)
     if (!current?.active) {
       return null
@@ -93,30 +155,44 @@ export function openTerminalChannelGrant(input: {
     if (binding.botId !== current.botId) {
       return revokeChannel('cross_bot_takeover')
     }
-    if (
-      binding.dispatchId !== current.currentDispatchId ||
-      binding.sessionId !== current.currentSessionId
-    ) {
-      terminalChannel.registry.recordContinuation(current.id, {
-        dispatchId: binding.dispatchId,
-        sessionId: binding.sessionId,
-        botId: current.botId
-      })
+    if (binding.terminalHandle !== current.terminalHandle) {
+      return 'pending'
+    }
+    const entry: ChannelEntry = {
+      channelId: current.id,
+      bindingInstanceId: binding.instanceId,
+      dispatchId: binding.dispatchId,
+      sessionId: binding.sessionId,
+      botId: binding.botId,
+      terminalHandle: current.terminalHandle,
+      processIncarnation: current.processIncarnation
+    }
+    const initial = readState(entry)
+    if (initial.status !== 'ok') {
+      return initial.status
     }
     const live = await deps.scopeResolver.resolve(
       {
-        sessionId: binding.sessionId,
-        lineageRootId: binding.sessionId,
-        workspaceId: binding.worktreeId ?? record.location.workspaceId,
-        launchDirectory: binding.launchDirectory ?? launchDirectory,
+        sessionId: initial.binding.sessionId,
+        lineageRootId: initial.binding.sessionId,
+        workspaceId: initial.binding.worktreeId ?? record.location.workspaceId,
+        launchDirectory: initial.binding.launchDirectory ?? launchDirectory,
         sessionRole: 'worker-dispatch'
       },
       'runtime'
     )
-    if (!live || live.bot.id !== current.botId || live.bindingInstanceId !== binding.instanceId) {
+    const afterScope = readState(entry)
+    if (afterScope.status !== 'ok') {
+      return afterScope.status
+    }
+    if (
+      !live ||
+      live.bot.id !== entry.botId ||
+      live.bindingInstanceId !== entry.bindingInstanceId
+    ) {
       return revokeChannel('scope_invalid')
     }
-    if ((live.ctx.projectKey ?? null) !== current.projectKey) {
+    if ((live.ctx.projectKey ?? null) !== afterScope.channel.projectKey) {
       return revokeChannel('project_changed')
     }
     const liveExt = live.bot.externalMemory
@@ -124,10 +200,18 @@ export function openTerminalChannelGrant(input: {
       return revokeChannel('provider_changed')
     }
     const liveEntry = await deps.registry.getActiveProvider(providerId)
+    const afterProvider = readState(entry)
+    if (afterProvider.status !== 'ok') {
+      return afterProvider.status
+    }
     if (!liveEntry || !liveEntry.provider.getSessionMcpConfig) {
       return revokeChannel('provider_unavailable')
     }
     const liveAuth = await deps.registry.resolveAuthFor(providerId, live.bot.id)
+    const afterAuth = readState(entry)
+    if (afterAuth.status !== 'ok') {
+      return afterAuth.status
+    }
     const liveConfig = await withTimeout(
       liveEntry.provider
         .getSessionMcpConfig(live.ctx, {
@@ -138,16 +222,22 @@ export function openTerminalChannelGrant(input: {
       liveEntry.recallTimeoutMs,
       null
     )
-    if (!liveConfig || !sameMcpUpstreamConfig(liveConfig, current.upstream)) {
+    const afterConfig = readState(entry)
+    if (afterConfig.status !== 'ok') {
+      return afterConfig.status
+    }
+    if (!liveConfig || !sameMcpUpstreamConfig(liveConfig, upstream)) {
       return revokeChannel('provider_config_changed')
     }
-    return {
+    const effective: MemoryScopeContext = {
       ...live.ctx,
-      sessionId: binding.sessionId,
-      lineageRootId: binding.sessionId,
+      sessionId: entry.sessionId,
+      lineageRootId: entry.sessionId,
       sessionRole: 'worker-dispatch',
-      permissions: intersectMemoryPermissions(live.ctx.permissions, current.ceiling)
+      permissions: intersectMemoryPermissions(live.ctx.permissions, afterConfig.channel.ceiling)
     }
+    contexts.set(effective, entry)
+    return effective
   }
-  return { channelId: channel.id, validateChannel, ttlMs, onExpired }
+  return { channelId: channel.id, validateChannel, confirmChannel, ttlMs, onExpired }
 }

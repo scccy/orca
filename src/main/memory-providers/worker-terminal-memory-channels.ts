@@ -1,8 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type {
-  MemoryScopePermissions,
-  MemorySessionMcpConfig
-} from '../../shared/memory-providers/memory-provider-schemas'
+import type { MemoryScopePermissions } from '../../shared/memory-providers/memory-provider-schemas'
 
 export type WorkerTerminalMemoryChannelAuditEvent = 'created' | 'continued' | 'revoked'
 
@@ -23,7 +20,6 @@ export type WorkerTerminalMemoryChannel = {
   processIncarnation: string | null
   botId: string
   providerId: string
-  upstream: MemorySessionMcpConfig
   ceiling: MemoryScopePermissions
   projectKey: string | null
   createdAt: number
@@ -60,7 +56,6 @@ export class WorkerTerminalMemoryChannelRegistry {
     processIncarnation: string | null
     botId: string
     providerId: string
-    upstream: MemorySessionMcpConfig
     ceiling: MemoryScopePermissions
     projectKey: string | null
     dispatchId: string
@@ -75,7 +70,6 @@ export class WorkerTerminalMemoryChannelRegistry {
       processIncarnation: input.processIncarnation,
       botId: input.botId,
       providerId: input.providerId,
-      upstream: input.upstream,
       ceiling: { ...input.ceiling },
       projectKey: input.projectKey,
       createdAt: now,
@@ -121,6 +115,9 @@ export class WorkerTerminalMemoryChannelRegistry {
     const channel = this.channels.get(channelId)
     if (!channel?.active || !processIncarnation) {
       return channel
+    }
+    if (channel.processIncarnation !== null && channel.processIncarnation !== processIncarnation) {
+      return undefined
     }
     channel.processIncarnation = processIncarnation
     if (handledTerminalHandle && handledTerminalHandle !== channel.terminalHandle) {

@@ -55,6 +55,9 @@ export async function handleMemoryScopeRequest(deps: {
   if (liveScopeCtx === 'pending') {
     throw new RelayRefusal(403, 'Memory scope is waiting for an active worker dispatch.')
   }
+  if (liveScopeCtx === 'stale') {
+    throw new RelayRefusal(401, 'Memory scope authorization is no longer valid.')
+  }
   if (!liveScopeCtx) {
     if (bearer) {
       store.revokeToken(bearer)
@@ -75,6 +78,26 @@ export async function handleMemoryScopeRequest(deps: {
     throw new RelayRefusal(401, 'Memory scope authorization is no longer valid.')
   }
   const liveGrant: MemoryScopeRelayGrant = { ...scopeGrant, scopeCtx: liveScopeCtx }
+  const confirmChannel = (): void => {
+    if (!liveGrant.confirmChannel) {
+      return
+    }
+    const confirmed = liveGrant.confirmChannel(liveGrant.scopeCtx)
+    if (confirmed === 'ok') {
+      return
+    }
+    if (confirmed === 'pending') {
+      throw new RelayRefusal(403, 'Memory scope is waiting for an active worker dispatch.')
+    }
+    if (confirmed === 'stale') {
+      throw new RelayRefusal(401, 'Memory scope authorization is no longer valid.')
+    }
+    if (bearer) {
+      store.revokeToken(bearer)
+    }
+    throw new RelayRefusal(401, 'Memory scope authorization is no longer valid.')
+  }
+  confirmChannel()
   const call: RelayCall | null = admission.admit(
     liveGrant.owner,
     method,
@@ -96,6 +119,14 @@ export async function handleMemoryScopeRequest(deps: {
     if (call.abort.signal.aborted) {
       throw new Error('Memory tool call aborted.')
     }
+    const lateGrant = bearer ? store.resolve(bearer) : null
+    if (!lateGrant || lateGrant !== scopeGrant) {
+      if (bearer) {
+        store.revokeToken(bearer)
+      }
+      throw new RelayRefusal(401, 'Memory scope authorization is no longer valid.')
+    }
+    confirmChannel()
     if (body) {
       authorizeMcpBody(body, liveGrant.scopeCtx, liveGrant.upstream.toolOperations)
     }

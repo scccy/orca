@@ -12,6 +12,9 @@ export const SESSION_ENDED = 'This tool’s session ended. Start a new one.'
 
 const hashMemoryToken = (token: string): string => createHash('sha256').update(token).digest('hex')
 
+export type MemoryScopeChannelValidation = MemoryScopeContext | 'pending' | 'stale' | null
+export type MemoryScopeChannelConfirmation = 'ok' | 'pending' | 'stale' | null
+
 export type MemoryScopeRelayGrant = {
   owner: string
   providerId: string
@@ -21,7 +24,8 @@ export type MemoryScopeRelayGrant = {
   bindingInstanceId?: string
   validate?: () => Promise<MemoryScopeContext | null>
   channelId?: string
-  validateChannel?: () => Promise<MemoryScopeContext | 'pending' | null>
+  validateChannel?: () => Promise<MemoryScopeChannelValidation>
+  confirmChannel?: (ctx: MemoryScopeContext) => MemoryScopeChannelConfirmation
   onExpired?: () => void
 }
 
@@ -37,7 +41,8 @@ export class MemoryScopeRelayStore {
     ttlMs?: number
     validate?: () => Promise<MemoryScopeContext | null>
     channelId?: string
-    validateChannel?: () => Promise<MemoryScopeContext | 'pending' | null>
+    validateChannel?: () => Promise<MemoryScopeChannelValidation>
+    confirmChannel?: (ctx: MemoryScopeContext) => MemoryScopeChannelConfirmation
     onExpired?: () => void
   }): { token: string; expiresAt: number } {
     const now = Date.now()
@@ -59,6 +64,7 @@ export class MemoryScopeRelayStore {
       ...(input.validate ? { validate: input.validate } : {}),
       ...(input.channelId ? { channelId: input.channelId } : {}),
       ...(input.validateChannel ? { validateChannel: input.validateChannel } : {}),
+      ...(input.confirmChannel ? { confirmChannel: input.confirmChannel } : {}),
       ...(input.onExpired ? { onExpired: input.onExpired } : {})
     })
     return { token, expiresAt }

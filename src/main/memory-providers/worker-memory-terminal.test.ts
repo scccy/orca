@@ -254,31 +254,56 @@ describe('ORCA-34 terminal worker memory', () => {
           json: await res.json().then((body: unknown) => unwrapRpc(isRecord(body) ? body : {}))
         }
       }
+      const dshTopic = `TERMINAL-DSH-TOPIC-${randomUUID()}`
       const dshMarker = `TERMINAL-DSH-UNIQUE-${randomUUID()}`
-      expect((await dshCall({ tool: 'recall', query: dshMarker })).json.items).toEqual([])
-      expect((await dshCall({ tool: 'write', content: dshMarker })).status).toBe(200)
-      const freshDsh = await resolveCoordinatorSessionMemoryTools(
+      const beforeDsh = await resolveCoordinatorSessionMemoryTools(
         { registry: h.service.registry, scopeResolver: h.service.scopeResolver, relay: h.relay },
         {
-          sessionId: 'fresh-codex-after-dsh-terminal',
+          sessionId: `fresh-codex-before-dsh-terminal-${randomUUID()}`,
           provider: 'codex',
           location: { workspaceId: folderWorkspaceKey('ws-alpha') }
         },
         h.botHome(h.bots[0]!),
         SessionMcpTools.none
       )
-      expect((await mcpCall(freshDsh, { tool: 'recall', query: dshMarker })).json.items).toEqual([
-        expect.objectContaining({
-          content: dshMarker,
-          source: expect.stringContaining('memory.example/bank-bot-a')
-        })
-      ])
+      expect((await mcpCall(beforeDsh, { tool: 'recall', query: dshTopic })).json.items).toEqual([])
+      expect((await dshCall({ tool: 'recall', query: dshTopic })).json.items).toEqual([])
+      expect((await dshCall({ tool: 'write', content: `${dshTopic} ${dshMarker}` })).status).toBe(
+        200
+      )
       await h.service.releaseWorkerMemorySession('terminal-dsh-worker', {
         reason: 'worker_released'
       })
-      expect((await dshCall({ tool: 'recall', query: dshMarker })).status).toBe(403)
+      expect((await dshCall({ tool: 'recall', query: dshTopic })).status).toBe(403)
+      const freshDsh = await resolveCoordinatorSessionMemoryTools(
+        { registry: h.service.registry, scopeResolver: h.service.scopeResolver, relay: h.relay },
+        {
+          sessionId: `fresh-codex-after-dsh-terminal-${randomUUID()}`,
+          provider: 'codex',
+          location: { workspaceId: folderWorkspaceKey('ws-alpha') }
+        },
+        h.botHome(h.bots[0]!),
+        SessionMcpTools.none
+      )
+      expect((await mcpCall(freshDsh, { tool: 'recall', query: dshTopic })).json.items).toEqual([
+        expect.objectContaining({
+          content: `${dshTopic} ${dshMarker}`,
+          source: expect.stringContaining('memory.example/bank-bot-a')
+        })
+      ])
+      const otherBot = await resolveCoordinatorSessionMemoryTools(
+        { registry: h.service.registry, scopeResolver: h.service.scopeResolver, relay: h.relay },
+        {
+          sessionId: `fresh-codex-other-bot-${randomUUID()}`,
+          provider: 'codex',
+          location: { workspaceId: folderWorkspaceKey('ws-beta') }
+        },
+        h.botHome(h.bots[1]!),
+        SessionMcpTools.none
+      )
+      expect((await mcpCall(otherBot, { tool: 'recall', query: dshTopic })).json.items).toEqual([])
       h.service.revokeWorkerTerminalMemoryChannelByHandle('term-dsh', 'terminal_closed')
-      expect((await dshCall({ tool: 'recall', query: dshMarker })).status).toBe(401)
+      expect((await dshCall({ tool: 'recall', query: dshTopic })).status).toBe(401)
       // `dsh tui .` takes the patch after its subcommand.
       const dshTuiInput = { ...dshInput, env: { PATH: '/usr/bin:/bin' }, command: 'dsh tui .' }
       const dshTuiLaunch = await withTerminalMcpServers(dshTuiInput, { relay: h.relay })
