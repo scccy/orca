@@ -84,12 +84,24 @@ export type SharedKnowledgeApi = {
   listLinkedKBs(input: SharedKnowledgeListLinkedKBsInput): Promise<SharedKnowledgeProjectKbInfo[]>
 }
 
+export type MemoryProviderProvisionAuthorization = {
+  granted: true
+  operation: 'provisionBotKey'
+  caller: 'host-owner' | 'delegated-bot'
+  scope: 'single-bot' | 'authorized-bot-batch'
+  providerId: string
+  botId: string
+  callerBotId?: string
+  selection?: 'previously_authorized' | 'explicitly_selected'
+}
+
 export type MemoryProviderProvisionBotKeyInput = {
   botId: string
   botName: string
   adminConfig: MemoryProviderConfigRecord
   adminSecrets?: Record<string, string>
   existingBotConfig?: MemoryProviderConfigRecord
+  authorization?: MemoryProviderProvisionAuthorization
 }
 
 export type MemoryProviderProvisionBotKeyResult = {

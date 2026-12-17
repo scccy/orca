@@ -1,4 +1,13 @@
-import type { MemoryProviderConfigValue } from '../../../../shared/memory-providers/memory-provider-schemas'
+import type {
+  MemoryProviderConfigValue,
+  MemoryProviderStatus
+} from '../../../../shared/memory-providers/memory-provider-schemas'
+import {
+  classifyMemoryProviderStatus,
+  listSupportedMemoryProviderCapabilities,
+  redactMemoryProviderSecrets,
+  sanitizeMemoryProviderStatus
+} from '../../../../shared/memory-providers/memory-provider-diagnostics'
 import { withTimeout } from '../../../../shared/concurrency/promise-timeout-fallback'
 import {
   MemoryProvidersDiagnoseParams,
@@ -11,6 +20,7 @@ import type { MemoryProviderService } from '../../../memory-providers/memory-pro
 import { isAgentRpcCaller } from '../callers/rpc-caller-identity'
 import { defineMethod, InvalidArgumentError, notShared, type RpcContext } from '../core'
 import { ownerOnly } from './bots-caller-gates'
+import { buildMemoryProviderRedactionOptions } from './memory-providers-provisioning'
 
 export function requireProviderEntry(service: MemoryProviderService, providerId: string) {
   const entry = service.registry.getEntry(providerId)
@@ -25,9 +35,9 @@ export async function assertDelegatedOrOwner(
   service: MemoryProviderService,
   operation: string,
   caller: { callerSessionId?: string; actingBotId?: string }
-): Promise<void> {
+): Promise<{ caller: 'host-owner' | 'delegated-bot'; callerBotId?: string }> {
   if (!isAgentRpcCaller(context.caller)) {
-    return
+    return { caller: 'host-owner' }
   }
   const delegation = await service.configStore.getDelegation()
   if (!delegation.delegateBotId || !delegation.allowedOperations.includes(operation)) {
@@ -45,6 +55,7 @@ export async function assertDelegatedOrOwner(
       `Caller is not the delegated main bot configured for memoryProviders.${operation}`
     )
   }
+  return { caller: 'delegated-bot', callerBotId: resolvedCallerBotId }
 }
 
 export const MEMORY_PROVIDER_ADMIN_METHODS = [
@@ -164,22 +175,52 @@ export const MEMORY_PROVIDER_ADMIN_METHODS = [
         : undefined
       const auth = await service.registry.resolveAuthFor(params.providerId, params.botId)
       const botConfig = botScope?.bot.externalMemory?.botConfig ?? {}
-      const status = await withTimeout(
-        entry.provider.getStatus({
-          ctx: botScope?.ctx,
-          auth: { ...auth, botConfig }
-        }),
+      const descriptor = entry.provider.descriptor
+      const redaction = buildMemoryProviderRedactionOptions(entry, auth)
+      let rawStatus: MemoryProviderStatus
+      let statusError: unknown
+      rawStatus = await withTimeout(
+        entry.provider
+          .getStatus({
+            ctx: botScope?.ctx,
+            auth: { ...auth, botConfig }
+          })
+          .catch((error: unknown) => {
+            statusError = error
+            return {
+              ok: false,
+              state: 'error' as const,
+              message: `Timed out after ${entry.recallTimeoutMs}ms`,
+              failureKind: 'timeout' as const
+            }
+          }),
         entry.recallTimeoutMs,
         {
           ok: false,
           state: 'error' as const,
-          message: `Timed out after ${entry.recallTimeoutMs}ms`
+          message: `Timed out after ${entry.recallTimeoutMs}ms`,
+          failureKind: 'timeout' as const
         }
       )
+      if (statusError) {
+        const message = statusError instanceof Error ? statusError.message : String(statusError)
+        rawStatus = {
+          ok: false,
+          state: 'error',
+          message: redactMemoryProviderSecrets(message, redaction)
+        }
+      }
+      const status = sanitizeMemoryProviderStatus(rawStatus, redaction)
+      const capabilitiesDeclared = entry.capabilitiesDeclared
       return {
         providerId: params.providerId,
         enabled: await service.registry.isEnabled(params.providerId),
-        status
+        status,
+        classification: classifyMemoryProviderStatus({ status, capabilitiesDeclared }),
+        capabilities: {
+          declared: capabilitiesDeclared,
+          supported: listSupportedMemoryProviderCapabilities(descriptor.capabilities)
+        }
       }
     }
   })

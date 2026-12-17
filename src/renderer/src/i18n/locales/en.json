@@ -3503,7 +3503,39 @@
         "knowledgeBase": "knowledge base",
         "plugins": "plugins",
         "scopes": "scopes"
-      }
+      },
+      "loadFailed": "Could not load memory plugins. Check the connection and try again.",
+      "capabilitiesNotDeclared": "Legacy plugin — capabilities not declared",
+      "diagnosisClass": {
+        "healthy": "Healthy",
+        "unreachable": "Service unreachable",
+        "invalidCredentials": "Invalid credentials",
+        "missingCapability": "Legacy plugin (capabilities not declared)",
+        "unconfigured": "Not configured",
+        "degraded": "Degraded",
+        "error": "Error"
+      },
+      "initStatus": {
+        "provisioned": "Initialized",
+        "alreadyInitialized": "Already initialized",
+        "failed": "Failed"
+      },
+      "initializeAuthorizedBotsAction": "Initialize authorized bots ({{count}})",
+      "initializeUnsupportedHint": "This plugin does not declare autoProvisionBotKey, so Orca cannot initialize bots automatically.",
+      "initializeNoAuthorizedBotsHint": "No bots are authorized for this provider yet.",
+      "initializeUnsupported": "This plugin does not declare autoProvisionBotKey, so no bots were initialized.",
+      "initializeSummary": "{{provisioned}} initialized · {{already}} already initialized · {{failed}} failed",
+      "initializePartialToast": "{{failed}} of {{total}} authorized bots failed to initialize.",
+      "initializeDoneToast": "Checked {{total}} authorized bots: {{provisioned}} initialized, {{already}} already initialized.",
+      "retryFailedBotsAction": "Retry failed bots ({{count}})",
+      "onboardingOpenAction": "Set up bots…",
+      "onboardingDescription": "Select the bots to authorize for this provider. Only the bots you check here are initialized and switched to external memory; other bots and bots bound to another provider stay unchanged.",
+      "onboardingNoEligibleBots": "No bots can be selected for this provider.",
+      "onboardingAlreadyAuthorizedBadge": "Already authorized",
+      "onboardingNotAuthorizedBadge": "Not authorized",
+      "onboardingBoundElsewhereHint": "Not selectable — bound to another provider: {{names}}",
+      "onboardingConfirmAction": "Authorize and initialize selected ({{count}})",
+      "cancelAction": "Cancel"
     }
   },
   "menu": {

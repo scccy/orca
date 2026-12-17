@@ -35,6 +35,7 @@ export type RegisteredMemoryProviderEntry = {
   recallTimeoutMs: number
   retainTimeoutMs: number
   source: 'plugin' | 'builtin'
+  capabilitiesDeclared: boolean
 }
 
 export type PublicMemoryProviderInfo = {
@@ -46,6 +47,7 @@ export type PublicMemoryProviderInfo = {
   pluginKey: string | null
   recallTimeoutMs: number
   retainTimeoutMs: number
+  capabilitiesDeclared: boolean
 }
 
 const DEFAULT_CAPABILITIES: MemoryProviderCapabilities = {
@@ -107,7 +109,8 @@ export class MemoryProviderRegistry {
       pluginKey: provider.descriptor.pluginId,
       recallTimeoutMs: options?.recallTimeoutMs ?? DEFAULT_MEMORY_RECALL_TIMEOUT_MS,
       retainTimeoutMs: options?.retainTimeoutMs ?? DEFAULT_MEMORY_RETAIN_TIMEOUT_MS,
-      source: 'builtin'
+      source: 'builtin',
+      capabilitiesDeclared: true
     })
     return () => {
       const current = this.directProviders.get(id)
@@ -207,7 +210,8 @@ export class MemoryProviderRegistry {
       workerState,
       pluginKey: entry.pluginKey,
       recallTimeoutMs: entry.recallTimeoutMs,
-      retainTimeoutMs: entry.retainTimeoutMs
+      retainTimeoutMs: entry.retainTimeoutMs,
+      capabilitiesDeclared: entry.capabilitiesDeclared
     }
   }
 
@@ -305,7 +309,8 @@ export class MemoryProviderRegistry {
       pluginKey: plugin.pluginKey,
       recallTimeoutMs,
       retainTimeoutMs,
-      source: 'plugin'
+      source: 'plugin',
+      capabilitiesDeclared: contribution.capabilities !== undefined
     }
   }
 }

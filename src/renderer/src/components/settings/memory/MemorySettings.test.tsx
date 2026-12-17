@@ -640,3 +640,230 @@ describe('BotMemoryScopeGrid dynamic scope count rendering', () => {
     expect(screen.getByText('None')).toBeTruthy()
   })
 })
+
+describe('MemoryPluginsSection capability diagnostics and authorized bot initialization', () => {
+  it('labels legacy plugins without declared capabilities and shows classified diagnosis feedback', async () => {
+    const base = makeProvider()
+    const provider = makeProvider({
+      capabilitiesDeclared: false,
+      descriptor: {
+        ...base.descriptor,
+        capabilities: {
+          autoInject: true,
+          autoRetain: true,
+          sharedKnowledgeBase: false,
+          autoProvisionBotKey: false
+        }
+      }
+    })
+    callRuntimeRpcMock.mockImplementation(async (_target: unknown, method: string) => {
+      if (method === 'memoryProviders.getDelegation') {
+        return { delegateBotId: null, allowedOperations: [] }
+      }
+      if (method === 'memoryProviders.diagnose') {
+        return {
+          providerId: 'acme-mem',
+          enabled: true,
+          status: { ok: true, state: 'connected', message: 'old plugin answered' },
+          classification: 'missing_capability',
+          capabilities: { declared: false, supported: ['autoInject', 'autoRetain'] }
+        }
+      }
+      return {}
+    })
+
+    render(
+      <MemoryPluginsSection
+        target={LOCAL_TARGET}
+        providers={[provider]}
+        loading={false}
+        error={null}
+        onRefresh={async () => {}}
+      />
+    )
+
+    expect(screen.getByText('Legacy plugin — capabilities not declared')).toBeTruthy()
+    expect(screen.queryByText('Auto retain')).toBeNull()
+    expect(screen.getByText(/does not declare autoProvisionBotKey/)).toBeTruthy()
+    const initializeButton = screen.getByRole<HTMLButtonElement>('button', {
+      name: /Initialize authorized bots/
+    })
+    expect(initializeButton.disabled).toBe(true)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Diagnose' }))
+    expect(await screen.findByText('Legacy plugin (capabilities not declared)')).toBeTruthy()
+    expect(screen.getByText('old plugin answered')).toBeTruthy()
+  })
+
+  it('initializes every authorized bot in one action, echoes per-bot results and retries only failed bots', async () => {
+    hostBotsRef.current = [
+      makeBot({
+        id: 'bot-alpha',
+        name: 'Alpha',
+        externalMemory: { on: true, providerId: 'acme-mem' }
+      }),
+      makeBot({
+        id: 'bot-beta',
+        name: 'Beta',
+        externalMemory: { on: true, providerId: 'acme-mem' }
+      }),
+      makeBot({
+        id: 'bot-gamma',
+        name: 'Gamma',
+        externalMemory: { on: true, providerId: 'other-mem' }
+      })
+    ]
+    const initCalls: unknown[] = []
+    callRuntimeRpcMock.mockImplementation(
+      async (_target: unknown, method: string, params?: unknown) => {
+        if (method === 'memoryProviders.getDelegation') {
+          return { delegateBotId: null, allowedOperations: [] }
+        }
+        if (method === 'memoryProviders.initializeAuthorizedBots') {
+          initCalls.push(params)
+          if (initCalls.length === 1) {
+            return {
+              providerId: 'acme-mem',
+              supported: true,
+              capabilitiesDeclared: true,
+              results: [
+                {
+                  botId: 'bot-alpha',
+                  botName: 'Alpha',
+                  status: 'provisioned',
+                  configuredKeys: ['bot_key'],
+                  retryable: false
+                },
+                {
+                  botId: 'bot-beta',
+                  botName: 'Beta',
+                  status: 'failed',
+                  failureKind: 'unreachable',
+                  message: '503 service unavailable',
+                  retryable: true
+                }
+              ],
+              summary: { total: 2, provisioned: 1, alreadyInitialized: 0, failed: 1 }
+            }
+          }
+          return {
+            providerId: 'acme-mem',
+            supported: true,
+            capabilitiesDeclared: true,
+            results: [
+              {
+                botId: 'bot-beta',
+                botName: 'Beta',
+                status: 'provisioned',
+                configuredKeys: ['bot_key'],
+                retryable: false
+              }
+            ],
+            summary: { total: 1, provisioned: 1, alreadyInitialized: 0, failed: 0 }
+          }
+        }
+        return {}
+      }
+    )
+
+    render(
+      <MemoryPluginsSection
+        target={LOCAL_TARGET}
+        providers={[makeProvider()]}
+        loading={false}
+        error={null}
+        onRefresh={async () => {}}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Initialize authorized bots (2)' }))
+    expect(await screen.findByText('1 initialized · 0 already initialized · 1 failed')).toBeTruthy()
+    expect(screen.getByText('Alpha')).toBeTruthy()
+    expect(screen.getByText('Beta')).toBeTruthy()
+    expect(screen.getByText('Service unreachable')).toBeTruthy()
+    expect(screen.getByText('503 service unavailable')).toBeTruthy()
+    expect(initCalls[0]).toEqual({ providerId: 'acme-mem' })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry failed bots (1)' }))
+    expect(await screen.findByText('1 initialized · 0 already initialized · 0 failed')).toBeTruthy()
+    expect(initCalls[1]).toEqual({ providerId: 'acme-mem', botIds: ['bot-beta'] })
+  })
+
+  it('onboards explicitly selected bots and leaves bots bound elsewhere unselectable', async () => {
+    hostBotsRef.current = [
+      makeBot({
+        id: 'bot-alpha',
+        name: 'Alpha',
+        externalMemory: { on: true, providerId: 'acme-mem' }
+      }),
+      makeBot({
+        id: 'bot-beta',
+        name: 'Beta',
+        externalMemory: { on: false, providerId: 'acme-mem' }
+      }),
+      makeBot({
+        id: 'bot-gamma',
+        name: 'Gamma',
+        externalMemory: { on: true, providerId: 'other-mem' }
+      })
+    ]
+    const initCalls: { method: string; params: unknown }[] = []
+    callRuntimeRpcMock.mockImplementation(
+      async (_target: unknown, method: string, params?: unknown) => {
+        if (method === 'memoryProviders.getDelegation') {
+          return { delegateBotId: null, allowedOperations: [] }
+        }
+        if (method === 'memoryProviders.initializeAuthorizedBots') {
+          initCalls.push({ method, params })
+          return {
+            providerId: 'acme-mem',
+            supported: true,
+            capabilitiesDeclared: true,
+            results: [
+              {
+                botId: 'bot-alpha',
+                botName: 'Alpha',
+                status: 'provisioned',
+                configuredKeys: ['bot_key'],
+                retryable: false,
+                authorization: 'explicitly_selected'
+              }
+            ],
+            summary: { total: 1, provisioned: 1, alreadyInitialized: 0, failed: 0 }
+          }
+        }
+        return {}
+      }
+    )
+
+    render(
+      <MemoryPluginsSection
+        target={LOCAL_TARGET}
+        providers={[makeProvider()]}
+        loading={false}
+        error={null}
+        onRefresh={async () => {}}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Set up bots…' }))
+    expect(screen.getByText(/Not selectable — bound to another provider: Gamma/)).toBeTruthy()
+    expect(screen.getByText('Already authorized')).toBeTruthy()
+    expect(screen.getByText('Not authorized')).toBeTruthy()
+
+    const confirm = screen.getByRole<HTMLButtonElement>('button', {
+      name: /Authorize and initialize selected/
+    })
+    expect(confirm.disabled).toBe(true)
+    fireEvent.click(screen.getByLabelText(/Beta/))
+    expect(confirm.disabled).toBe(false)
+    fireEvent.click(confirm)
+    expect(await screen.findByText('1 initialized · 0 already initialized · 0 failed')).toBeTruthy()
+    expect(initCalls).toEqual([
+      {
+        method: 'memoryProviders.initializeAuthorizedBots',
+        params: { providerId: 'acme-mem', selectedBotIds: ['bot-beta'] }
+      }
+    ])
+  })
+})

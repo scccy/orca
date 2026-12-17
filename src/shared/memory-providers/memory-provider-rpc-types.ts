@@ -8,6 +8,7 @@ import type {
   MemoryScopeContext,
   SharedKnowledgeProjectKbInfo
 } from './memory-provider-schemas'
+import type { MemoryProviderDiagnosisClass } from './memory-provider-diagnostics'
 
 export type MemoryProviderWorkerState =
   | 'inactive'
@@ -26,6 +27,7 @@ export type PublicMemoryProviderInfo = {
   recallTimeoutMs: number
   retainTimeoutMs: number
   botSecretConfigured?: Record<string, boolean>
+  capabilitiesDeclared?: boolean
 }
 
 export type MemoryProviderDelegation = {
@@ -34,10 +36,17 @@ export type MemoryProviderDelegation = {
   updatedAt?: number
 }
 
+export type MemoryProviderDiagnoseCapabilities = {
+  declared: boolean
+  supported: string[]
+}
+
 export type MemoryProviderDiagnoseResult = {
   providerId: string
   enabled: boolean
   status: MemoryProviderStatus
+  classification?: MemoryProviderDiagnosisClass
+  capabilities?: MemoryProviderDiagnoseCapabilities
 }
 
 export type MemoryProviderDescribeBotScopesResult = {
@@ -51,6 +60,34 @@ export type MemoryProviderProvisionBotKeyRpcResult = {
   providerId: string
   provisioned: boolean
   configuredKeys: string[]
+}
+
+export type MemoryProviderInitializeBotStatus = 'provisioned' | 'already_initialized' | 'failed'
+
+export type MemoryProviderInitializeBotResult = {
+  botId: string
+  botName: string
+  status: MemoryProviderInitializeBotStatus
+  configuredKeys?: string[]
+  failureKind?: MemoryProviderDiagnosisClass
+  message?: string
+  retryable?: boolean
+  authorization?: 'previously_authorized' | 'explicitly_selected'
+}
+
+export type MemoryProviderInitializeSummary = {
+  total: number
+  provisioned: number
+  alreadyInitialized: number
+  failed: number
+}
+
+export type MemoryProviderInitializeAuthorizedBotsResult = {
+  providerId: string
+  supported: boolean
+  capabilitiesDeclared: boolean
+  results: MemoryProviderInitializeBotResult[]
+  summary: MemoryProviderInitializeSummary
 }
 
 export type MemoryProviderUpdateBotSecretsResult = {

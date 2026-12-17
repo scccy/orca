@@ -2301,7 +2301,39 @@
       "refreshOptions": "刷新候选项",
       "duplicateScopeWarning": "已同时绑定到 {{bots}}。多个 Bot 共用同一私有记忆库会合并私有记忆；跨 Bot 共享知识建议使用 Linked Knowledge Bank。",
       "botConfigSavedAndReprovisioned": "Bot 记忆配置已保存并已重新签发 Bot 密钥。",
-      "reprovisionAfterConfigChangeFailed": "配置已保存，但自动重新签发 Bot 密钥失败（{{reason}}）。请在后端可达后手动点击签发或轮换 Bot 密钥。"
+      "reprovisionAfterConfigChangeFailed": "配置已保存，但自动重新签发 Bot 密钥失败（{{reason}}）。请在后端可达后手动点击签发或轮换 Bot 密钥。",
+      "loadFailed": "无法加载记忆插件，请检查连接后重试。",
+      "capabilitiesNotDeclared": "旧插件 — 未声明能力",
+      "diagnosisClass": {
+        "healthy": "正常",
+        "unreachable": "服务不可达",
+        "invalidCredentials": "凭据无效",
+        "missingCapability": "旧插件未提供能力声明",
+        "unconfigured": "未配置",
+        "degraded": "降级",
+        "error": "错误"
+      },
+      "initStatus": {
+        "provisioned": "已初始化",
+        "alreadyInitialized": "已就绪",
+        "failed": "失败"
+      },
+      "initializeAuthorizedBotsAction": "初始化已授权 Bot（{{count}}）",
+      "initializeUnsupportedHint": "此插件未声明 autoProvisionBotKey，无法自动初始化 Bot。",
+      "initializeNoAuthorizedBotsHint": "尚无 Bot 授权使用此插件。",
+      "initializeUnsupported": "此插件未声明 autoProvisionBotKey，未初始化任何 Bot。",
+      "initializeSummary": "已初始化 {{provisioned}} 个 · 已就绪 {{already}} 个 · 失败 {{failed}} 个",
+      "initializePartialToast": "{{total}} 个已授权 Bot 中有 {{failed}} 个初始化失败。",
+      "initializeDoneToast": "已检查 {{total}} 个已授权 Bot：新初始化 {{provisioned}} 个，已就绪 {{already}} 个。",
+      "retryFailedBotsAction": "重试失败的 Bot（{{count}}）",
+      "onboardingOpenAction": "接入 Bot…",
+      "onboardingDescription": "选择要授权给此 Provider 的 Bot。只有在此勾选的 Bot 会被初始化并切换到外部记忆；未选中的 Bot 以及已绑定其他 Provider 的 Bot 不受影响。",
+      "onboardingNoEligibleBots": "没有可为此 Provider 选择的 Bot。",
+      "onboardingAlreadyAuthorizedBadge": "已授权",
+      "onboardingNotAuthorizedBadge": "未授权",
+      "onboardingBoundElsewhereHint": "不可选择——已绑定其他 Provider：{{names}}",
+      "onboardingConfirmAction": "授权并初始化所选 Bot（{{count}}）",
+      "cancelAction": "取消"
     }
   },
   "menu": {
