@@ -128,7 +128,10 @@ export async function installOnJournal(
       : {}),
     onChildEnded: (sessionId) => {
       const record = store.getRecord(sessionId)
-      return record && chatFileCleanup ? chatFileCleanup.chatAgentEnded(record) : Promise.resolve()
+      const cleanup =
+        record && chatFileCleanup ? chatFileCleanup.chatAgentEnded(record) : Promise.resolve()
+      const memory = deps.onChildEnded?.(sessionId, record ?? null)
+      return Promise.all([cleanup, memory]).then(() => undefined)
     },
     observeCommittedRows: observePRWatchCommittedRows,
     ...(deps.onSessionStatusChanged ? { onSessionStatusChanged: deps.onSessionStatusChanged } : {}),

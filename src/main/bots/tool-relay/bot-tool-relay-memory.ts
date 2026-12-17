@@ -1,85 +1,26 @@
-import { createHash, randomBytes } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import type {
-  MemoryScopeContext,
-  MemorySessionMcpConfig
-} from '../../../shared/memory-providers/memory-provider-schemas'
 import type { RelayAdmission, RelayCall } from './bot-tool-relay-admission'
 import type { RelayMemoryPath } from './bot-tool-relay-grants'
+import { authorizeMcpBody } from './bot-tool-relay-memory-authorize'
+import {
+  AGENT_LEFT,
+  CREDENTIAL_ENDED,
+  SESSION_ENDED,
+  type MemoryScopeRelayGrant,
+  type MemoryScopeRelayStore
+} from './bot-tool-relay-memory-store'
 import { readBody, RelayRefusal } from './bot-tool-relay-requests'
 import { streamRelayUpstreamResponse } from './bot-tool-relay-tools-list-response'
 import * as upstreamClient from './bot-tool-relay-upstream'
 
-const DEFAULT_MEMORY_SCOPE_TTL_MS = 12 * 60 * 60_000
-const AGENT_LEFT = Symbol('agent left')
-
-const hashMemoryToken = (token: string): string => createHash('sha256').update(token).digest('hex')
-
-export type MemoryScopeRelayGrant = {
-  owner: string
-  providerId: string
-  scopeCtx: MemoryScopeContext
-  upstream: MemorySessionMcpConfig
-  expiresAt: number
-}
-
-export class MemoryScopeRelayStore {
-  private readonly grants = new Map<string, MemoryScopeRelayGrant>()
-
-  issue(input: {
-    owner: string
-    providerId: string
-    scopeCtx: MemoryScopeContext
-    upstream: MemorySessionMcpConfig
-    ttlMs?: number
-  }): { token: string; expiresAt: number } {
-    const now = Date.now()
-    for (const [hash, existing] of this.grants) {
-      if (existing.expiresAt <= now) {
-        this.grants.delete(hash)
-      }
-    }
-    const token = randomBytes(32).toString('base64url')
-    const expiresAt = now + (input.ttlMs ?? DEFAULT_MEMORY_SCOPE_TTL_MS)
-    this.grants.set(hashMemoryToken(token), {
-      owner: input.owner,
-      providerId: input.providerId,
-      scopeCtx: input.scopeCtx,
-      upstream: input.upstream,
-      expiresAt
-    })
-    return { token, expiresAt }
-  }
-
-  resolve(token: string): MemoryScopeRelayGrant | null {
-    const hash = hashMemoryToken(token)
-    const grant = this.grants.get(hash)
-    if (!grant) {
-      return null
-    }
-    if (grant.expiresAt <= Date.now()) {
-      this.grants.delete(hash)
-      return null
-    }
-    return grant
-  }
-
-  revokeToken(token: string): void {
-    this.grants.delete(hashMemoryToken(token))
-  }
-
-  revokeOwner(botId: string): void {
-    for (const [hash, grant] of this.grants) {
-      if (grant.owner === botId) {
-        this.grants.delete(hash)
-      }
-    }
-  }
-
-  clear(): void {
-    this.grants.clear()
-  }
-}
+export {
+  AGENT_LEFT,
+  CREDENTIAL_ENDED,
+  DEFAULT_MEMORY_SCOPE_TTL_MS,
+  MemoryScopeRelayStore,
+  SESSION_ENDED,
+  type MemoryScopeRelayGrant
+} from './bot-tool-relay-memory-store'
 
 export async function handleMemoryScopeRequest(deps: {
   req: IncomingMessage
@@ -105,10 +46,32 @@ export async function handleMemoryScopeRequest(deps: {
   if (scopeGrant.upstream.transport !== 'http' || !scopeGrant.upstream.url) {
     throw new RelayRefusal(502, 'Memory MCP upstream transport is unavailable.')
   }
+  const upstreamUrl = scopeGrant.upstream.url
+  const liveScopeCtx = scopeGrant.validate ? await scopeGrant.validate() : scopeGrant.scopeCtx
+  if (!liveScopeCtx) {
+    if (bearer) {
+      store.revokeToken(bearer)
+    }
+    throw new RelayRefusal(401, 'Memory scope authorization is no longer valid.')
+  }
+  if (liveScopeCtx.botId !== scopeGrant.owner) {
+    if (bearer) {
+      store.revokeToken(bearer)
+    }
+    throw new RelayRefusal(403, 'Memory scope identity is no longer valid.')
+  }
+  const currentGrant = bearer ? store.resolve(bearer) : null
+  if (!currentGrant || currentGrant !== scopeGrant) {
+    if (bearer) {
+      store.revokeToken(bearer)
+    }
+    throw new RelayRefusal(401, 'Memory scope authorization is no longer valid.')
+  }
+  const liveGrant: MemoryScopeRelayGrant = { ...scopeGrant, scopeCtx: liveScopeCtx }
   const call: RelayCall | null = admission.admit(
-    scopeGrant.owner,
+    liveGrant.owner,
     method,
-    `memory:${scopeGrant.providerId}\0${scopeGrant.scopeCtx.sessionId}`,
+    `memory:${liveGrant.providerId}\0${liveGrant.scopeCtx.sessionId}`,
     true,
     false
   )
@@ -122,25 +85,31 @@ export async function handleMemoryScopeRequest(deps: {
   })
   try {
     const body = method === 'POST' ? await readBody(req) : undefined
+    if (call.abort.signal.aborted) {
+      throw new Error('Memory tool call aborted.')
+    }
+    if (body) {
+      authorizeMcpBody(body, liveGrant.scopeCtx, liveGrant.upstream.toolOperations)
+    }
     const scopeHeaders: Record<string, string> = {
-      ...scopeGrant.upstream.headers,
-      'x-orca-memory-provider': scopeGrant.providerId,
-      'x-orca-memory-bot-id': scopeGrant.scopeCtx.botId,
-      'x-orca-memory-session-id': scopeGrant.scopeCtx.sessionId,
-      'x-orca-memory-session-role': scopeGrant.scopeCtx.sessionRole,
-      ...(scopeGrant.scopeCtx.projectKey
-        ? { 'x-orca-memory-project-key': scopeGrant.scopeCtx.projectKey }
+      ...liveGrant.upstream.headers,
+      'x-orca-memory-provider': liveGrant.providerId,
+      'x-orca-memory-bot-id': liveGrant.scopeCtx.botId,
+      'x-orca-memory-session-id': liveGrant.scopeCtx.sessionId,
+      'x-orca-memory-session-role': liveGrant.scopeCtx.sessionRole,
+      ...(liveGrant.scopeCtx.projectKey
+        ? { 'x-orca-memory-project-key': liveGrant.scopeCtx.projectKey }
         : {}),
-      'x-orca-memory-scope': JSON.stringify(scopeGrant.scopeCtx)
+      'x-orca-memory-scope': JSON.stringify(liveGrant.scopeCtx)
     }
     const upstream = await upstreamClient.sendUpstream(
       fetchUpstream,
       req,
       {
         kind: 'ready',
-        url: scopeGrant.upstream.url,
+        url: upstreamUrl,
         headers: scopeHeaders,
-        session: scopeGrant.scopeCtx.sessionId
+        session: liveGrant.scopeCtx.sessionId
       },
       body,
       call.abort.signal
@@ -157,6 +126,18 @@ export async function handleMemoryScopeRequest(deps: {
       match.normalizeForAntigravity,
       call.abort.signal
     )
+  } catch (error) {
+    const reason: unknown = call.abort.signal.aborted ? call.abort.signal.reason : null
+    if (reason === AGENT_LEFT || res.headersSent) {
+      res.destroy()
+      return
+    }
+    if (reason === CREDENTIAL_ENDED) {
+      res.writeHead(404, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ error: SESSION_ENDED }))
+      return
+    }
+    throw error
   } finally {
     admission.release(call)
   }

@@ -1,7 +1,6 @@
 import { realpath } from 'node:fs/promises'
 import { runProcess } from '@orca/process-host'
 import type { Bot } from '../../shared/bot-types'
-import type { createBotLookupIndex } from '../../shared/bots/bot-lookup-index'
 import type { FolderWorkspace } from '../../shared/folder-workspaces/folder-workspace-types'
 import type { Project } from '../../shared/project/project-types'
 import type { Repo } from '../../shared/repository/repo-types'
@@ -9,11 +8,6 @@ import { parseWorkspaceKey } from '../../shared/workspace/identity/workspace-sco
 import type { WorkspaceBotOwner } from '../../shared/worktree/types'
 import { resolveSelectedLocalCommand } from '../ipc/command-path/command-path-resolver'
 import type { OrchestrationDbConnection } from '../runtime/orchestration/db/orchestration-db'
-
-type OrchestrationOriginRow = {
-  coordinator_orca_session_id: string | null
-  creator_orca_session_id: string | null
-}
 
 export async function defaultResolveGitCommonDir(directory: string): Promise<string | null> {
   try {
@@ -44,81 +38,29 @@ export function activeBotOwner(owner: WorkspaceBotOwner | undefined): WorkspaceB
   return owner && !owner.released ? owner : null
 }
 
-export function lookupBotInOrchestrationDb(
+export function hasOrchestratedWorkerSession(
   db: OrchestrationDbConnection,
-  input: { sessionId: string; lineageRootId?: string; workspaceId: string },
-  bots: readonly Bot[],
-  lookup: ReturnType<typeof createBotLookupIndex>,
-  getSessionRecord?: (sessionId: string) => { location: { workspaceId: string } } | null | undefined
-): Bot | null {
+  input: { sessionId: string; lineageRootId?: string }
+): boolean {
   const candidateSessions = [input.sessionId, input.lineageRootId].filter(
     (value): value is string => Boolean(value)
   )
-  let rows: OrchestrationOriginRow[] = []
+  if (candidateSessions.length === 0) {
+    return false
+  }
   try {
-    if (candidateSessions.length > 0) {
-      // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: query selects exact column names.
-      rows = db.db
+    return (
+      db.db
         .prepare(
-          `SELECT r.coordinator_orca_session_id, d.creator_orca_session_id
-             FROM dispatch_contexts AS d
-             LEFT JOIN runs AS r ON r.id = d.run_id
-            WHERE d.assignee_orca_session_id IN (SELECT value FROM json_each(?))
-            ORDER BY d.created_at DESC
-            LIMIT 5`
+          `SELECT 1 FROM dispatch_contexts
+            WHERE assignee_orca_session_id IN (SELECT value FROM json_each(?))
+            LIMIT 1`
         )
-        .all(JSON.stringify(candidateSessions)) as OrchestrationOriginRow[]
-    }
-    if (rows.length === 0 && input.workspaceId) {
-      // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: query selects exact column names.
-      rows = db.db
-        .prepare(
-          `SELECT r.coordinator_orca_session_id, d.creator_orca_session_id
-             FROM worker_dispatches AS w
-             JOIN dispatch_contexts AS d ON d.id = w.dispatch_id
-             LEFT JOIN runs AS r ON r.id = d.run_id
-            WHERE w.worktree_id = ?
-            ORDER BY w.created_at DESC
-            LIMIT 5`
-        )
-        .all(input.workspaceId) as OrchestrationOriginRow[]
-    }
-    if (rows.length === 0 && input.workspaceId) {
-      // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: query selects exact column names.
-      rows = db.db
-        .prepare(
-          `SELECT r.coordinator_orca_session_id, d.creator_orca_session_id
-             FROM remote_dispatch_attachments AS a
-             JOIN dispatch_contexts AS d ON d.id = a.dispatch_id
-             LEFT JOIN runs AS r ON r.id = d.run_id
-            WHERE a.worktree_id = ?
-            ORDER BY a.created_at DESC
-            LIMIT 5`
-        )
-        .all(input.workspaceId) as OrchestrationOriginRow[]
-    }
+        .get(JSON.stringify(candidateSessions)) !== undefined
+    )
   } catch {
-    return null
+    return false
   }
-  for (const row of rows) {
-    for (const sessionId of [row.creator_orca_session_id, row.coordinator_orca_session_id]) {
-      if (!sessionId) {
-        continue
-      }
-      const byChat = bots.find((candidate) => candidate.chatSessionId === sessionId)
-      if (byChat) {
-        return byChat
-      }
-      const record = getSessionRecord?.(sessionId)
-      if (record) {
-        const byHome = lookup.byHome(record.location.workspaceId)
-        if (byHome) {
-          return bots.find((candidate) => candidate.id === byHome.id) ?? null
-        }
-      }
-    }
-  }
-  return null
 }
 
 export async function resolveProjectIdentityForScope(

@@ -88,6 +88,15 @@ export abstract class OrcaRuntimeWithBotSessionHost extends OrcaRuntimeWithBots 
                 ? 'tidy-up'
                 : undefined
         }),
+      onChildEnded: async (sessionId, record) => {
+        if (!record) {
+          return
+        }
+        await this.memoryProviders.endSessionMemory(sessionId, {
+          workspaceId: record.location.workspaceId,
+          reason: 'session_ended'
+        })
+      },
       assertQueuedMessageAllowed: (sessionId: string, messageId: string) =>
         this.assertStructuredQueuedMessageAllowed(sessionId, messageId),
       onMessageAdmitted: (message: AdmittedMessage) => this.onChatMessageAdmitted(message),

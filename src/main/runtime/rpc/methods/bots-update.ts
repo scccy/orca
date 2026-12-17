@@ -133,13 +133,25 @@ export async function updateBot(params: BotUpdateParams, context: RpcContext) {
     const home = botHomeFolder(bot)
     advanceBotToolsEpoch(home)
     await botToolRelay.revokeHostMcp(bot.id, home)
+    await context.runtime.memoryProviders?.revokeWorkerMemoryBot?.(bot.id, 'bot_project_changed')
     context.runtime.notifyMcpServersChanged()
   } else if (
     params.updates.externalMemory !== undefined ||
     params.updates.nativeMemory !== undefined
   ) {
     advanceBotToolsEpoch(botHomeFolder(bot))
+    await context.runtime.memoryProviders?.revokeWorkerMemoryBot?.(bot.id, 'bot_memory_changed')
     context.runtime.notifyMcpServersChanged()
+  }
+  if (
+    params.updates.permissionMode !== undefined ||
+    params.updates.projectSecretGrants !== undefined ||
+    params.updates.allowedPeerBotIds !== undefined
+  ) {
+    await context.runtime.memoryProviders?.revokeWorkerMemoryBot?.(
+      bot.id,
+      'bot_permissions_changed'
+    )
   }
   if (params.updates.agent !== undefined) {
     void linkBotOwnSkills(botHomeFolder(bot), { agent: bot.agent }).catch(() => {})

@@ -191,6 +191,7 @@ export async function releaseFailedPreHandoverStructuredWorker(args: {
   releaseStructuredWorkerSession(sessionId, runtime)
   const requested = db.requestWorkerTerminalRelease(dispatchId, { structuredSessionClosed: true })
   if (requested.disposition === 'released' || requested.disposition === 'already_released') {
+    await runtime.memoryProviders?.releaseWorkerMemoryDispatch?.(dispatchId, 'worker_released')
     if (!requested.resource) {
       await closeWorkerBoundTerminals(runtime, db, dispatchId)
     }

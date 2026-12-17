@@ -69,6 +69,15 @@ export function completeWorkerTerminalRelease(
         // Bookkeeping for this custody only: a transfer during the proof leaves the new owner's row alone.
         args.db.recordWorkerTerminalRecoveryAttempt(args.resource.id, args.dispatchId)
       }
+      if (
+        !args.keepBound &&
+        (receipt.state === 'released' || receipt.state === 'already_released')
+      ) {
+        await args.runtime.memoryProviders?.releaseWorkerMemoryDispatch(
+          args.dispatchId,
+          'worker_released'
+        )
+      }
       if (receipt.state === 'released' && !args.keepBound) {
         await closeWorkerBoundTerminals(args.runtime, args.db, args.resource.origin_dispatch_id)
       }

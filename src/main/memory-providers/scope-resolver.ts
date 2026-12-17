@@ -1,132 +1,42 @@
-import { createHash } from 'node:crypto'
-import { realpath } from 'node:fs/promises'
 import type { Bot } from '../../shared/bot-types'
 import { createBotLookupIndex } from '../../shared/bots/bot-lookup-index'
-import type { FolderWorkspace } from '../../shared/folder-workspaces/folder-workspace-types'
 import type {
-  MemoryScopeContext,
   MemoryScopePermissions,
   MemorySessionRole
 } from '../../shared/memory-providers/memory-provider-schemas'
-import type { Project } from '../../shared/project/project-types'
-import type { Repo } from '../../shared/repository/repo-types'
 import { folderWorkspaceKey } from '../../shared/workspace/identity/workspace-scope'
-import type { WorktreeMeta } from '../../shared/worktree/meta-types'
-import type { OrchestrationDbConnection } from '../runtime/orchestration/db/orchestration-db'
+import { resolveDispatchBotIdFor } from './memory-provider-bot-identity'
 import {
-  activeBotOwner,
-  defaultResolveGitCommonDir,
-  lookupBotInOrchestrationDb,
+  hasOrchestratedWorkerSession,
   resolveProjectIdentityForScope
 } from './scope-project-identity'
+import {
+  configured,
+  lookupTrustedWorkerBot,
+  MEMORY_ROLE_PERMISSIONS,
+  memoryLineageRoot,
+  resolveProjectKeyForDirectory,
+  type ResolvedBotScope,
+  type ResolvedScopeInput,
+  type ScopeResolverDeps,
+  type ScopeResolverSessionInput,
+  workerDispatchPermissions,
+  workspaceOwnerBot
+} from './memory-scope-resolution'
 
-export const MEMORY_ROLE_PERMISSIONS: Record<MemorySessionRole, MemoryScopePermissions> = {
-  'bot-chat': {
-    botPrivate: 'rw',
-    botProject: 'rw',
-    projectShared: 'rw',
-    sessionScratch: 'rw'
-  },
-  'worker-dispatch': {
-    botPrivate: 'none',
-    botProject: 'ro',
-    projectShared: 'ro',
-    sessionScratch: 'rw'
-  },
-  'look-around': {
-    botPrivate: 'ro',
-    botProject: 'ro',
-    projectShared: 'ro',
-    sessionScratch: 'none'
-  },
-  'tidy-up': {
-    botPrivate: 'rw',
-    botProject: 'rw',
-    projectShared: 'ro',
-    sessionScratch: 'none'
-  }
-}
+export {
+  hashGitCommonDirProjectKey,
+  MEMORY_ROLE_PERMISSIONS,
+  type ResolvedBotScope,
+  type ScopeResolverDeps,
+  type ScopeResolverSessionInput
+} from './memory-scope-resolution'
 
-export type ScopeResolverSessionInput = {
-  sessionId: string
-  lineageRootId?: string
-  workspaceId?: string
-  launchDirectory?: string
-  sessionRole?: MemorySessionRole
-  actorId?: string
-}
-
-type ResolvedScopeInput = ScopeResolverSessionInput & { workspaceId: string }
-
-export type ScopeResolverDeps = {
-  bots: () => readonly Bot[]
-  getRepo?: (repoId: string) => Pick<Repo, 'id' | 'displayName' | 'path'> | undefined
-  getProjects?: () => readonly Pick<Project, 'id' | 'displayName' | 'members' | 'sourceRepoIds'>[]
-  getWorktreeMeta?: (workspaceId: string) => Pick<WorktreeMeta, 'botOwner'> | undefined
-  getFolderWorkspace?: (
-    workspaceId: string
-  ) => Pick<FolderWorkspace, 'id' | 'botOwner' | 'folderPath'> | undefined
-  getSessionRecord?: (sessionId: string) =>
-    | {
-        location: { workspaceId: string }
-        lineageRootId?: string
-        forkedFrom?: { sessionId: string }
-      }
-    | null
-    | undefined
-  getOrchestrationDb?: () => OrchestrationDbConnection | null
-  resolveWorktreePath?: (workspaceId: string) => string | null | undefined
-  resolveGitCommonDir?: (directory: string) => Promise<string | null>
-  resolveRealPath?: (directory: string) => Promise<string>
-  defaultActorId?: () => string | null | undefined
-}
-
-export type ResolvedBotScope = {
-  bot: Bot
-  ctx: MemoryScopeContext
-}
-
-async function safeRealpath(
-  directory: string,
-  resolveRealPath: (dir: string) => Promise<string>
-): Promise<string> {
-  try {
-    return await resolveRealPath(directory)
-  } catch {
-    return directory
-  }
-}
-
-export function hashGitCommonDirProjectKey(canonicalCommonDir: string): string {
-  return createHash('sha256').update(canonicalCommonDir).digest('hex').slice(0, 16)
-}
-
-function configured(bot: Bot): boolean {
-  return Boolean(bot.externalMemory?.on && bot.externalMemory.providerId)
-}
-
-/** All runtime hooks partition a fork by the same root, including nested forks. */
-function memoryLineageRoot(
-  sessionId: string,
-  parent: string | undefined,
-  read: ScopeResolverDeps['getSessionRecord']
-): string {
-  if (!parent) {
-    return sessionId
-  }
-  const seen = new Set([sessionId])
-  let current = parent
-  while (!seen.has(current)) {
-    seen.add(current)
-    const record = read?.(current)
-    const next = record?.lineageRootId ?? record?.forkedFrom?.sessionId
-    if (!next || next === current) {
-      return current
-    }
-    current = next
-  }
-  // Broken ancestry: never loop or merge unrelated sessions.
-  return sessionId
+const NO_PERMISSIONS: MemoryScopePermissions = {
+  botPrivate: 'none',
+  botProject: 'none',
+  projectShared: 'none',
+  sessionScratch: 'none'
 }
 
 export class ScopeResolver {
@@ -145,6 +55,87 @@ export class ScopeResolver {
       return null
     }
     const sessionRecord = this.deps.getSessionRecord?.(input.sessionId)
+    const binding = this.deps.getWorkerMemoryBinding?.(
+      input.sessionId,
+      input.lineageRootId ?? sessionRecord?.lineageRootId
+    )
+    if (binding) {
+      return this.resolveBinding(binding, input, purpose, bots, sessionRecord)
+    }
+    return this.resolveUnbound(input, purpose, bots, sessionRecord)
+  }
+
+  /** Computes canonical projectKey for an explicit directory (used by project KB sync and tests). */
+  async resolveProjectKeyForDirectory(
+    directory: string,
+    fallbackProjectId?: string
+  ): Promise<{ projectKey: string; repoRoot: string }> {
+    return resolveProjectKeyForDirectory(this.deps, directory, fallbackProjectId)
+  }
+
+  private async resolveBinding(
+    binding: NonNullable<ReturnType<NonNullable<ScopeResolverDeps['getWorkerMemoryBinding']>>>,
+    input: ScopeResolverSessionInput,
+    purpose: 'inspect' | 'runtime' | 'recall',
+    bots: readonly Bot[],
+    sessionRecord: ReturnType<NonNullable<ScopeResolverDeps['getSessionRecord']>>
+  ): Promise<ResolvedBotScope | null> {
+    if (!binding.active) {
+      return null
+    }
+    if (resolveDispatchBotIdFor(this.deps, binding.dispatchId) !== binding.botId) {
+      return null
+    }
+    const boundBot = bots.find((candidate) => candidate.id === binding.botId) ?? null
+    if (!boundBot || (purpose !== 'inspect' && !configured(boundBot))) {
+      return null
+    }
+    if (purpose === 'recall' && boundBot.externalMemory?.autoInjectMode === 'manual') {
+      return null
+    }
+    const workspaceId =
+      input.workspaceId ??
+      sessionRecord?.location.workspaceId ??
+      binding.worktreeId ??
+      folderWorkspaceKey(boundBot.folderWorkspaceId)
+    const resolvedInput: ResolvedScopeInput = {
+      ...input,
+      workspaceId,
+      launchDirectory: input.launchDirectory ?? binding.launchDirectory,
+      sessionRole: 'worker-dispatch',
+      lineageRootId:
+        input.lineageRootId ??
+        sessionRecord?.lineageRootId ??
+        memoryLineageRoot(
+          input.sessionId,
+          sessionRecord?.forkedFrom?.sessionId,
+          this.deps.getSessionRecord
+        )
+    }
+    const projectInfo = await this.projectIdentity(boundBot, resolvedInput, false)
+    const permissions = await workerDispatchPermissions(this.deps, boundBot, projectInfo.projectKey)
+    if (!permissions && purpose !== 'inspect') {
+      return null
+    }
+    return {
+      bot: boundBot,
+      bindingInstanceId: binding.instanceId,
+      ctx: this.buildScope(
+        boundBot,
+        resolvedInput,
+        projectInfo,
+        'worker-dispatch',
+        permissions ?? NO_PERMISSIONS
+      )
+    }
+  }
+
+  private async resolveUnbound(
+    input: ScopeResolverSessionInput,
+    purpose: 'inspect' | 'runtime' | 'recall',
+    bots: readonly Bot[],
+    sessionRecord: ReturnType<NonNullable<ScopeResolverDeps['getSessionRecord']>>
+  ): Promise<ResolvedBotScope | null> {
     const workspaceId =
       input.workspaceId ??
       sessionRecord?.location.workspaceId ??
@@ -169,108 +160,88 @@ export class ScopeResolver {
     }
     const lookup = createBotLookupIndex(() => bots)
     const directBot = lookup.byHome(workspaceId)
-    let bot: Bot | null = directBot
-    let sessionRole: MemorySessionRole = resolvedInput.sessionRole ?? 'bot-chat'
-
-    if (!bot) {
-      const workerBot = this.resolveWorkerInitiatingBot(resolvedInput, bots, lookup)
-      if (!workerBot) {
-        return null
-      }
-      bot = workerBot
-      sessionRole = resolvedInput.sessionRole ?? 'worker-dispatch'
+    const trustedWorkerBot = lookupTrustedWorkerBot(this.deps, resolvedInput, bots)
+    const db = this.deps.getOrchestrationDb?.() ?? null
+    if (!trustedWorkerBot && db && hasOrchestratedWorkerSession(db, resolvedInput)) {
+      return null
     }
-
-    // Inspection RPCs also preview unconfigured bots. Runtime hooks must skip project I/O.
+    let bot: Bot | null = trustedWorkerBot
+    let sessionRole: MemorySessionRole = trustedWorkerBot
+      ? 'worker-dispatch'
+      : (resolvedInput.sessionRole ?? 'bot-chat')
+    if (!bot && directBot) {
+      bot = directBot
+      sessionRole = resolvedInput.sessionRole ?? 'bot-chat'
+    }
+    if (!bot) {
+      bot = workspaceOwnerBot(this.deps, resolvedInput, bots)
+      if (bot) {
+        sessionRole = resolvedInput.sessionRole ?? 'worker-dispatch'
+      }
+    }
+    if (!bot) {
+      return null
+    }
     if (purpose !== 'inspect' && !configured(bot)) {
       return null
     }
     if (purpose === 'recall' && bot.externalMemory?.autoInjectMode === 'manual') {
       return null
     }
-
-    const projectInfo = await resolveProjectIdentityForScope(
+    const projectInfo = await this.projectIdentity(
       bot,
       resolvedInput,
-      directBot !== null,
-      {
-        getProjects: this.deps.getProjects,
-        getRepo: this.deps.getRepo,
-        getFolderWorkspace: this.deps.getFolderWorkspace,
-        resolveWorktreePath: this.deps.resolveWorktreePath,
-        resolveProjectKeyForDirectory: (directory, fallbackProjectId) =>
-          this.resolveProjectKeyForDirectory(directory, fallbackProjectId)
-      }
+      directBot !== null && sessionRole === 'bot-chat'
     )
-    const actorId = resolvedInput.actorId?.trim() || this.deps.defaultActorId?.()?.trim() || 'owner'
-    const lineageRootId = resolvedInput.lineageRootId?.trim() || resolvedInput.sessionId
-
-    return {
-      bot,
-      ctx: {
-        botId: bot.id,
-        botName: bot.name,
-        actorId,
-        ...(projectInfo.projectKey ? { projectKey: projectInfo.projectKey } : {}),
-        ...(projectInfo.projectName ? { projectName: projectInfo.projectName } : {}),
-        ...(projectInfo.repoRoot ? { repoRoot: projectInfo.repoRoot } : {}),
-        sessionId: resolvedInput.sessionId,
-        lineageRootId,
-        sessionRole,
-        permissions: { ...MEMORY_ROLE_PERMISSIONS[sessionRole] }
-      }
-    }
-  }
-
-  /** Computes canonical projectKey for an explicit directory (used by project KB sync and tests). */
-  async resolveProjectKeyForDirectory(
-    directory: string,
-    fallbackProjectId?: string
-  ): Promise<{ projectKey: string; repoRoot: string }> {
-    const resolveGit = this.deps.resolveGitCommonDir ?? defaultResolveGitCommonDir
-    const resolveReal = this.deps.resolveRealPath ?? ((dir: string) => realpath(dir))
-    const realDir = await safeRealpath(directory, resolveReal)
-    const commonDir = await resolveGit(realDir)
-    if (commonDir) {
-      const canonicalCommonDir = await safeRealpath(commonDir, resolveReal)
-      return {
-        projectKey: hashGitCommonDirProjectKey(canonicalCommonDir),
-        repoRoot: realDir
-      }
-    }
-    return {
-      projectKey: fallbackProjectId ?? realDir,
-      repoRoot: realDir
-    }
-  }
-
-  private resolveWorkerInitiatingBot(
-    input: ResolvedScopeInput,
-    bots: readonly Bot[],
-    lookup: ReturnType<typeof createBotLookupIndex>
-  ): Bot | null {
-    const db = this.deps.getOrchestrationDb?.() ?? null
-    if (db) {
-      const botFromDb = lookupBotInOrchestrationDb(
-        db,
-        input,
-        bots,
-        lookup,
-        this.deps.getSessionRecord
+    let permissions = { ...MEMORY_ROLE_PERMISSIONS[sessionRole] }
+    if (sessionRole === 'worker-dispatch') {
+      const workerPermissions = await workerDispatchPermissions(
+        this.deps,
+        bot,
+        projectInfo.projectKey
       )
-      if (botFromDb) {
-        return botFromDb
+      if (!workerPermissions) {
+        if (purpose !== 'inspect') {
+          return null
+        }
+        permissions = { ...NO_PERMISSIONS }
+      } else {
+        permissions = workerPermissions
       }
     }
-    const metaOwner = this.deps.getWorktreeMeta?.(input.workspaceId)?.botOwner
-    const folderOwner = this.deps.getFolderWorkspace?.(input.workspaceId)?.botOwner
-    const owner = activeBotOwner(metaOwner) ?? activeBotOwner(folderOwner)
-    if (owner) {
-      const matched = bots.find((candidate) => candidate.id === owner.botId)
-      if (matched) {
-        return matched
-      }
+    return { bot, ctx: this.buildScope(bot, resolvedInput, projectInfo, sessionRole, permissions) }
+  }
+
+  private async projectIdentity(bot: Bot, input: ResolvedScopeInput, isBotHome: boolean) {
+    return resolveProjectIdentityForScope(bot, input, isBotHome, {
+      getProjects: this.deps.getProjects,
+      getRepo: this.deps.getRepo,
+      getFolderWorkspace: this.deps.getFolderWorkspace,
+      resolveWorktreePath: this.deps.resolveWorktreePath,
+      resolveProjectKeyForDirectory: (directory) => this.resolveProjectKeyForDirectory(directory)
+    })
+  }
+
+  private buildScope(
+    bot: Bot,
+    input: ResolvedScopeInput,
+    projectInfo: { projectKey?: string; projectName?: string; repoRoot?: string },
+    sessionRole: MemorySessionRole,
+    permissions: MemoryScopePermissions
+  ): ResolvedBotScope['ctx'] {
+    const actorId = input.actorId?.trim() || this.deps.defaultActorId?.()?.trim() || 'owner'
+    const lineageRootId = input.lineageRootId?.trim() || input.sessionId
+    return {
+      botId: bot.id,
+      botName: bot.name,
+      actorId,
+      ...(projectInfo.projectKey ? { projectKey: projectInfo.projectKey } : {}),
+      ...(projectInfo.projectName ? { projectName: projectInfo.projectName } : {}),
+      ...(projectInfo.repoRoot ? { repoRoot: projectInfo.repoRoot } : {}),
+      sessionId: input.sessionId,
+      lineageRootId,
+      sessionRole,
+      permissions: { ...permissions }
     }
-    return null
   }
 }

@@ -929,6 +929,68 @@ stay intact, and bot authorization is not changed. External memory recall/retent
 use each bot's own provider bank; provider failures never fall back to native writes. Migration
 remains explicit and optional.
 
+### Structured worker memory binding
+
+Orca-dispatched structured Codex and DSH workers receive their bot identity only from trusted host
+dispatch records, never from the working directory, client-supplied headers or session ids implied
+by a tool call. A structured worker session is bound to the dispatch that created it and to the bot
+owning the dispatch creator's chat session; only active `pending`/`dispatched` records whose creator
+is a valid bot chat resolve a bot. Ended or failed dispatches, dispatch creators that are workers,
+coordinator rows, prior dispatch rows and same-home or same-directory fallbacks never grant memory
+identity to an unbound worker. Reused or redispatched workers are rebound to the latest dispatch,
+and superseded bindings stop authorizing memory tools; each binding and grant is tied to its
+dispatch instance.
+
+Worker memory tools are host-managed MCP servers issued by the relay at
+`/memory-mcp/<provider>/mcp` with a per-session bearer grant bound to the bot and resolved scope.
+The grant is valid only while the bot has external memory enabled for the active provider, the
+provider is installed and enabled, and the resolved scope still matches the live configuration,
+provider endpoint and authorization. Worker scopes never gain shared knowledge-base administration
+rights: for a worker bound to the bot's own project, permissions are `botPrivate: rw`,
+`botProject: rw`, `projectShared: ro` and `sessionScratch: rw`; a worker linked only through
+`externalMemory.linkedProjectKeys` gets `botPrivate: none`, `botProject: none`,
+`projectShared: ro` and `sessionScratch: rw`; a worker without a project binding gets
+`botPrivate: rw`, `sessionScratch: rw`; unrelated projects are denied. Session scratch remains
+isolated per worker session.
+
+The relay ignores any client-supplied `x-orca-memory-*` identity or scope headers and derives them
+from the live grant. For HTTP upstreams it accepts JSON-RPC MCP requests (single or array),
+allows read/list/initialize-style protocol methods and authorizes `tools/call` requests before
+contacting the provider. When the session MCP configuration declares `toolOperations`, it is the
+complete allowlist for `tools/call` (`{ name, access: 'read' | 'write', scope?: 'botPrivate' |
+'botProject' | 'projectShared' | 'sessionScratch' }`), including an empty list that allows no
+tools; changing that table invalidates existing grants. When `toolOperations` is omitted, only the
+basic `recall` (read) and `write` (write) operations are permitted—management and unknown tool
+names are refused, never inferred. Arguments must not try to override bot, bank, project,
+knowledge-base, session, owner, workspace or permission identity at any nesting depth; excessively
+deep argument trees are refused too. Unknown or disallowed operations and operations outside the
+resolved scope are refused with 403 without an upstream call. Worker sessions reject stdio session
+MCP configuration; bot chat sessions keep their existing stdio support.
+
+Session lifecycle hooks are forwarded once per active structured session. Ending a session,
+redispatching or releasing/stopping/abandoning a worker, or changing a bot's project, credentials,
+memory configuration or permissions, deletes a bot, disables a provider or changes provider
+configuration—including `toolOperations`—revokes affected active worker grants and aborts matching
+in-flight memory calls immediately, before awaiting the provider's end hook; old tokens fail with
+401 or 404 `This tool’s session ended. Start a new one.`. A paused or late end-hook completion
+never revokes a newer dispatch grant. Closed or superseded grants never fall back to another bot
+or native memory. Whether automatic recall or retention runs is decided by the plugin's
+`capabilities.autoInject` / `autoRetain`, its implemented hooks and the bot's `autoInjectMode`
+(`manual` disables both automatic before-turn recall and after-turn retention); active recall/write
+tools remain available when automatic behavior is off, and Orca does not schedule memory reads or
+writes at fixed points in a task. This release covers structured Codex/DSH workers only; terminal
+worker memory channels and shared knowledge-base management tools are out of scope.
+
+Related host files: `src/main/memory-providers/worker-memory-bindings.ts`,
+`src/main/memory-providers/worker-memory-host.ts`,
+`src/main/memory-providers/worker-memory-tools.ts`,
+`src/main/memory-providers/memory-provider-bot-identity.ts`,
+`src/main/memory-providers/memory-provider-service.ts`,
+`src/main/memory-providers/memory-session-mcp-tools.ts`,
+`src/main/memory-providers/memory-runtime-coordinator.ts`,
+`src/main/bots/tool-relay/bot-tool-relay-memory.ts` and
+`src/main/bots/tool-relay/bot-tool-relay-memory-authorize.ts`.
+
 ## Stability
 
 Plugins are in Alpha: the manifest v2 format and catalog format are stable contracts; items

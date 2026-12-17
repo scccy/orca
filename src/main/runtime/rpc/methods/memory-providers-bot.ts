@@ -39,6 +39,7 @@ export const MEMORY_PROVIDER_BOT_METHODS = [
         scope: 'single-bot',
         callerAuth
       })
+      await service.revokeWorkerMemoryBot(bot.id, 'bot_provisioned')
       return {
         botId: bot.id,
         providerId,
@@ -68,6 +69,7 @@ export const MEMORY_PROVIDER_BOT_METHODS = [
       const entry = requireProviderEntry(service, providerId)
       await service.credentialStore.setBotSecrets(bot.id, providerId, params.secrets)
       advanceBotToolsEpoch(botHomeFolder(bot))
+      await service.revokeWorkerMemoryBot(bot.id, 'bot_credentials_changed')
       const secretKeys = entry.provider.descriptor.botConfigSchema
         .filter((field) => field.secret)
         .map((field) => field.key)

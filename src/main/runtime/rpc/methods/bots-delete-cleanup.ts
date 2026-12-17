@@ -140,6 +140,7 @@ export async function deleteBotHandler(
     refuseUnsavedFolderDrafts(runtime.requireStore(), bot.folderWorkspaceId)
     await composioBotsOf(runtime).willDelete(bot.id)
     await forgetDeletedBotTools(runtime, bot)
+    await runtime.memoryProviders?.revokeWorkerMemoryBot?.(bot.id, 'bot_deleted')
   }
   const deleted = await runtime.bots.delete(params)
   if (bot) {

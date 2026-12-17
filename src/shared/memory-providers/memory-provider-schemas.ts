@@ -268,6 +268,15 @@ export const MemoryAfterTurnInputSchema = lazyZodSchema(() =>
 )
 export type MemoryAfterTurnInput = z.infer<typeof MemoryAfterTurnInputSchema>
 
+export const MemoryMcpToolOperationSchema = lazyZodSchema(() =>
+  z.object({
+    name: z.string().min(1),
+    access: z.enum(['read', 'write']),
+    scope: z.enum(['botPrivate', 'botProject', 'projectShared', 'sessionScratch']).optional()
+  })
+)
+export type MemoryMcpToolOperation = z.infer<typeof MemoryMcpToolOperationSchema>
+
 export const MemorySessionMcpConfigSchema = lazyZodSchema(() =>
   z.object({
     name: z.string().min(1).optional(),
@@ -276,7 +285,8 @@ export const MemorySessionMcpConfigSchema = lazyZodSchema(() =>
     headers: z.record(z.string(), z.string()).optional(),
     command: z.string().min(1).optional(),
     args: z.array(z.string()).optional(),
-    env: z.record(z.string(), z.string()).optional()
+    env: z.record(z.string(), z.string()).optional(),
+    toolOperations: z.array(MemoryMcpToolOperationSchema).optional()
   })
 )
 export type MemorySessionMcpConfig = z.infer<typeof MemorySessionMcpConfigSchema>

@@ -220,11 +220,25 @@ export function botStructuredSessionWiring(
       } else {
         launchedBotIds.delete(record.sessionId)
       }
-      return mergeSessionMemoryTools(deps.memoryCoordinator, record, launchDirectory, tools, {
-        relays,
-        spawnToken,
-        sessionRole: sessionRoleOf(record.sessionId)
-      })
+      const memoryTools = await mergeSessionMemoryTools(
+        deps.memoryCoordinator,
+        record,
+        launchDirectory,
+        tools,
+        {
+          relays,
+          spawnToken,
+          sessionRole: sessionRoleOf(record.sessionId)
+        }
+      )
+      if (deps.memoryCoordinator && !sessionRoleOf(record.sessionId)) {
+        await deps.memoryCoordinator.notifySessionLifecycle('start', {
+          sessionId: record.sessionId,
+          workspaceId: record.location.workspaceId,
+          launchDirectory
+        })
+      }
+      return memoryTools
     },
     launchTools: {
       changed: async (id) => {
