@@ -2,16 +2,11 @@ import { withTimeout } from '../../../../shared/concurrency/promise-timeout-fall
 import {
   classifyMemoryProviderStatus,
   redactMemoryProviderSecrets,
-  type MemoryProviderDiagnosisClass,
-  type MemoryProviderRedactionOptions
+  type MemoryProviderDiagnosisClass
 } from '../../../../shared/memory-providers/memory-provider-diagnostics'
-import type {
-  MemoryProviderProvisionAuthorization,
-  MemoryProviderResolvedAuth
-} from '../../../../shared/memory-providers/memory-provider-interface'
+import type { MemoryProviderProvisionAuthorization } from '../../../../shared/memory-providers/memory-provider-interface'
 import {
   stripSecretConfigFields,
-  type MemoryProviderConfigField,
   type MemoryProviderConfigValue
 } from '../../../../shared/memory-providers/memory-provider-schemas'
 import type { Bot } from '../../../../shared/bot-types'
@@ -20,13 +15,23 @@ import { advanceBotToolsEpoch } from '../../../bots/bot-tools-revision'
 import type { RegisteredMemoryProviderEntry } from '../../../memory-providers/memory-provider-registry'
 import type { MemoryProviderService } from '../../../memory-providers/memory-provider-service'
 import { InvalidArgumentError, type RpcContext } from '../core'
+import {
+  assertBotBindingAllowed,
+  assertUniquePerBotConfig,
+  bindAuthorizedBot,
+  buildMemoryProviderRedactionOptions,
+  sameExternalMemory,
+  validateBotBinding,
+  type AppliedBotExternalMemory,
+  type MemoryProviderCallerAuth,
+  type MemoryProviderProvisionScope
+} from './memory-providers-provisioning-binding'
 
-export type MemoryProviderProvisionScope = 'single-bot' | 'authorized-bot-batch'
-
-export type MemoryProviderCallerAuth = {
-  caller: 'host-owner' | 'delegated-bot'
-  callerBotId?: string
-}
+export { buildMemoryProviderRedactionOptions } from './memory-providers-provisioning-binding'
+export type {
+  MemoryProviderCallerAuth,
+  MemoryProviderProvisionScope
+} from './memory-providers-provisioning-binding'
 
 export type ProvisionBotOutcome = {
   status: 'provisioned' | 'already_initialized'
@@ -80,34 +85,6 @@ function normalizeBotConfig(
   return config
 }
 
-export function buildMemoryProviderRedactionOptions(
-  entry: RegisteredMemoryProviderEntry,
-  auth: Pick<MemoryProviderResolvedAuth, 'adminSecrets' | 'botSecrets'>,
-  extraSecretValues: readonly (string | null | undefined)[] = []
-): MemoryProviderRedactionOptions {
-  const { adminConfigSchema, botConfigSchema } = entry.provider.descriptor
-  const secretKeys = [...adminConfigSchema, ...botConfigSchema]
-    .filter((field) => field.secret)
-    .map((field) => field.key)
-  const secretValues: string[] = []
-  for (const record of [auth.adminSecrets, auth.botSecrets]) {
-    for (const value of Object.values(record ?? {})) {
-      if (typeof value === 'string') {
-        secretValues.push(value)
-      }
-    }
-  }
-  for (const value of extraSecretValues) {
-    if (typeof value === 'string') {
-      secretValues.push(value)
-    }
-  }
-  return {
-    secretKeys,
-    secretValues
-  }
-}
-
 export function classifyProvisionFailureMessage(message: string): MemoryProviderDiagnosisClass {
   if (/does not support automatic bot key provisioning/i.test(message)) {
     return 'missing_capability'
@@ -126,35 +103,6 @@ export function classifyProvisionFailureMessage(message: string): MemoryProvider
   return classification
 }
 
-function assertUniquePerBotConfig(input: {
-  allBots: readonly Bot[]
-  providerId: string
-  botId: string
-  schema: readonly MemoryProviderConfigField[]
-  safeConfig: Record<string, MemoryProviderConfigValue>
-}): void {
-  const uniqueFields = input.schema.filter((field) => field.uniquePerBot)
-  for (const field of uniqueFields) {
-    const value = input.safeConfig[field.key]
-    if (value === undefined) {
-      continue
-    }
-    for (const other of input.allBots) {
-      if (other.id === input.botId) {
-        continue
-      }
-      if (other.externalMemory?.providerId !== input.providerId) {
-        continue
-      }
-      if (other.externalMemory.botConfig?.[field.key] === value) {
-        throw new InvalidArgumentError(
-          `Memory provider "${input.providerId}" returned a "${field.key}" value already bound to another bot`
-        )
-      }
-    }
-  }
-}
-
 export async function provisionBotForProvider(input: {
   context: RpcContext
   service: MemoryProviderService
@@ -164,11 +112,10 @@ export async function provisionBotForProvider(input: {
   skipIfInitialized: boolean
   scope: MemoryProviderProvisionScope
   callerAuth: MemoryProviderCallerAuth
-  allBots: readonly Bot[]
   bindAuthorized?: boolean
   selection?: MemoryProviderProvisionAuthorization['selection']
 }): Promise<ProvisionBotOutcome> {
-  const { context, service, entry, providerId, bot, scope, callerAuth, allBots } = input
+  const { context, service, entry, providerId, bot, scope, callerAuth } = input
   const descriptor = entry.provider.descriptor
   if (!descriptor.capabilities.autoProvisionBotKey || !entry.provider.provisionBotKey) {
     throw new InvalidArgumentError(
@@ -177,9 +124,9 @@ export async function provisionBotForProvider(input: {
   }
   const existingSecrets = await service.credentialStore.getBotSecretsInternal(bot.id, providerId)
   if (input.skipIfInitialized && Object.keys(existingSecrets).length > 0) {
-    if (input.bindAuthorized) {
-      await bindAuthorizedBot(context, bot.id, providerId)
-    }
+    await (input.bindAuthorized
+      ? bindAuthorizedBot(context, bot.id, providerId)
+      : validateBotBinding(context, bot.id, providerId, scope, input.bindAuthorized))
     return { status: 'already_initialized', configuredKeys: Object.keys(existingSecrets) }
   }
   const auth = await service.registry.resolveAuthFor(providerId, bot.id)
@@ -238,58 +185,64 @@ export async function provisionBotForProvider(input: {
       `Memory provider "${providerId}" returned no bot secrets or configuration for "${bot.id}"`
     )
   }
-  assertUniquePerBotConfig({
-    allBots,
-    providerId,
-    botId: bot.id,
-    schema: descriptor.botConfigSchema,
-    safeConfig
-  })
-  if (Object.keys(safeConfig).length > 0 || input.bindAuthorized) {
-    await context.runtime.bots.update(bot.id, (current) => ({
-      externalMemory: {
-        on: input.bindAuthorized ? true : (current.externalMemory?.on ?? false),
-        providerId,
-        ...(current.externalMemory?.autoInjectMode
-          ? { autoInjectMode: current.externalMemory.autoInjectMode }
-          : {}),
-        ...(current.externalMemory?.linkedProjectKeys
-          ? { linkedProjectKeys: current.externalMemory.linkedProjectKeys }
-          : {}),
-        botConfig: {
-          ...current.externalMemory?.botConfig,
-          ...safeConfig
-        }
+  const applied: { binding?: AppliedBotExternalMemory } = {}
+  await context.runtime.bots.update(bot.id, (current) => {
+    assertBotBindingAllowed({
+      current,
+      providerId,
+      scope,
+      bindAuthorized: input.bindAuthorized
+    })
+    assertUniquePerBotConfig({
+      allBots: context.runtime.bots.list(),
+      providerId,
+      botId: bot.id,
+      schema: descriptor.botConfigSchema,
+      safeConfig
+    })
+    if (Object.keys(safeConfig).length === 0 && !input.bindAuthorized) {
+      return null
+    }
+    const appliedMemory: NonNullable<Bot['externalMemory']> = {
+      on: input.bindAuthorized ? true : (current.externalMemory?.on ?? false),
+      providerId,
+      ...(current.externalMemory?.autoInjectMode
+        ? { autoInjectMode: current.externalMemory.autoInjectMode }
+        : {}),
+      ...(current.externalMemory?.linkedProjectKeys
+        ? { linkedProjectKeys: current.externalMemory.linkedProjectKeys }
+        : {}),
+      botConfig: {
+        ...current.externalMemory?.botConfig,
+        ...safeConfig
       }
-    }))
-  }
+    }
+    applied.binding = { previous: current.externalMemory ?? null, applied: appliedMemory }
+    return { externalMemory: appliedMemory }
+  })
   if (Object.keys(botSecrets).length > 0) {
-    await service.credentialStore.setBotSecrets(bot.id, providerId, botSecrets)
+    try {
+      await service.credentialStore.setBotSecrets(bot.id, providerId, botSecrets)
+    } catch (error) {
+      if (applied.binding) {
+        const { previous, applied: appliedMemory } = applied.binding
+        await context.runtime.bots.update(bot.id, (current) =>
+          sameExternalMemory(current.externalMemory, appliedMemory)
+            ? { externalMemory: previous }
+            : null
+        )
+      }
+      throw new Error(
+        redactMemoryProviderSecrets(
+          error instanceof Error ? error.message : String(error),
+          buildMemoryProviderRedactionOptions(entry, auth, [
+            ...Object.values(existingSecrets),
+            ...Object.values(botSecrets)
+          ])
+        )
+      )
+    }
   }
   advanceBotToolsEpoch(botHomeFolder(bot))
   return { status: 'provisioned', configuredKeys: Object.keys(botSecrets) }
-}
-
-async function bindAuthorizedBot(
-  context: RpcContext,
-  botId: string,
-  providerId: string
-): Promise<void> {
-  const current = context.runtime.bots.list().find((entry) => entry.id === botId)
-  if (current?.externalMemory?.on === true && current.externalMemory.providerId === providerId) {
-    return
-  }
-  await context.runtime.bots.update(botId, (bot) => ({
-    externalMemory: {
-      on: true,
-      providerId,
-      ...(bot.externalMemory?.autoInjectMode
-        ? { autoInjectMode: bot.externalMemory.autoInjectMode }
-        : {}),
-      ...(bot.externalMemory?.linkedProjectKeys
-        ? { linkedProjectKeys: bot.externalMemory.linkedProjectKeys }
-        : {}),
-      ...(bot.externalMemory?.botConfig ? { botConfig: bot.externalMemory.botConfig } : {})
-    }
-  }))
 }

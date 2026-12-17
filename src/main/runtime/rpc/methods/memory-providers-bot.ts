@@ -37,8 +37,7 @@ export const MEMORY_PROVIDER_BOT_METHODS = [
         bot,
         skipIfInitialized: false,
         scope: 'single-bot',
-        callerAuth,
-        allBots: context.runtime.bots.list()
+        callerAuth
       })
       return {
         botId: bot.id,

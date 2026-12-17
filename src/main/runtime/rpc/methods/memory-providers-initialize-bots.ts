@@ -97,7 +97,6 @@ export async function initializeAuthorizedBots(
         skipIfInitialized: !params.rotate,
         scope: 'authorized-bot-batch',
         callerAuth: { caller: 'host-owner' },
-        allBots,
         bindAuthorized: authorization === 'explicitly_selected',
         selection: authorization
       })
