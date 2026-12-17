@@ -10,6 +10,7 @@ export const BOT_OPEN_SETTINGS_PLACES = [
   'tidy-up',
   'soul',
   'memory',
+  'external-memory',
   'memory-history',
   'connectors',
   'who-can-ask',

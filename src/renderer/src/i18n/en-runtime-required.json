@@ -3831,6 +3831,14 @@
         "problems_one": "1 item needs you before you delete the app.",
         "problems_other": "{{count}} items need you before you delete the app."
       }
+    },
+    "memory": {
+      "kbDocCount_one": "{{count}} doc",
+      "kbDocCount_other": "{{count}} docs",
+      "kbLinkedBots_one": "{{count}} linked bot",
+      "kbLinkedBots_other": "{{count}} linked bots",
+      "recallHitCount_one": "{{count}} hit",
+      "recallHitCount_other": "{{count}} hits"
     }
   },
   "sidebar": {

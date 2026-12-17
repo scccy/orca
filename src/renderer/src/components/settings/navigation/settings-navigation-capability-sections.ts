@@ -6,6 +6,7 @@ import { getGeneralPaneSearchEntries } from '@/components/settings/general/gener
 import { getIntegrationsPaneSearchEntries } from '@/components/settings/integrations/integrations-search'
 import { getLinearAgentSkillPaneSearchEntries } from '@/components/settings/skills/linear/linear-agent-skill-search'
 import { getMcpServersPaneSearchEntries } from '@/components/settings/mcp-servers/mcp-servers-search'
+import { getMemoryPaneSearchEntries } from '@/components/settings/memory/memory-search'
 import { getMobileSettingsPaneSearchEntries } from '@/components/settings/mobile/mobile-settings-search'
 import { getOrcaAccountSettingsSearchEntries } from '@/components/settings/accounts/orca/orca-account-settings-search'
 import { GeneralHomeIcon } from '@/components/settings/page/general-home-icon'
@@ -19,6 +20,7 @@ import type { SettingsNavSection } from '@/components/settings/navigation/settin
 import {
   Blocks,
   Bot,
+  Brain,
   BrushCleaning,
   CircleUserRound,
   Mic,
@@ -86,6 +88,17 @@ export function buildCapabilitySettingsSections(
       ),
       icon: UserCog,
       searchEntries: getAccountsPaneSearchEntries({ includeZcodeCliSetup: showZcodeCliSetup }),
+      group: 'capabilities'
+    },
+    {
+      id: 'memory',
+      title: t('settings.memory.title', 'Memory'),
+      description: t(
+        'settings.memory.description',
+        'Manage external memory plugins, shared project knowledge bases, and per-bot memory settings.'
+      ),
+      icon: Brain,
+      searchEntries: getMemoryPaneSearchEntries(t),
       group: 'capabilities'
     },
     {

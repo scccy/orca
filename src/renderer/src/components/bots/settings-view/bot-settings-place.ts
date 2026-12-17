@@ -11,6 +11,7 @@ export type BotSettingsPage =
   | 'tidy-up'
   | 'soul'
   | 'memory'
+  | 'external-memory'
   | 'connectors'
   | 'who-can-ask'
   | 'tools'
@@ -66,6 +67,8 @@ export function botSettingsPageTitle(page: BotSettingsPage): string {
       return translate('settings.bots.soul', 'Soul')
     case 'memory':
       return translate('settings.bots.memory', 'Memory')
+    case 'external-memory':
+      return translate('settings.bots.externalMemory.title', 'External memory')
     case 'connectors':
       return translate('settings.bots.connectors', 'Connectors')
     case 'who-can-ask':

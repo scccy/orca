@@ -12,6 +12,7 @@ import {
   searchSessionService,
   sessionSearchServiceStatus
 } from '../../../../ai-vault-search/session-search-service-registry'
+import { assertBotSessionSearchAllowed } from '../../../../bots/bot-session-search-policy'
 import { defineMethod } from '../../core'
 import { AI_VAULT_CHAT_ROWS_CLIENT_CAPABILITY } from '../../../../../shared/ai-vault/contracts/ai-vault-runtime-capabilities'
 import { conditionalAiVaultListResult } from '../../../../ai-vault/listing/session-list-fingerprint'
@@ -57,9 +58,11 @@ export const AI_VAULT_METHODS = [
     share: 'not-shared',
     params: AiVaultSearchRequestSchema,
     handler: async (params, context) => {
+      const { callerSessionId, ...query } = params
+      assertBotSessionSearchAllowed(context.runtime, callerSessionId, context.pairedDeviceId)
       const transport = sessionSearchTransportForClient(context.clientKind)
       const search = (chatNamed?: AiVaultSearchNamedSession[]) =>
-        searchSessionService(params, transport, undefined, { redact: false, chatNamed })
+        searchSessionService(query, transport, undefined, { redact: false, chatNamed })
       // Suppress unowned journal hits before transport redaction strips source.filePath.
       return supportsStructuredAgentSessions(context)
         ? searchWithStructuredOwners(search, {

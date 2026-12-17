@@ -20,6 +20,10 @@ import { botsRootFolder, localBotHomeFilesystem } from '../bots/bot-home'
 import { journaledItemsNotice } from '../bots/bot-memory-journal-runtime'
 import { botMemoryEditorSave } from '../bots/bot-memory-editor-save'
 import { hostSalvageStore } from '../bots/bot-memory-salvage-store'
+import {
+  computeNextProjectBoundBotMcpScopes,
+  createBotItemDispatchHolds
+} from '../bots/runtime-bot-forget'
 import type { BotSharePicksStore } from '../bots/sharing/bot-share-picks-store'
 import type { BotShareDownloadPolicy } from '../bots/sharing/bot-share-receive'
 import type { BotShareService } from '../bots/sharing/bot-share-service'
@@ -42,10 +46,10 @@ import { botItemOfReport } from '../bots/bot-item-report-fact'
 import { botItemOwnerOfMail } from '../bots/bot-item-owner-admission'
 import { UnsettledBotSessions } from '../bots/bot-unsettled-sessions'
 import {
-  diffProjectBoundBotMcpScopes,
   snapshotProjectBoundBotMcpScopes,
   type ProjectBoundBotMcpScopesSnapshot
 } from '../bots/bot-project-session-context'
+import { createRuntimeMemoryProviderService } from '../memory-providers/runtime-memory-providers'
 
 export abstract class OrcaRuntimeWithBots extends OrcaRuntimeWithBotTeamShare {
   /** Set at construction (orcad: as its account installs); a profile switch publishes another
@@ -121,10 +125,7 @@ export abstract class OrcaRuntimeWithBots extends OrcaRuntimeWithBotTeamShare {
     botsRoot: () => botsRootFolder(),
     slackIconsRoot: () => join(getProfileUserDataPath(), 'bot-slack-icons'),
     filesystem: localBotHomeFilesystem,
-    accountUserId: () =>
-      this.servedOrcaProfileId
-        ? profileAccountUserId(this.servedOrcaProfileId, getProfileUserDataPath())
-        : null,
+    accountUserId: () => this.accountUserId(),
     forgetBot: async (botId) => {
       const pendingPicks = this.botSharePicks()
       void pendingPicks.then((picks) => picks.forget(botId)).catch(() => undefined)
@@ -252,25 +253,7 @@ export abstract class OrcaRuntimeWithBots extends OrcaRuntimeWithBotTeamShare {
 
   protected override structuredMailItemOwner = botItemOwnerOfMail(() => this.bots.list())
 
-  protected readonly botItemDispatchHolds = {
-    writeRevision: () => this.botItems.itemWrites.value,
-    readHeldDispatches: async (dispatchIds: readonly string[]) => {
-      try {
-        const store = await this.botItems.existingStore(false)
-        if (!store) {
-          return new Set<string>()
-        }
-        const holds = await store.activeCleanupHolds({
-          dispatches: dispatchIds,
-          prs: [],
-          automations: []
-        })
-        return holds.verified ? new Set(holds.dispatches) : ('unverified' as const)
-      } catch {
-        return 'unverified' as const
-      }
-    }
-  }
+  protected readonly botItemDispatchHolds = createBotItemDispatchHolds(() => this.botItems)
 
   abstract deleteAutomation(id: string): Promise<{ removed: boolean; id: string }>
   abstract updateAutomations(entries: BotAutomationSync['entries']): BotAutomationSync['results']
@@ -319,10 +302,10 @@ export abstract class OrcaRuntimeWithBots extends OrcaRuntimeWithBotTeamShare {
       this.lastProjectBoundBotMcpScopes = null
       return
     }
-    const next = snapshotProjectBoundBotMcpScopes(this.bots.list(), this.store ?? undefined)
-    const { changedBotIds, homeKeysChanged } = diffProjectBoundBotMcpScopes(
+    const { next, changedBotIds, homeKeysChanged } = computeNextProjectBoundBotMcpScopes(
       this.lastProjectBoundBotMcpScopes,
-      next
+      this.bots.list(),
+      this.store ?? undefined
     )
     this.lastProjectBoundBotMcpScopes = next
     if (homeKeysChanged) {
@@ -380,5 +363,24 @@ export abstract class OrcaRuntimeWithBots extends OrcaRuntimeWithBotTeamShare {
     } else {
       this.botChangeNotices.changed({ kinds: ['workers'] })
     }
+  }
+
+  private memoryService: ReturnType<typeof createRuntimeMemoryProviderService> | null = null
+
+  private readonly accountUserId = () =>
+    profileAccountUserId(this.servedOrcaProfileId, getProfileUserDataPath())
+
+  /** External memory SPI registry, scope resolver, keychain credential vault, and runtime coordinator. */
+  get memoryProviders(): ReturnType<typeof createRuntimeMemoryProviderService> {
+    return (this.memoryService ??= createRuntimeMemoryProviderService({
+      userDataPath: getProfileUserDataPath(),
+      host: {
+        bots: this.bots,
+        getStore: () => this.store,
+        getExistingOrchestrationDb: () => this.getExistingOrchestrationDb()
+      },
+      botsRoot: () => botsRootFolder(),
+      defaultActorId: () => this.accountUserId()
+    }))
   }
 }

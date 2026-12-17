@@ -22,6 +22,8 @@ export type PluginWorkerSpawnSpec = {
   allowProposed?: true
   /** Not reaped when idle: Orca waits on it (hooks), so a cold start must not be on that path. */
   keepWarm?: true
+  /** Optional per-worker idle reap override in ms (0 keeps warm). */
+  idleReapMs?: number
 }
 
 /** A requested worker and the checks every spawn of it, including crash restarts, must pass. */

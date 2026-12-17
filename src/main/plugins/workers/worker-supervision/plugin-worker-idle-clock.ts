@@ -1,7 +1,7 @@
 import { PLUGIN_WORKER_REAP_INTERVAL_MS } from '../../../../shared/plugins/workers/plugin-host-protocol'
 
 type ReapableWorker = {
-  spec: { keepWarm?: true }
+  spec: { keepWarm?: true; idleReapMs?: number }
   handle: { inFlightCount(): number; lastActivityAt(): number }
 }
 
@@ -28,11 +28,14 @@ export class PluginWorkerIdleClock {
       this.windowStartAt = now
     }
     this.lastSweepAt = now
-    return [...workers].filter(
-      ([, worker]) =>
+    return [...workers].filter(([, worker]) => {
+      const effectiveReapMs = worker.spec.idleReapMs ?? this.idleReapMs
+      return (
         !worker.spec.keepWarm &&
+        effectiveReapMs > 0 &&
         worker.handle.inFlightCount() === 0 &&
-        now - Math.max(worker.handle.lastActivityAt(), this.windowStartAt) > this.idleReapMs
-    )
+        now - Math.max(worker.handle.lastActivityAt(), this.windowStartAt) > effectiveReapMs
+      )
+    })
   }
 }
