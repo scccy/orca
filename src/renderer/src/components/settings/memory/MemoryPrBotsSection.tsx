@@ -26,6 +26,19 @@ type MemoryPrBotsSectionProps = {
   target: RuntimeClientTarget
 }
 
+async function grantPrBotProject(
+  target: RuntimeClientTarget,
+  botId: string,
+  projectKey: string
+): Promise<{ ok: true } | { ok: false; error: unknown }> {
+  try {
+    await grantMemoryPrBotProject(target, { botId, projectKey })
+    return { ok: true }
+  } catch (error) {
+    return { ok: false, error }
+  }
+}
+
 export function MemoryPrBotsSection({ target }: MemoryPrBotsSectionProps): React.JSX.Element {
   const t = useTranslate()
   const hostId = getRuntimeTargetHostId(target)
@@ -73,16 +86,15 @@ export function MemoryPrBotsSection({ target }: MemoryPrBotsSectionProps): React
       return
     }
     setSaving(true)
-    try {
-      await grantMemoryPrBotProject(target, { botId, projectKey: projectKey.trim() })
+    const result = await grantPrBotProject(target, botId, projectKey.trim())
+    if (result.ok) {
       setProjectKey('')
       toast.success(t('settings.memory.prBotGrantedToast', 'PRBot project authorization saved.'))
       refresh()
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err))
-    } finally {
-      setSaving(false)
+    } else {
+      toast.error(result.error instanceof Error ? result.error.message : String(result.error))
     }
+    setSaving(false)
   }
 
   const revoke = async (project: MemoryProviderPrBotProject): Promise<void> => {

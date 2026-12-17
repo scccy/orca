@@ -13,7 +13,7 @@ import {
   documentFromRpc,
   resetPrBotTestStore
 } from './memory-providers-prbots-kb-fixtures'
-import { setupHarness } from './memory-providers-prbots-kb-harness'
+import { setupHarness } from './memory-providers-prbots-kb-harness.test-fixture'
 
 beforeEach(() => {
   resetPrBotTestStore()
