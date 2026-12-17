@@ -773,6 +773,7 @@ import {
 import {
   MemoryProvidersDescribeBotScopesParams,
   MemoryProvidersDiagnoseParams,
+  MemoryProvidersInitializeAuthorizedBotsParams,
   MemoryProvidersListFieldOptionsParams,
   MemoryProvidersListParams,
   MemoryProvidersListProjectKbsParams,
@@ -2228,6 +2229,7 @@ export const RPC_PARAMS_BY_METHOD = {
   'memoryProviders.describeBotScopes': MemoryProvidersDescribeBotScopesParams,
   'memoryProviders.diagnose': MemoryProvidersDiagnoseParams,
   'memoryProviders.getDelegation': null,
+  'memoryProviders.initializeAuthorizedBots': MemoryProvidersInitializeAuthorizedBotsParams,
   'memoryProviders.list': MemoryProvidersListParams,
   'memoryProviders.listFieldOptions': MemoryProvidersListFieldOptionsParams,
   'memoryProviders.listProjectKbs': MemoryProvidersListProjectKbsParams,

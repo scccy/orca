@@ -1,6 +1,6 @@
-import { stripSecretConfigFields } from '../../../../shared/memory-providers/memory-provider-schemas'
 import { withTimeout } from '../../../../shared/concurrency/promise-timeout-fallback'
 import {
+  MemoryProvidersInitializeAuthorizedBotsParams,
   MemoryProvidersListProjectKbsParams,
   MemoryProvidersProvisionBotKeyParams,
   MemoryProvidersSyncProjectKbParams,
@@ -10,7 +10,9 @@ import { botHomeFolder } from '../../../bots/bot-home'
 import { advanceBotToolsEpoch } from '../../../bots/bot-tools-revision'
 import { defineMethod, InvalidArgumentError, notShared } from '../core'
 import { ownerOnly } from './bots-caller-gates'
+import { initializeAuthorizedBots } from './memory-providers-initialize-bots'
 import { assertDelegatedOrOwner, requireProviderEntry } from './memory-providers-admin'
+import { provisionBotForProvider } from './memory-providers-provisioning'
 import {
   MEMORY_PROVIDER_BOT_QUERY_METHODS,
   resolveBotAndProviderId
@@ -24,62 +26,35 @@ export const MEMORY_PROVIDER_BOT_METHODS = [
     params: MemoryProvidersProvisionBotKeyParams,
     handler: async (params, context) => {
       const service = context.runtime.memoryProviders
-      await assertDelegatedOrOwner(context, service, 'provisionBotKey', params)
+      const callerAuth = await assertDelegatedOrOwner(context, service, 'provisionBotKey', params)
       const { bot, providerId } = resolveBotAndProviderId(context, params.botId, params.providerId)
       const entry = requireProviderEntry(service, providerId)
-      if (
-        !entry.provider.descriptor.capabilities.autoProvisionBotKey ||
-        !entry.provider.provisionBotKey
-      ) {
-        throw new InvalidArgumentError(
-          `Memory provider "${providerId}" does not support automatic bot key provisioning`
-        )
-      }
-      const auth = await service.registry.resolveAuthFor(providerId, bot.id)
-      const provisioned = await withTimeout(
-        entry.provider.provisionBotKey({
-          botId: bot.id,
-          botName: bot.name,
-          adminConfig: auth.adminConfig,
-          adminSecrets: auth.adminSecrets,
-          existingBotConfig: bot.externalMemory?.botConfig
-        }),
-        Math.max(entry.retainTimeoutMs, 10_000),
-        null
-      )
-      if (!provisioned) {
-        throw new Error(`Timed out provisioning bot key for "${bot.id}" on "${providerId}"`)
-      }
-      await service.credentialStore.setBotSecrets(bot.id, providerId, provisioned.botSecrets)
-      if (provisioned.botConfig) {
-        const safeConfig = stripSecretConfigFields(
-          provisioned.botConfig,
-          entry.provider.descriptor.botConfigSchema
-        )
-        await context.runtime.bots.update(bot.id, (current) => ({
-          externalMemory: {
-            on: current.externalMemory?.on ?? false,
-            providerId,
-            ...(current.externalMemory?.autoInjectMode
-              ? { autoInjectMode: current.externalMemory.autoInjectMode }
-              : {}),
-            ...(current.externalMemory?.linkedProjectKeys
-              ? { linkedProjectKeys: current.externalMemory.linkedProjectKeys }
-              : {}),
-            botConfig: {
-              ...current.externalMemory?.botConfig,
-              ...safeConfig
-            }
-          }
-        }))
-      }
-      advanceBotToolsEpoch(botHomeFolder(bot))
+      const outcome = await provisionBotForProvider({
+        context,
+        service,
+        entry,
+        providerId,
+        bot,
+        skipIfInitialized: false,
+        scope: 'single-bot',
+        callerAuth
+      })
       return {
         botId: bot.id,
         providerId,
         provisioned: true,
-        configuredKeys: Object.keys(provisioned.botSecrets)
+        configuredKeys: outcome.configuredKeys
       }
+    }
+  }),
+  defineMethod({
+    name: 'memoryProviders.initializeAuthorizedBots',
+    ...notShared('host-admin'),
+    params: MemoryProvidersInitializeAuthorizedBotsParams,
+    handler: (params, context) => {
+      const service = context.runtime.memoryProviders
+      const entry = requireProviderEntry(service, params.providerId)
+      return initializeAuthorizedBots(context, params, service, entry)
     }
   }),
   defineMethod({

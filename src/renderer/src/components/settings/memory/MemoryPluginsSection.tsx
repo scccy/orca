@@ -1,15 +1,6 @@
 import { useEffect, useState } from 'react'
-import {
-  Activity,
-  ChevronDown,
-  ChevronRight,
-  Loader2,
-  Puzzle,
-  RefreshCw,
-  ShieldCheck
-} from 'lucide-react'
+import { Loader2, Puzzle, RefreshCw, ShieldCheck } from 'lucide-react'
 import { toast } from 'sonner'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Select,
@@ -18,19 +9,20 @@ import {
   SelectTrigger,
   SelectValue
 } from '@/components/ui/select'
-import { Switch } from '@/components/ui/switch'
 import { useTranslate } from '@/i18n/use-translate'
 import { useHostBots } from '@/lib/bot-catalog'
 import type {
   MemoryProviderConfigValue,
   MemoryProviderDelegation,
   MemoryProviderDiagnoseResult,
+  MemoryProviderInitializeAuthorizedBotsResult,
   PublicMemoryProviderInfo
 } from '../../../../../shared/memory-providers'
 import type { RuntimeClientTarget } from '../../../../../shared/remote-runtime/host-catalog/runtime-client-target'
 import {
   diagnoseMemoryProvider,
   getMemoryProviderDelegation,
+  initializeAuthorizedMemoryBots,
   onMemoryProvidersChanged,
   setMemoryProviderDelegation,
   setMemoryProviderEnabled,
@@ -39,12 +31,8 @@ import {
 import { getRuntimeTargetHostId } from '@/runtime/rpc/targets/runtime-client-target'
 import { openPluginsSettings } from '../navigation/open-plugins-settings'
 import { SettingsGroup } from '../section-layout/SettingsGroup'
-import {
-  listProviderCapabilityBadges,
-  providerStatusBadgeInfo,
-  runWithFinally
-} from './memory-provider-presentation'
-import { MemoryProviderSchemaForm } from './MemoryProviderSchemaForm'
+import { runWithFinally } from './memory-provider-presentation'
+import { MemoryPluginRow } from './MemoryPluginRow'
 
 const NO_DELEGATE_VALUE = '__none__'
 
@@ -73,6 +61,14 @@ export function MemoryPluginsSection({
     Record<string, MemoryProviderDiagnoseResult>
   >({})
   const [diagnoseErrors, setDiagnoseErrors] = useState<Record<string, string>>({})
+  const [initializingId, setInitializingId] = useState<string | null>(null)
+  const [initResults, setInitResults] = useState<
+    Record<string, MemoryProviderInitializeAuthorizedBotsResult>
+  >({})
+  const [initErrors, setInitErrors] = useState<Record<string, string>>({})
+  const [onboardingOpenId, setOnboardingOpenId] = useState<string | null>(null)
+  const [onboardingSelectedIds, setOnboardingSelectedIds] = useState<Record<string, string[]>>({})
+  const [initSelectionModes, setInitSelectionModes] = useState<Record<string, boolean>>({})
   const [delegation, setDelegation] = useState<MemoryProviderDelegation | null>(null)
   const [delegationSaving, setDelegationSaving] = useState(false)
 
@@ -135,6 +131,82 @@ export function MemoryPluginsSection({
     )
   }
 
+  const runInitialize = async (
+    providerId: string,
+    options: { botIds?: string[]; selectedBotIds?: string[] }
+  ): Promise<void> => {
+    setInitializingId(providerId)
+    setInitErrors((prev) => ({ ...prev, [providerId]: '' }))
+    await runWithFinally(
+      async () => {
+        try {
+          const result = await initializeAuthorizedMemoryBots(target, {
+            providerId,
+            ...(options.botIds && options.botIds.length > 0 ? { botIds: options.botIds } : {}),
+            ...(options.selectedBotIds && options.selectedBotIds.length > 0
+              ? { selectedBotIds: options.selectedBotIds }
+              : {})
+          })
+          setInitResults((prev) => ({ ...prev, [providerId]: result }))
+          setInitSelectionModes((prev) => ({
+            ...prev,
+            [providerId]: options.selectedBotIds !== undefined
+          }))
+          if (options.selectedBotIds !== undefined) {
+            setOnboardingSelectedIds((prev) => ({ ...prev, [providerId]: [] }))
+            setOnboardingOpenId((prev) => (prev === providerId ? null : prev))
+          }
+          if (!result.supported) {
+            return
+          }
+          if (result.summary.failed > 0) {
+            toast.error(
+              t(
+                'settings.memory.initializePartialToast',
+                '{{failed}} of {{total}} authorized bots failed to initialize.',
+                { failed: result.summary.failed, total: result.summary.total }
+              )
+            )
+          } else {
+            toast.success(
+              t(
+                'settings.memory.initializeDoneToast',
+                'Checked {{total}} authorized bots: {{provisioned}} initialized, {{already}} already initialized.',
+                {
+                  total: result.summary.total,
+                  provisioned: result.summary.provisioned,
+                  already: result.summary.alreadyInitialized
+                }
+              )
+            )
+          }
+        } catch (err) {
+          setInitErrors((prev) => ({
+            ...prev,
+            [providerId]: err instanceof Error ? err.message : String(err)
+          }))
+        }
+      },
+      () => setInitializingId(null)
+    )
+  }
+
+  const handleInitialize = async (providerId: string, botIds?: string[]): Promise<void> => {
+    await runInitialize(providerId, botIds ? { botIds } : {})
+  }
+
+  const toggleOnboardingBot = (providerId: string, botId: string): void => {
+    setOnboardingSelectedIds((prev) => {
+      const current = prev[providerId] ?? []
+      return {
+        ...prev,
+        [providerId]: current.includes(botId)
+          ? current.filter((id) => id !== botId)
+          : [...current, botId]
+      }
+    })
+  }
+
   const handleSaveAdminConfig = async (
     providerId: string,
     payload: {
@@ -190,9 +262,15 @@ export function MemoryPluginsSection({
           </div>
         ) : error ? (
           <div className="flex items-center justify-between gap-2 py-4">
-            <p role="alert" className="text-xs text-destructive">
-              {error}
-            </p>
+            <div role="alert" className="space-y-1 text-xs text-destructive">
+              <p>
+                {t(
+                  'settings.memory.loadFailed',
+                  'Could not load memory plugins. Check the connection and try again.'
+                )}
+              </p>
+              <p className="text-muted-foreground">{error}</p>
+            </div>
             <Button variant="outline" size="xs" onClick={() => void onRefresh()}>
               {t('settings.memory.retry', 'Retry')}
             </Button>
@@ -220,126 +298,35 @@ export function MemoryPluginsSection({
           </div>
         ) : (
           providers.map((provider) => {
-            const { descriptor } = provider
-            const isExpanded = Boolean(expandedIds[descriptor.id])
-            const capabilities = listProviderCapabilityBadges(descriptor.capabilities, t)
-            const diagnoseResult = diagnoseResults[descriptor.id]
-            const diagnoseError = diagnoseErrors[descriptor.id]
-            const statusBadge = diagnoseResult
-              ? providerStatusBadgeInfo(diagnoseResult.status.state, t)
-              : null
-
+            const id = provider.descriptor.id
             return (
-              <div key={descriptor.id} data-settings-row="" className="py-3.5">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <button
-                    type="button"
-                    aria-expanded={isExpanded}
-                    onClick={() =>
-                      setExpandedIds((prev) => ({
-                        ...prev,
-                        [descriptor.id]: !prev[descriptor.id]
-                      }))
-                    }
-                    className="flex min-w-0 flex-1 items-start gap-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-md"
-                  >
-                    <span className="mt-0.5 shrink-0 text-muted-foreground">
-                      {isExpanded ? (
-                        <ChevronDown className="size-4" />
-                      ) : (
-                        <ChevronRight className="size-4" />
-                      )}
-                    </span>
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-medium text-foreground">
-                          {descriptor.name}
-                        </span>
-                        <Badge variant="compactMuted">v{descriptor.version}</Badge>
-                        <Badge variant={provider.enabled ? 'success' : 'compactMuted'}>
-                          {provider.enabled
-                            ? t('settings.memory.pluginEnabled', 'Enabled')
-                            : t('settings.memory.pluginDisabled', 'Disabled')}
-                        </Badge>
-                        <Badge variant="compactSubtle">{provider.workerState}</Badge>
-                      </div>
-                      {descriptor.summary ? (
-                        <p className="text-xs text-muted-foreground">{descriptor.summary}</p>
-                      ) : null}
-                      {capabilities.length > 0 ? (
-                        <div className="flex flex-wrap gap-1 pt-0.5">
-                          {capabilities.map((cap) => (
-                            <Badge key={cap.key} variant="compactOutline">
-                              {cap.label}
-                            </Badge>
-                          ))}
-                        </div>
-                      ) : null}
-                    </div>
-                  </button>
-
-                  <div className="flex shrink-0 items-center gap-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="xs"
-                      disabled={diagnosingId === descriptor.id}
-                      onClick={() => void handleDiagnose(descriptor.id)}
-                    >
-                      {diagnosingId === descriptor.id ? (
-                        <Loader2 className="size-3 animate-spin" />
-                      ) : (
-                        <Activity className="size-3" />
-                      )}
-                      {t('settings.memory.diagnoseAction', 'Diagnose')}
-                    </Button>
-                    <Switch
-                      checked={provider.enabled}
-                      disabled={togglingId === descriptor.id}
-                      aria-label={t('settings.memory.togglePluginAria', 'Toggle {{name}}', {
-                        name: descriptor.name
-                      })}
-                      onCheckedChange={() => void handleToggleEnabled(provider)}
-                    />
-                  </div>
-                </div>
-
-                {diagnoseResult || diagnoseError ? (
-                  <div className="mt-2.5 ml-6 rounded-md border border-border bg-muted/20 px-3 py-2 text-xs">
-                    {diagnoseError ? (
-                      <p role="alert" className="text-destructive">
-                        {diagnoseError}
-                      </p>
-                    ) : diagnoseResult && statusBadge ? (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Badge variant={statusBadge.variant}>{statusBadge.label}</Badge>
-                        {diagnoseResult.status.message ? (
-                          <span className="text-foreground">{diagnoseResult.status.message}</span>
-                        ) : null}
-                        {typeof diagnoseResult.status.latencyMs === 'number' ? (
-                          <span className="font-mono text-muted-foreground">
-                            {t('settings.memory.latencyMs', '{{ms}} ms', {
-                              ms: diagnoseResult.status.latencyMs
-                            })}
-                          </span>
-                        ) : null}
-                      </div>
-                    ) : null}
-                  </div>
-                ) : null}
-
-                {isExpanded ? (
-                  <div className="mt-3 ml-6 border-t border-border/70 pt-3">
-                    <MemoryProviderSchemaForm
-                      key={descriptor.id}
-                      schema={descriptor.adminConfigSchema}
-                      savedValues={provider.adminConfig}
-                      secretConfigured={provider.adminSecretConfigured}
-                      onSave={(payload) => handleSaveAdminConfig(descriptor.id, payload)}
-                    />
-                  </div>
-                ) : null}
-              </div>
+              <MemoryPluginRow
+                key={id}
+                provider={provider}
+                bots={bots}
+                expanded={Boolean(expandedIds[id])}
+                toggling={togglingId === id}
+                diagnosing={diagnosingId === id}
+                diagnoseResult={diagnoseResults[id]}
+                diagnoseError={diagnoseErrors[id]}
+                initializing={initializingId === id}
+                initResult={initResults[id]}
+                initError={initErrors[id]}
+                initSelectionMode={initSelectionModes[id] === true}
+                onboardingOpen={onboardingOpenId === id}
+                onboardingSelected={onboardingSelectedIds[id] ?? []}
+                onToggleExpanded={() => setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }))}
+                onToggleEnabled={() => void handleToggleEnabled(provider)}
+                onDiagnose={() => void handleDiagnose(id)}
+                onToggleOnboarding={() => setOnboardingOpenId((prev) => (prev === id ? null : id))}
+                onCancelOnboarding={() => setOnboardingOpenId(null)}
+                onToggleOnboardingBot={(botId) => toggleOnboardingBot(id, botId)}
+                onInitialize={(botIds) => void handleInitialize(id, botIds)}
+                onInitializeSelected={(botIds) =>
+                  void runInitialize(id, { selectedBotIds: [...botIds] })
+                }
+                onSaveAdminConfig={(payload) => handleSaveAdminConfig(id, payload)}
+              />
             )
           })
         )}

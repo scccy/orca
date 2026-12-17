@@ -5,6 +5,8 @@ import {
   type MemoryProviderCapabilities,
   type MemoryProviderConfigField,
   type MemoryProviderConfigValue,
+  type MemoryProviderDiagnosisClass,
+  type MemoryProviderInitializeBotStatus,
   type MemoryProviderStatus,
   type MemoryScopeBindingPermission
 } from '../../../../../shared/memory-providers'
@@ -91,6 +93,66 @@ export function autoInjectModeLabel(mode: MemoryAutoInjectMode, t: Translate): s
       return t('settings.memory.autoInject.manual', 'Manual')
     case 'deep':
       return t('settings.memory.autoInject.deep', 'Deep')
+  }
+}
+
+export function providerDiagnosisBadgeInfo(
+  classification: MemoryProviderDiagnosisClass,
+  t: Translate
+): { variant: 'success' | 'warning' | 'compactMuted' | 'destructive'; label: string } {
+  switch (classification) {
+    case 'healthy':
+      return { variant: 'success', label: t('settings.memory.diagnosisClass.healthy', 'Healthy') }
+    case 'unreachable':
+      return {
+        variant: 'destructive',
+        label: t('settings.memory.diagnosisClass.unreachable', 'Service unreachable')
+      }
+    case 'invalid_credentials':
+      return {
+        variant: 'destructive',
+        label: t('settings.memory.diagnosisClass.invalidCredentials', 'Invalid credentials')
+      }
+    case 'missing_capability':
+      return {
+        variant: 'warning',
+        label: t(
+          'settings.memory.diagnosisClass.missingCapability',
+          'Legacy plugin (capabilities not declared)'
+        )
+      }
+    case 'unconfigured':
+      return {
+        variant: 'compactMuted',
+        label: t('settings.memory.diagnosisClass.unconfigured', 'Not configured')
+      }
+    case 'degraded':
+      return {
+        variant: 'warning',
+        label: t('settings.memory.diagnosisClass.degraded', 'Degraded')
+      }
+    case 'error':
+      return { variant: 'destructive', label: t('settings.memory.diagnosisClass.error', 'Error') }
+  }
+}
+
+export function initStatusBadgeInfo(
+  status: MemoryProviderInitializeBotStatus,
+  t: Translate
+): { variant: 'success' | 'compactMuted' | 'destructive'; label: string } {
+  switch (status) {
+    case 'provisioned':
+      return {
+        variant: 'success',
+        label: t('settings.memory.initStatus.provisioned', 'Initialized')
+      }
+    case 'already_initialized':
+      return {
+        variant: 'compactMuted',
+        label: t('settings.memory.initStatus.alreadyInitialized', 'Already initialized')
+      }
+    case 'failed':
+      return { variant: 'destructive', label: t('settings.memory.initStatus.failed', 'Failed') }
   }
 }
 

@@ -4,6 +4,7 @@ import type {
   MemoryProviderDelegation,
   MemoryProviderDescribeBotScopesResult,
   MemoryProviderDiagnoseResult,
+  MemoryProviderInitializeAuthorizedBotsResult,
   MemoryProviderListFieldOptionsResult,
   MemoryProviderListProjectKbsResult,
   MemoryProviderProvisionBotKeyRpcResult,
@@ -155,6 +156,19 @@ export async function updateBotMemorySecrets(
   input: { botId: string; providerId?: string; secrets: Record<string, string | null> }
 ): Promise<MemoryProviderUpdateBotSecretsResult> {
   const result = await call<MemoryProviderUpdateBotSecretsResult>(target, 'updateBotSecrets', input)
+  emitMemoryProvidersChanged(getRuntimeTargetHostId(target))
+  return result
+}
+
+export async function initializeAuthorizedMemoryBots(
+  target: RuntimeClientTarget,
+  input: { providerId: string; botIds?: string[]; selectedBotIds?: string[]; rotate?: boolean }
+): Promise<MemoryProviderInitializeAuthorizedBotsResult> {
+  const result = await call<MemoryProviderInitializeAuthorizedBotsResult>(
+    target,
+    'initializeAuthorizedBots',
+    input
+  )
   emitMemoryProvidersChanged(getRuntimeTargetHostId(target))
   return result
 }

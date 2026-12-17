@@ -1,5 +1,6 @@
 import * as z from 'zod'
 import { lazyZodSchema } from '../schema/lazy-zod-schema'
+import { MEMORY_PROVIDER_STATUS_FAILURE_KINDS } from './memory-provider-diagnostics'
 
 export const MEMORY_SCOPE_PERMISSIONS = ['rw', 'ro', 'none'] as const
 export type MemoryScopePermission = (typeof MEMORY_SCOPE_PERMISSIONS)[number]
@@ -87,18 +88,20 @@ export const MemoryProviderConfigFieldSchema = lazyZodSchema(() =>
 export type MemoryProviderConfigField = z.infer<typeof MemoryProviderConfigFieldSchema>
 
 export const MemoryProviderCapabilitiesSchema = lazyZodSchema(() =>
-  z.object({
-    autoInject: z.boolean(),
-    autoRetain: z.boolean(),
-    sharedKnowledgeBase: z.boolean(),
-    autoProvisionBotKey: z.boolean(),
-    hierarchicalRead: z.boolean().optional(),
-    uriGuard: z.boolean().optional(),
-    deepReflect: z.boolean().optional(),
-    managedPages: z.boolean().optional(),
-    nativeAclIsolation: z.boolean().optional(),
-    degradedFallback: z.boolean().optional()
-  })
+  z
+    .object({
+      autoInject: z.boolean(),
+      autoRetain: z.boolean(),
+      sharedKnowledgeBase: z.boolean(),
+      autoProvisionBotKey: z.boolean(),
+      hierarchicalRead: z.boolean().optional(),
+      uriGuard: z.boolean().optional(),
+      deepReflect: z.boolean().optional(),
+      managedPages: z.boolean().optional(),
+      nativeAclIsolation: z.boolean().optional(),
+      degradedFallback: z.boolean().optional()
+    })
+    .catchall(z.boolean())
 )
 export type MemoryProviderCapabilities = z.infer<typeof MemoryProviderCapabilitiesSchema>
 
@@ -131,6 +134,7 @@ export const MemoryProviderStatusSchema = lazyZodSchema(() =>
     state: z.enum(['connected', 'degraded', 'unconfigured', 'error']),
     message: z.string().optional(),
     latencyMs: z.number().nonnegative().optional(),
+    failureKind: z.enum(MEMORY_PROVIDER_STATUS_FAILURE_KINDS).optional(),
     details: z.record(z.string(), z.unknown()).optional()
   })
 )

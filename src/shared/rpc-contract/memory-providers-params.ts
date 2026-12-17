@@ -62,6 +62,15 @@ export const MemoryProvidersProvisionBotKeyParams = lazyZodSchema(() =>
   })
 )
 
+export const MemoryProvidersInitializeAuthorizedBotsParams = lazyZodSchema(() =>
+  z.object({
+    providerId: z.string().min(1),
+    botIds: z.array(z.string().min(1)).min(1).max(500).optional(),
+    selectedBotIds: z.array(z.string().min(1)).min(1).max(500).optional(),
+    rotate: z.boolean().optional()
+  })
+)
+
 export const MemoryProvidersUpdateBotSecretsParams = lazyZodSchema(() =>
   z.object({
     botId: z.string().min(1),
