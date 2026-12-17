@@ -74,6 +74,7 @@ import { installWorkerThreadDiagnostics } from './worker-threads/worker-thread-d
 import { installNativeSha256Digest } from './startup/native-sha256'
 import { installAppImageMountExit } from './startup/quit/appimage-mount-exit'
 import { ELECTRON_EMITTER_MAX_LISTENERS_PER_EVENT } from './window/electron-emitter-listener-budget'
+import { promoteBackgroundLaunchForUserActivation } from './window/activation/foreground-activation-policy'
 
 // Before anything spawns, so no daemon, PTY or agent inherits it outside e2e.
 dropE2eSpawnLogOutsideE2e()
@@ -113,6 +114,9 @@ function publishDeepLink(link: DeepLink): void {
 }
 
 function requestDesktopActivation(argv: readonly string[] = []): void {
+  if (!argvRequestsBackgroundOpen(argv)) {
+    promoteBackgroundLaunchForUserActivation()
+  }
   state.deepLinks.capture(argv, publishDeepLink)
   state.pluginInstallLinks.capture(argv, (link) => {
     sendToMainWindow('ui:openPluginInstallLink', link)
@@ -160,7 +164,6 @@ function publishOsOpenedDocuments(): void {
 }
 
 const handleMacAppActivation = createMacAppActivationHandler({
-  getWindow: () => mainWindow(),
   requestActivation: requestDesktopActivation
 })
 

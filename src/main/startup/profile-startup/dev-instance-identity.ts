@@ -4,6 +4,7 @@ import type { AppIdentity } from '../../../shared/app-lifecycle/identity/app-ide
 import {
   ZANGAI_APP_ID,
   ZANGAI_APP_NAME,
+  isZangaiBuild,
   isZangaiAppName
 } from '../../../shared/app-lifecycle/identity/zangai-app-identity'
 
@@ -18,8 +19,10 @@ export type DevInstanceIdentity = AppIdentity & {
 }
 
 /** Electron fixes the Keychain service before ready. Rename dev only; packaged forks must retain their CFBundleName-derived encryption keys. */
-export function shouldApplyPreReadyAppName(identity: Pick<AppIdentity, 'isDev'>): boolean {
-  return identity.isDev
+export function shouldApplyPreReadyAppName(
+  identity: Pick<AppIdentity, 'isDev'> & { appUserModelId?: string }
+): boolean {
+  return identity.isDev || identity.appUserModelId === ZANGAI_APP_ID
 }
 
 function cleanEnvValue(value: string | undefined): string | null {
@@ -61,7 +64,7 @@ export function getDevInstanceIdentity(
   packagedAppName?: string
 ): DevInstanceIdentity {
   if (!isDev) {
-    const isZangai = isZangaiAppName(packagedAppName)
+    const isZangai = isZangaiBuild(env) || isZangaiAppName(packagedAppName)
     return {
       name: isZangai ? ZANGAI_APP_NAME : BASE_APP_NAME,
       appName: isZangai ? ZANGAI_APP_NAME : BASE_APP_NAME,

@@ -8,6 +8,7 @@ type ActivationPolicyApp = {
 }
 
 type PolicyEnv = Readonly<Record<string, string | undefined>>
+let userRequestedForeground = false
 
 /** orcad's headless browser provider: a serve process on a throwaway profile that no user drives. */
 export function isOrcadSidecarLaunch(env: PolicyEnv = process.env): boolean {
@@ -15,7 +16,30 @@ export function isOrcadSidecarLaunch(env: PolicyEnv = process.env): boolean {
 }
 
 function isExplicitBackgroundLaunch(env: PolicyEnv): boolean {
-  return env.ORCA_BACKGROUND_LAUNCH === '1' || isOrcadSidecarLaunch(env)
+  return (
+    isOrcadSidecarLaunch(env) || (env.ORCA_BACKGROUND_LAUNCH === '1' && !userRequestedForeground)
+  )
+}
+
+/** A real Dock/reopen request promotes an intentionally hidden login launch into a desktop app. */
+export function promoteBackgroundLaunchForUserActivation(): void {
+  if (
+    process.platform !== 'darwin' ||
+    process.env.ORCA_BACKGROUND_LAUNCH !== '1' ||
+    isOrcadSidecarLaunch() ||
+    Object.keys(process.env).some((key) => key.startsWith('ORCA_E2E_') && Boolean(process.env[key]))
+  ) {
+    return
+  }
+  userRequestedForeground = true
+  try {
+    electronApp.setActivationPolicy('regular')
+    void electronApp.dock?.show?.().catch((error: unknown) => {
+      console.warn('[window] Failed to show the Dock icon after foreground activation', error)
+    })
+  } catch (error) {
+    console.warn('[window] Failed to promote background launch after user activation', error)
+  }
 }
 
 /** True when this process must not steal focus, raise windows, or activate the app. */

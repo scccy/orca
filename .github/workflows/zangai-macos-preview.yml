@@ -72,31 +72,101 @@ jobs:
         run: |
           set -euo pipefail
           app='dist/mac-arm64/orca葬爱版.app'
-          executable="$app/Contents/MacOS/orca"
+          executable_name="$(plutil -extract CFBundleExecutable raw "$app/Contents/Info.plist")"
+          test "$executable_name" = 'orca葬爱版'
+          executable="$app/Contents/MacOS/$executable_name"
           test -x "$executable"
           smoke_home="$RUNNER_TEMP/zangai-profile-smoke-home"
           mkdir -p "$smoke_home"
           profile="$smoke_home/Library/Application Support/orca-zangai-local-profile"
-          cleanup() { if [[ -n "${first_pid:-}" ]] && kill -0 "$first_pid" 2>/dev/null; then kill "$first_pid"; wait "$first_pid" || true; fi; }
+          cat > "$RUNNER_TEMP/zangai-visible-window.swift" <<'SWIFT'
+          import AppKit
+          import CoreGraphics
+          import Foundation
+          let pid = Int32(CommandLine.arguments[1])!
+          let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+          if let window = windows.first(where: {
+            ($0[kCGWindowOwnerPID as String] as? Int) == Int(pid) &&
+            ($0[kCGWindowLayer as String] as? Int) == 0 &&
+            ($0[kCGWindowIsOnscreen as String] as? Int) == 1 &&
+            (($0[kCGWindowName as String] as? String)?.isEmpty == false)
+          }), let number = window[kCGWindowNumber as String] as? Int {
+            print(number)
+          }
+          SWIFT
+          swiftc -o "$RUNNER_TEMP/zangai-visible-window" "$RUNNER_TEMP/zangai-visible-window.swift"
+          cleanup() {
+            for pid in "${second_pid:-}" "${first_pid:-}"; do
+              if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+                kill "$pid"
+                wait "$pid" || true
+              fi
+            done
+          }
           trap cleanup EXIT
-          env -u ORCA_ZANGAI_BUILD -u ORCA_USER_DATA_PATH -u ORCA_E2E_USER_DATA_DIR -u ORCA_DEV_USER_DATA_PATH HOME="$smoke_home" "$executable" >"$RUNNER_TEMP/zangai-first.log" 2>&1 &
+          env -u ORCA_BACKGROUND_LAUNCH -u ORCA_ZANGAI_BUILD -u ORCA_USER_DATA_PATH -u ORCA_E2E_USER_DATA_DIR -u ORCA_DEV_USER_DATA_PATH HOME="$smoke_home" "$executable" --remote-debugging-port=49231 >"$RUNNER_TEMP/zangai-first.log" 2>&1 &
           first_pid=$!
           for _ in $(seq 1 60); do
-            [[ -f "$profile/orca-profile-index.json" ]] && break
+            [[ -f "$profile/orca-profile-index.json" && -f "$profile/logs/main.trace.ndjson" ]] && break
             kill -0 "$first_pid"
             sleep 1
           done
           test -f "$profile/orca-profile-index.json"
           kill -0 "$first_pid"
-          osascript -e 'tell application "System Events" to tell process "orca" to set frontmost to true'
-          visible_window=''
-          for _ in $(seq 1 30); do
-            visible_window=$(osascript -e 'tell application "System Events" to tell process "orca" to if visible then get name of every window' 2>/dev/null || true)
-            if [[ -n "$visible_window" ]]; then break; fi
+          window_id=''
+          for _ in $(seq 1 60); do
+            window_id=$("$RUNNER_TEMP/zangai-visible-window" "$first_pid")
+            if [[ -n "$window_id" ]] && grep -q 'renderer_bootstrap_rendered' "$profile/logs/main.trace.ndjson"; then break; fi
+            kill -0 "$first_pid"
             sleep 1
           done
-          test -n "$visible_window"
-          env -u ORCA_ZANGAI_BUILD -u ORCA_USER_DATA_PATH -u ORCA_E2E_USER_DATA_DIR -u ORCA_DEV_USER_DATA_PATH HOME="$smoke_home" "$executable" >"$RUNNER_TEMP/zangai-second.log" 2>&1 &
+          test -n "$window_id"
+          grep -q 'renderer_bootstrap_rendered' "$profile/logs/main.trace.ndjson"
+          screencapture -l "$window_id" "$RUNNER_TEMP/zangai-main.png"
+          test "$(stat -f%z "$RUNNER_TEMP/zangai-main.png")" -gt 50000
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict'
+          const targets = await (await fetch('http://127.0.0.1:49231/json/list')).json()
+          const target = targets.find((item) => item.type === 'page' && item.webSocketDebuggerUrl)
+          assert.ok(target, 'packaged app has a renderer target')
+          const socket = new WebSocket(target.webSocketDebuggerUrl)
+          await new Promise((resolve, reject) => {
+            socket.addEventListener('open', resolve, { once: true })
+            socket.addEventListener('error', reject, { once: true })
+          })
+          const response = new Promise((resolve, reject) => {
+            const timeout = setTimeout(() => reject(new Error('renderer evaluation timed out')), 10000)
+            socket.addEventListener('message', (event) => {
+              const message = JSON.parse(event.data)
+              if (message.id !== 1) return
+              clearTimeout(timeout)
+              resolve(message)
+            })
+          })
+          socket.send(JSON.stringify({
+            id: 1,
+            method: 'Runtime.evaluate',
+            params: {
+              returnByValue: true,
+              expression: `(() => {
+                const textLength = document.body?.innerText.trim().length ?? 0
+                const buttons = [...document.querySelectorAll('button:not(:disabled)')]
+                const button = buttons.find((item) => item.getClientRects().length > 0)
+                button?.focus()
+                return { textLength, buttonCount: buttons.length, focusableControl: Boolean(button && document.activeElement === button) }
+              })()`
+            }
+          }))
+          const message = await response
+          socket.close()
+          assert.ok(!message.result?.exceptionDetails, 'renderer evaluation succeeded')
+          const ready = message.result.result.value
+          assert.ok(ready.textLength > 100, 'main UI rendered non-empty content')
+          assert.ok(ready.buttonCount > 0, 'main UI exposes enabled controls')
+          assert.ok(ready.focusableControl, 'main UI control accepts keyboard focus')
+          console.log(`Renderer ready: ${ready.textLength} text chars, ${ready.buttonCount} enabled buttons.`)
+          NODE
+          env -u ORCA_BACKGROUND_LAUNCH -u ORCA_ZANGAI_BUILD -u ORCA_USER_DATA_PATH -u ORCA_E2E_USER_DATA_DIR -u ORCA_DEV_USER_DATA_PATH HOME="$smoke_home" "$executable" --remote-debugging-port=49231 >"$RUNNER_TEMP/zangai-second.log" 2>&1 &
           second_pid=$!
           second_status=''
           for _ in $(seq 1 15); do
@@ -112,9 +182,9 @@ jobs:
             exit 1
           fi
           kill -0 "$first_pid"
-          visible_after_reopen=$(osascript -e 'tell application "System Events" to tell process "orca" to if visible then get name of every window' 2>/dev/null || true)
-          test -n "$visible_after_reopen"
-          echo "Packaged profile root created; visible window '$visible_window' remained available after duplicate launch status $second_status." >> "$GITHUB_STEP_SUMMARY"
+          window_after_reopen=$("$RUNNER_TEMP/zangai-visible-window" "$first_pid")
+          test -n "$window_after_reopen"
+          echo "Packaged profile root created; visible window $window_id remained available after duplicate launch status $second_status; renderer content and focusable control verified." >> "$GITHUB_STEP_SUMMARY"
       - name: Verify the app and make a disk image
         shell: bash
         run: |
