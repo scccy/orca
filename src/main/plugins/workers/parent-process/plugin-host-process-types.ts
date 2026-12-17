@@ -40,6 +40,14 @@ export type PluginWorkerHandle = {
   requestFromPanel(request: PluginWorkerPanelRequest): Promise<unknown>
   /** One hook's handlers; resolves with the worker's raw decision, which the host validates. */
   runHook(event: PluginHookName, payload: unknown, timeoutMs: number): Promise<unknown>
+  /** Invoke one registered memory provider method on the worker. */
+  callMemoryProvider?(
+    providerId: string,
+    method: string,
+    payload: unknown,
+    timeoutMs: number,
+    signal?: AbortSignal
+  ): Promise<unknown>
   /** Fire-and-forget: the worker's `storage`/`settings` `onDidChange` listeners. */
   notifyDataChanged(change: PluginDataChanged): void
   /** Last completed work timestamp, in milliseconds, for idle reaping. */

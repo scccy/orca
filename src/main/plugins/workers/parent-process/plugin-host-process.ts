@@ -35,10 +35,9 @@ const PLUGIN_WORKER_EVENT_TIMEOUT_MS = 5 * 60_000
 export function resolvePluginHostEntryPath(appPath: string, isPackaged: boolean): string {
   const basePath = isPackaged ? appPath.replace('app.asar', 'app.asar.unpacked') : appPath
   const directEntryPath = join(basePath, 'plugin-host-entry.js')
-  if (existsSync(directEntryPath)) {
-    return directEntryPath
-  }
-  return join(basePath, 'out', 'main', 'plugin-host-entry.js')
+  return existsSync(directEntryPath)
+    ? directEntryPath
+    : join(basePath, 'out', 'main', 'plugin-host-entry.js')
 }
 
 export async function startPluginWorker(
@@ -234,36 +233,30 @@ export async function startPluginWorker(
     tag
   }
 
+  const call = (
+    method: string,
+    payload: unknown,
+    timeout: number,
+    msg: string,
+    signal?: AbortSignal
+  ) => sendPluginWorkerRequest(requests, method, payload, timeout, msg, signal)
+
   return {
     commands,
-    invokeCommand(commandId, args) {
-      return sendPluginWorkerRequest(
-        requests,
-        WORKER_METHODS.invokeCommand,
-        { commandId, args },
-        invokeTimeoutMs,
-        commandId
-      )
-    },
-    requestFromPanel({ name, input, panel, timeoutMs, signal }) {
-      return sendPluginWorkerRequest(
-        requests,
-        WORKER_METHODS.panelRequest,
-        { name, input, panel },
+    invokeCommand: (commandId, args) =>
+      call(WORKER_METHODS.invokeCommand, { commandId, args }, invokeTimeoutMs, commandId),
+    requestFromPanel: ({ name, input, panel, timeoutMs, signal }) =>
+      call(WORKER_METHODS.panelRequest, { name, input, panel }, timeoutMs, name, signal),
+    runHook: (event, payload, timeoutMs) =>
+      call(WORKER_METHODS.runHook, { event, payload }, timeoutMs, `hook ${event}`),
+    callMemoryProvider: (providerId, method, payload, timeoutMs, signal) =>
+      call(
+        WORKER_METHODS.callMemoryProvider,
+        { providerId, method, payload },
         timeoutMs,
-        name,
+        `memoryProvider ${providerId}.${method}`,
         signal
-      )
-    },
-    runHook(event, payload, timeoutMs) {
-      return sendPluginWorkerRequest(
-        requests,
-        WORKER_METHODS.runHook,
-        { event, payload },
-        timeoutMs,
-        `hook ${event}`
-      )
-    },
+      ),
     notifyDataChanged(change) {
       if (!exited && !disposed) {
         sendToChild(pluginEvent(WORKER_EVENTS.dataChanged, change))
@@ -288,19 +281,12 @@ export async function startPluginWorker(
         return
       }
       sendToChild(pluginEvent(WORKER_EVENTS.shutdown))
-      await new Promise<void>((resolve) => {
-        const killTimer = setTimeout(() => {
+      await workerEnv.waitForPluginWorkerShutdown({
+        child,
+        isExited: () => exited,
+        graceMs: PLUGIN_WORKER_SHUTDOWN_GRACE_MS,
+        onKillTimeout: () =>
           log('warn', `${tag} did not exit within ${PLUGIN_WORKER_SHUTDOWN_GRACE_MS}ms of shutdown`)
-          child.kill('SIGKILL')
-        }, PLUGIN_WORKER_SHUTDOWN_GRACE_MS)
-        child.once('exit', () => {
-          clearTimeout(killTimer)
-          resolve()
-        })
-        if (exited) {
-          clearTimeout(killTimer)
-          resolve()
-        }
       })
     },
     kill() {

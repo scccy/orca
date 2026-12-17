@@ -161,6 +161,9 @@ export async function initializeMainProcessPlugins(
       bundledPluginRoot
     })
     const pluginService = core.pluginService
+    const { adaptPluginServiceForMemoryProviders } =
+      await import('../../memory-providers/runtime-memory-providers')
+    runtime.memoryProviders.bindPluginService(adaptPluginServiceForMemoryProviders(pluginService))
     const pluginAutoUpdater = new LazyPluginAutoUpdater({
       core,
       store,

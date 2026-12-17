@@ -35,6 +35,7 @@ type ContributionValidationManifest = {
     settings: { key: string }[]
     statusBarItems: { id: string; command?: string }[]
     mcpServers: { name: string }[]
+    memoryProviders: { id: string }[]
   }
   capabilities: { kind: string }[]
 }
@@ -150,6 +151,20 @@ export function validatePluginManifestContributions(
     'MCP server name',
     ctx
   )
+  rejectDuplicateValues(
+    manifest.contributes.memoryProviders.map((provider) => provider.id),
+    String,
+    'memoryProviders',
+    'memory provider id',
+    ctx
+  )
+  if (!manifest.main && manifest.contributes.memoryProviders.length > 0) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['main'],
+      message: 'required when contributes.memoryProviders is non-empty'
+    })
+  }
   rejectDuplicateValues(
     manifest.contributes.vmRecipes,
     (entry) => (entry as PathContribution).path,

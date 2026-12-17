@@ -20,6 +20,8 @@ export const CLI_BOOLEAN_FLAGS = new Set([
   'current-json',
   'current-sqlite',
   'debug',
+  'defer-in-orca',
+  'defer-official-dsh',
   'delete-branch',
   'delta',
   'dry-run',

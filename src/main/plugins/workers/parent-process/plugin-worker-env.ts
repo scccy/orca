@@ -152,3 +152,25 @@ export function resolvePluginHostAotLaunch(): {
     serialization: desktopAotRuntime ? 'json' : 'advanced'
   }
 }
+
+export function waitForPluginWorkerShutdown(deps: {
+  child: ChildProcess
+  isExited: () => boolean
+  graceMs: number
+  onKillTimeout: () => void
+}): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const killTimer = setTimeout(() => {
+      deps.onKillTimeout()
+      deps.child.kill('SIGKILL')
+    }, deps.graceMs)
+    const finish = () => {
+      clearTimeout(killTimer)
+      resolve()
+    }
+    deps.child.once('exit', finish)
+    if (deps.isExited()) {
+      finish()
+    }
+  })
+}
