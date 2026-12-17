@@ -21,6 +21,8 @@ export function MemoryGlobalTakeoverSection({
   const active = takeover?.active === true
   const canToggle =
     state.confirm && !state.busy && (active || (takeover !== null && takeover.canEnable))
+  const needsMigrationAction =
+    takeover?.bots.some((bot) => bot.blockers.includes('migration_incomplete')) === true
 
   return (
     <SettingsGroup
@@ -78,6 +80,14 @@ export function MemoryGlobalTakeoverSection({
                 </li>
               ))}
             </ul>
+            {needsMigrationAction ? (
+              <p className="text-muted-foreground">
+                {t(
+                  'settings.memory.takeoverMigrationIncompleteHint',
+                  'Some bots have unfinished or unverified migration state. Re-preview and confirm migration, or abandon the saved migration state, then retry.'
+                )}
+              </p>
+            ) : null}
             <label className="flex items-start gap-2">
               <input
                 type="checkbox"

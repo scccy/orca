@@ -5,6 +5,7 @@ import type {
 import type { MemoryProviderService } from '../../../memory-providers/memory-provider-service'
 import type { RpcContext } from '../core'
 import {
+  computeTargetFingerprint,
   hasActiveSessionMcpPath,
   isBotAuthorizedForProvider
 } from './memory-providers-migration-preview-state'
@@ -28,11 +29,12 @@ export async function computeGlobalTakeoverStatus(
     if (!authorized) {
       blockers.push('not_authorized')
     }
+    const providerEntry = providerId ? service.registry.getEntry(providerId) : null
     if (providerId) {
-      const entry = service.registry.getEntry(providerId)
-      if (!entry) {
+      if (!providerEntry) {
         blockers.push('provider_not_installed')
       } else {
+        const entry = providerEntry
         providerName = entry.provider.descriptor.name
         const providerEnabled = await service.registry.isEnabled(providerId)
         if (!providerEnabled) {
@@ -101,10 +103,24 @@ export async function computeGlobalTakeoverStatus(
       const migration = await service.configStore.getMigration(providerId, bot.id)
       if (migration) {
         migrationStatus = migration.status
-        if (
-          migration.status === 'failed' ||
-          (migration.status === 'previewed' && migration.confirmed === true)
-        ) {
+        let completedUnverified = false
+        if (migration.status === 'completed') {
+          if (migration.recallVerified !== true || !providerEntry) {
+            completedUnverified = true
+          } else {
+            const currentTargetFingerprint = await computeTargetFingerprint(
+              service,
+              providerEntry,
+              providerId,
+              bot
+            )
+            completedUnverified = migration.targetFingerprint !== currentTargetFingerprint
+          }
+        }
+        const previewIncomplete =
+          migration.status === 'previewed' &&
+          (migration.confirmed === true || migration.claimToken !== undefined)
+        if (migration.status === 'failed' || previewIncomplete || completedUnverified) {
           blockers.push('migration_incomplete')
         }
       }
