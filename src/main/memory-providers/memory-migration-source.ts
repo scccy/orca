@@ -161,6 +161,13 @@ function deriveTopicFromText(text: string): string | null {
       return match[1].trim().slice(0, 120)
     }
   }
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line || /^[-*+]\s+/.test(line)) {
+      continue
+    }
+    return line.slice(0, 120)
+  }
   return null
 }
 
@@ -172,12 +179,12 @@ export function deriveRecallTopic(files: readonly { path: string; text: string }
     }
   }
   for (const file of files) {
-    const first = file.text
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .find((line) => line.length > 0)
-    if (first) {
-      return first.slice(0, 120)
+    for (const rawLine of file.text.split(/\r?\n/)) {
+      const line = rawLine.trim()
+      if (!line || /^#{1,6}\s+/.test(line) || /^[-*+]\s+/.test(line)) {
+        continue
+      }
+      return line.slice(0, 120)
     }
   }
   return ''
@@ -188,6 +195,9 @@ export function deriveRecallExpectedMarkers(
   topic = deriveRecallTopic(files)
 ): string[] {
   const normalizedTopic = topic.trim().toLowerCase()
+  if (!normalizedTopic) {
+    return []
+  }
   const seen = new Set<string>()
   const markers: string[] = []
   for (const file of files) {
@@ -197,10 +207,15 @@ export function deriveRecallExpectedMarkers(
         continue
       }
       const text = line.replace(/^[-*+]\s+/, '').trim()
-      if (!text || text.length < 8 || text.toLowerCase() === normalizedTopic) {
+      const marker = text.slice(0, 120)
+      if (
+        !text ||
+        text.length < 8 ||
+        marker.toLowerCase() === normalizedTopic ||
+        normalizedTopic.includes(marker.toLowerCase())
+      ) {
         continue
       }
-      const marker = text.slice(0, 120)
       if (!seen.has(marker)) {
         seen.add(marker)
         markers.push(marker)

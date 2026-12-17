@@ -23,14 +23,15 @@ export async function checkMigrationSource(input: {
   service: MemoryProviderService
   entry: RegisteredMemoryProviderEntry
   providerId: string
-  bot: Bot
+  botId: string
 }): Promise<MigrationSourceCheck> {
-  const { service, entry, providerId, bot } = input
-  if (!isBotAuthorizedForProvider(bot, providerId)) {
+  const { service, entry, providerId, botId } = input
+  const bot = service.getBot(botId)
+  if (!bot || !isBotAuthorizedForProvider(bot, providerId)) {
     return {
       ok: false,
       failureKind: 'not_authorized',
-      message: `Bot "${bot.name}" is not authorized for memory provider "${providerId}"`
+      message: `Bot "${bot?.name ?? botId}" is not authorized for memory provider "${providerId}"`
     }
   }
   if (!(await service.isBotFolderContained(bot))) {
@@ -52,4 +53,20 @@ export async function checkMigrationSource(input: {
   }
   const targetFingerprint = await computeTargetFingerprint(service, entry, providerId, bot)
   return { ok: true, bot, source, targetFingerprint }
+}
+
+export function migrationSourceMismatch(
+  check: Extract<MigrationSourceCheck, { ok: true }>,
+  expected: { sourceDigest?: string; targetFingerprint?: string }
+): { failureKind: 'stale_preview'; message: string } | null {
+  if (
+    check.source.digest === expected.sourceDigest &&
+    check.targetFingerprint === expected.targetFingerprint
+  ) {
+    return null
+  }
+  return {
+    failureKind: 'stale_preview',
+    message: `Native memory source or provider target changed since preview for bot "${check.bot.name}"; preview again`
+  }
 }

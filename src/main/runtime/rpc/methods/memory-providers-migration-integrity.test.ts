@@ -399,4 +399,75 @@ describe('ORCA-39/40 migration preview token and target integrity', () => {
     expect(fake.writeCalls.every((write) => write.botId === 'bot-b')).toBe(true)
     expect(fake.writeCalls).toHaveLength(2)
   })
+
+  it('stops writing when the bot disappears after the first file write', async () => {
+    const { call, fake, botsList, memoryProviders } = await setup({
+      bots: [makeBoundBot('bot-a', 'Bot Alpha', 'alpha')]
+    })
+    const preview = await previewBots(call, ['bot-a'])
+    const originalWrite = fake.provider.write
+    let removed = false
+    fake.provider.write = async (input) => {
+      const result = await originalWrite(input)
+      if (!removed && input.ctx.botId === 'bot-a') {
+        removed = true
+        const index = botsList.findIndex((bot) => bot.id === 'bot-a')
+        botsList.splice(index, 1)
+      }
+      return result
+    }
+    const result = await confirmBots(call, [
+      { botId: 'bot-a', previewToken: preview.bots[0].previewToken! }
+    ])
+    expect(result.results[0]).toMatchObject({
+      botId: 'bot-a',
+      status: 'failed',
+      failureKind: 'not_authorized'
+    })
+    expect(fake.writeCalls.map((write) => write.uri)).toEqual(['native-memory/MEMORY.md'])
+    expect(fake.recallCalls).toHaveLength(0)
+    const record = await memoryProviders.configStore.getMigration('fake-mem', 'bot-a')
+    expect(record?.status).toBe('failed')
+    expect(record?.confirmed).not.toBe(true)
+  })
+
+  it('fails without completing when a bot is removed or revoked during recall', async () => {
+    const bots = [
+      makeBoundBot('bot-del', 'Bot Delete', 'delete'),
+      makeBoundBot('bot-rev', 'Bot Revoke', 'revoke')
+    ]
+    const { call, fake, botsList, memoryProviders } = await setup({ bots })
+    const preview = await previewBots(call, ['bot-del', 'bot-rev'])
+    const tokens = preview.bots.map((bot) => ({
+      botId: bot.botId,
+      previewToken: bot.previewToken!
+    }))
+    const originalRecall = fake.provider.recall
+    fake.provider.recall = async (input) => {
+      const result = await originalRecall(input)
+      if (input.ctx.botId === 'bot-del') {
+        const index = botsList.findIndex((bot) => bot.id === 'bot-del')
+        botsList.splice(index, 1)
+      }
+      if (input.ctx.botId === 'bot-rev') {
+        const index = botsList.findIndex((bot) => bot.id === 'bot-rev')
+        botsList[index] = {
+          ...botsList[index],
+          externalMemory: { ...botsList[index].externalMemory!, on: false }
+        }
+      }
+      return result
+    }
+    const result = await confirmBots(call, tokens)
+    expect(result.results.map((entry) => [entry.botId, entry.status, entry.failureKind])).toEqual([
+      ['bot-del', 'failed', 'not_authorized'],
+      ['bot-rev', 'failed', 'not_authorized']
+    ])
+    expect(fake.writeCalls).toHaveLength(4)
+    for (const botId of ['bot-del', 'bot-rev']) {
+      const record = await memoryProviders.configStore.getMigration('fake-mem', botId)
+      expect(record?.status).toBe('failed')
+      expect(record?.confirmed).not.toBe(true)
+    }
+  })
 })

@@ -502,4 +502,113 @@ describe('ORCA-39/40 per-bot native memory migration', () => {
     fake.provider.recall = originalRecall
     expect(await confirmOnce()).toMatchObject({ status: 'migrated' })
   })
+
+  it('rejects headingless list and truncated first lines when the query would contain the marker', () => {
+    const listOnly = [{ path: 'MEMORY.md', text: '- alpha ZEBRA-A-7f3a\n' }]
+    const listTopic = deriveRecallTopic(listOnly)
+    expect(listTopic).not.toContain('ZEBRA')
+    const listMarkers = deriveRecallExpectedMarkers(listOnly, listTopic)
+    expect(listMarkers.some((marker) => listTopic.includes(marker))).toBe(false)
+    expect(verifyRecallMatchesMarkers([{ content: '- alpha ZEBRA-A-7f3a' }], listMarkers)).toBe(
+      false
+    )
+
+    const longLine = `alpha ZEBRA-LONG-9c2d ${'x'.repeat(150)}`
+    const longFiles = [{ path: 'MEMORY.md', text: `${longLine}\n` }]
+    const longTopic = deriveRecallTopic(longFiles)
+    expect(longTopic.length).toBeLessThanOrEqual(120)
+    const longMarkers = deriveRecallExpectedMarkers(longFiles, longTopic)
+    expect(longMarkers.some((marker) => longTopic.includes(marker))).toBe(false)
+    expect(verifyRecallMatchesMarkers([{ content: longTopic }], longMarkers)).toBe(false)
+    expect(verifyRecallMatchesMarkers([{ content: longLine }], longMarkers)).toBe(false)
+
+    const independent = [
+      {
+        path: 'MEMORY.md',
+        text: '- alpha ZEBRA-A-7f3a\nindependent body sentence for recall\n'
+      }
+    ]
+    const independentTopic = deriveRecallTopic(independent)
+    expect(independentTopic).toBe('independent body sentence for recall')
+    expect(independentTopic).not.toContain('ZEBRA')
+    const independentMarkers = deriveRecallExpectedMarkers(independent, independentTopic)
+    expect(independentMarkers).toContain('alpha ZEBRA-A-7f3a')
+    expect(independentMarkers.some((marker) => independentTopic.includes(marker))).toBe(false)
+    expect(
+      verifyRecallMatchesMarkers(
+        [{ content: 'independent body sentence for recall' }],
+        independentMarkers
+      )
+    ).toBe(false)
+    expect(verifyRecallMatchesMarkers([{ content: independent[0].text }], independentMarkers)).toBe(
+      true
+    )
+  })
+
+  it('fails headingless bullet recall echoes and verifies an independent body line', async () => {
+    const bulletOnly = [makeBoundBot('bot-a', 'Bot Alpha', 'alpha')]
+    const bulletSetup = await setup({ bots: bulletOnly })
+    await writeFile(join(bulletSetup.botsRoot, 'alpha', 'MEMORY.md'), '- alpha ZEBRA-A-7f3a\n')
+    await rm(join(bulletSetup.botsRoot, 'alpha', 'memory'), { recursive: true, force: true })
+    const bulletPreview = expectResult<MemoryProviderMigrationPreviewResult>(
+      await bulletSetup.call('memoryProviders.previewMigration', {
+        providerId: 'fake-mem',
+        botIds: ['bot-a']
+      })
+    )
+    const bulletConfirm = expectResult<MemoryProviderMigrationConfirmResult>(
+      await bulletSetup.call('memoryProviders.confirmMigration', {
+        providerId: 'fake-mem',
+        confirm: true,
+        bots: [{ botId: 'bot-a', previewToken: bulletPreview.bots[0].previewToken! }]
+      })
+    )
+    expect(bulletConfirm.results[0]).toMatchObject({
+      status: 'failed',
+      failureKind: 'recall_unverified',
+      recallVerification: { verified: false }
+    })
+    expect(bulletSetup.fake.recallCalls).toHaveLength(0)
+    expect(
+      (await bulletSetup.memoryProviders.configStore.getMigration('fake-mem', 'bot-a'))?.status
+    ).toBe('failed')
+
+    const mixed = [makeBoundBot('bot-b', 'Bot Beta', 'beta')]
+    const mixedSetup = await setup({ bots: mixed })
+    await writeFile(
+      join(mixedSetup.botsRoot, 'beta', 'MEMORY.md'),
+      '- alpha ZEBRA-A-7f3a\nindependent body sentence for recall\n'
+    )
+    await rm(join(mixedSetup.botsRoot, 'beta', 'memory'), { recursive: true, force: true })
+    const previewOnce = async () =>
+      expectResult<MemoryProviderMigrationPreviewResult>(
+        await mixedSetup.call('memoryProviders.previewMigration', {
+          providerId: 'fake-mem',
+          botIds: ['bot-b']
+        })
+      ).bots[0].previewToken!
+    const confirmOnce = async (previewToken: string) =>
+      expectResult<MemoryProviderMigrationConfirmResult>(
+        await mixedSetup.call('memoryProviders.confirmMigration', {
+          providerId: 'fake-mem',
+          confirm: true,
+          bots: [{ botId: 'bot-b', previewToken }]
+        })
+      ).results[0]
+    const originalRecall = mixedSetup.fake.provider.recall
+    mixedSetup.fake.provider.recall = async (input) => ({
+      items: [{ id: 'echo', content: input.query, score: 1 }],
+      formattedContext: input.query
+    })
+    expect(await confirmOnce(await previewOnce())).toMatchObject({
+      status: 'failed',
+      failureKind: 'recall_unverified'
+    })
+    mixedSetup.fake.provider.recall = originalRecall
+    const token = await previewOnce()
+    const migrated = await confirmOnce(token)
+    expect(migrated).toMatchObject({ status: 'migrated' })
+    expect(mixedSetup.fake.recallCalls.at(-1)?.query).toBe('independent body sentence for recall')
+    expect(mixedSetup.fake.recallCalls.at(-1)?.query).not.toContain('ZEBRA')
+  })
 })
