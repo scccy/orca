@@ -21,8 +21,7 @@ import type { OrcaRuntimeService } from '../../../../../../orca-runtime'
 import type { OrchestrationDb } from '../../../../../../orchestration/db/orchestration-db'
 import { createStructuredWorkerSession } from '../../../structured-workers/orchestration-structured-worker-session'
 import { dispatchReportMailbox } from '../../../../../../orchestration/workers/reports/dispatch-report-mailbox'
-import { randomUUID } from 'node:crypto'
-import { requireWorkerAuthority } from './worker-placement-authority'
+import { requireWorkerAuthority, workerMemoryBindingFor } from './worker-placement-authority'
 
 type ExistingWorktreeWorkerTerminalRuntime = Pick<
   OrcaRuntimeService,
@@ -94,13 +93,7 @@ export async function createExistingWorktreeWorkerTerminal(args: {
     )
   }
   const list = homeTabListOf(args.person, args.worktreeId, args.runtime.bots.list())
-  const workerMemoryBinding = args.dispatchId
-    ? {
-        dispatchId: args.dispatchId,
-        sessionId: `terminal-worker:${args.dispatchId}:${randomUUID()}`,
-        botId: args.runtime.memoryProviders.resolveDispatchBotId(args.dispatchId)
-      }
-    : undefined
+  const workerMemoryBinding = workerMemoryBindingFor(args.runtime, args.dispatchId)
   const terminal = await args.runtime.createTerminal(`id:${args.worktreeId}`, {
     ...(list !== 'host' ? { holder: list } : {}),
     // Resolve ids through agent config; cursor alone opens the desktop app, its CLI is cursor-agent.

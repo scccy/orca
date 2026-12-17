@@ -98,7 +98,7 @@ export async function placeWorkerAgent(
       dispatchId: args.dispatchId,
       worktreeId: existing.id,
       terminalHandle: args.params.terminal,
-      agent: requireAgent(args.agent)
+      agent: args.agent
     })
     args.effects.push({
       kind: 'terminal',
@@ -127,7 +127,7 @@ export async function placeWorkerAgent(
           dispatchId: args.dispatchId,
           worktreeId: existing.id,
           terminalHandle: reopened.handle,
-          agent: requireAgent(args.agent)
+          agent: args.agent
         })
     args.effects.push({
       kind: 'terminal',
