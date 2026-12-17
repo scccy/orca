@@ -3549,12 +3549,27 @@
       "migrationConfirmLabel": "I confirm importing the selected bots’ native memory into their external provider banks. Original files stay untouched.",
       "migrationConfirmAction": "Confirm migration ({{count}})",
       "migrationCancelAction": "Cancel preview",
+      "migrationAbandonAction": "Abandon migration state",
+      "migrationIncompleteHint": "Unfinished or unverified migration state blocks global takeover. Re-preview and confirm migration, or abandon the saved migration state.",
       "migrationReturnAction": "Back",
       "migrationTargetBankLabel": "Target bank",
       "migrationResultSummary": "{{migrated}} migrated · {{already}} already migrated · {{failed}} failed",
       "migrationImportedCount": "{{files}} file(s) · {{chars}} chars imported",
       "migrationRecallVerified": "Recall verified",
-      "migrationRecallUnverified": "Recall not verified"
+      "migrationRecallUnverified": "Recall not verified",
+      "takeoverTitle": "Global external memory takeover",
+      "takeoverDescription": "When every bot is ready, you can explicitly switch all bots to their external memory. New sessions then stop injecting, writing, and tidying native memory files; the files stay on disk and bots keep their SOUL and workflows.",
+      "takeoverLoading": "Checking bot readiness…",
+      "takeoverActiveBadge": "Takeover active",
+      "takeoverInactiveBadge": "Native memory active",
+      "takeoverBotReady": "Ready",
+      "takeoverBotNotReady": "Not ready",
+      "takeoverMigrationState": "Migration: {{state}}",
+      "takeoverMigrationIncompleteHint": "Some bots have unfinished or unverified migration state. Re-preview and confirm migration, or abandon the saved migration state, then retry.",
+      "takeoverEnableConfirmLabel": "I confirm switching every bot to its external memory. Migration is optional unless you choose it above.",
+      "takeoverDisableConfirmLabel": "I confirm turning off global takeover and returning bots to native memory.",
+      "takeoverEnableAction": "Enable global takeover",
+      "takeoverDisableAction": "Disable global takeover"
     }
   },
   "menu": {

@@ -44,4 +44,5 @@ export type BotTidyUpRunnerDeps = {
   changed?: (botId: string) => void
   now: () => number
   unsettled?: UnsettledBotSessions
+  isNativeMemoryEnabled?: (bot: Bot) => boolean
 }

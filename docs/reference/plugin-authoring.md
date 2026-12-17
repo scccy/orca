@@ -877,11 +877,16 @@ Migration is owner-only, explicit, preview-first and per bot:
   enabled and the bot folder is contained inside the bots root. Symlinked source files/directories
   and paths escaping the bot home are rejected as `source_unreadable`, never followed. Preview
   returns a source summary (paths, sizes, hashes, digest; never raw memory text), per-bot blockers
-  (`not_authorized`, `provider_disabled`, `source_unreadable`, `no_source`), an `already_migrated`
-  status when the same source digest was already migrated, or a `previewToken` (15 minutes) bound
-  to the source digest and a target fingerprint (provider identity/config and bot config/secret
-  presence). Preview never calls provider `write`/`recall` and never writes bot files. A provider
-  without `nativeMemoryMigration` returns `supported: false`.
+  (`not_authorized`, `provider_disabled`, `source_unreadable`, `no_source`,
+  `migration_in_progress`, `migration_state_conflict`), an `already_migrated` status only for a
+  completed record with `recallVerified: true` whose source digest and current target fingerprint
+  (provider identity/config and bot config/secret presence) both match, or a `previewToken`
+  (15 minutes) bound to the source digest and target fingerprint. Preview never calls provider
+  `write`/`recall` and never writes bot files. Preview state writes are serialized in the config
+  store: an in-flight confirmed claim (`previewed` with a `claimToken`) cannot be overwritten or
+  cancelled by preview, and a blocked or repeated preview preserves an explicitly confirmed
+  unfinished obligation instead of silently clearing it. A provider without
+  `nativeMemoryMigration` returns `supported: false`.
 - `memoryProviders.confirmMigration { providerId, confirm: true, bots: [{ botId, previewToken }] }`
   re-verifies authorization, token, expiry, source digest and target fingerprint before any write.
   Stale/expired previews (`stale_preview`, `expired_preview`), unauthorized bots (`not_authorized`),
@@ -891,10 +896,38 @@ Migration is owner-only, explicit, preview-first and per bot:
   sha256 }, auth, authorization }`, where `authorization` is `{ granted: true, operation:
   'migrateBotMemory', caller: 'host-owner', providerId, botId, sourceDigest }`. Orca then calls
   `recall` with a probe derived from the source; only a verified match is marked `migrated` with
-  `recallVerification: { verified, matchedCount }`. Original files are never modified or deleted,
-  and secrets and raw memory text are not echoed in responses or logs.
-- `memoryProviders.cancelMigration { providerId, botIds? }` cancels previewed or failed migration
-  state without calling the provider.
+  `recallVerification: { verified, matchedCount }`. A confirmed claim is recorded before provider
+  writes and blocks preview, takeover readiness and cancellation while in flight. A failed attempt
+  is recorded as `failed` and blocks takeover until re-previewed and verified or cancelled. A
+  completed record is considered verified only while `recallVerified` is true and its
+  `targetFingerprint` still matches the current target; changing the target bank requires
+  re-preview and confirmation. Original files are never modified or deleted, and secrets and raw
+  memory text are not echoed in responses or logs.
+- `memoryProviders.cancelMigration { providerId, botIds? }` cancels previewed, failed, or completed
+  migration state (including abandoning unverified or old-target completed state) without calling
+  the provider. It never cancels an in-flight confirmed claim.
+
+### Global external memory takeover
+
+`memoryProviders.getGlobalTakeover` reports global takeover state and per-bot readiness. Every
+configured bot must be authorized for an installed, enabled provider that supports the session
+callbacks without exposing secrets, has a usable session MCP configuration, has all required
+admin and bot config/secret fields, and has no failed, confirmed unfinished/claimed preview, or
+unverified/stale-target completed migration record. An unconfirmed pure preview or cancelled
+record does allow takeover. Providers with `autoInject: false` / `autoRetain: false` are still
+ready. A bot list with no bots blocks takeover with `no_bots`.
+
+`memoryProviders.setGlobalTakeover { enabled, confirm }` is host-owner only and requires
+`confirm: true`. Enabling re-checks readiness and rejects when any bot is not ready; disabling is
+always allowed. The final enable write is serialized through the config store and rejects if the
+bot roster/authorization or migration/config state changed during the readiness check. Config
+read or write failures never clear the last valid takeover state or overwrite an existing config.
+While takeover is active, new sessions skip native `MEMORY.md` / `memory/`
+injection, native memory updates, and native memory tidy-up, and native memory edit/forget/undo
+RPCs and session search are rejected. Existing native files, SOUL, history and non-memory tools
+stay intact, and bot authorization is not changed. External memory recall/retention continues to
+use each bot's own provider bank; provider failures never fall back to native writes. Migration
+remains explicit and optional.
 
 ## Stability
 

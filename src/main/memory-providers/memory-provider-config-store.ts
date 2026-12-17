@@ -1,76 +1,45 @@
+import { readFileSync } from 'node:fs'
 import { chmod, mkdir, readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import * as z from 'zod'
 import {
-  MemoryProviderConfigValueSchema,
   stripSecretConfigFields,
   type MemoryProviderConfigField,
   type MemoryProviderConfigValue
 } from '../../shared/memory-providers/memory-provider-schemas'
-import { lazyZodSchema } from '../../shared/schema/lazy-zod-schema'
 import { inCredentialFileOrder, stageCredentialFile } from '../credentials/credential-file-io'
 import {
-  cancelMigrationRecords,
-  claimMigrationRecord,
-  completeMigrationRecord,
-  failMigrationRecord,
-  MemoryProviderMigrationRecordSchema,
-  memoryProviderMigrationKey,
-  type MemoryProviderMigrationClaimResult,
-  type MemoryProviderMigrationMap,
-  type MemoryProviderMigrationRecord
+  DEFAULT_DELEGATE_OPERATIONS,
+  type MemoryProviderDelegation,
+  type PersistedConfigFile
+} from './memory-provider-config-schema'
+import {
+  emptyPersistedConfigFile,
+  isEnoent,
+  parsePersistedConfigFile
+} from './memory-provider-config-file'
+import { MemoryProviderConfigMigrationOps } from './memory-provider-config-migrations'
+import type {
+  MemoryProviderMigrationClaimResult,
+  MemoryProviderMigrationPreviewWriteInput,
+  MemoryProviderMigrationPreviewWriteResult,
+  MemoryProviderMigrationRecord
 } from './memory-provider-migration-records'
+import {
+  nextTakeover,
+  normalizeTakeover,
+  type MemoryProviderGlobalTakeover
+} from './memory-provider-takeover'
 
 export {
   MEMORY_PROVIDER_MIGRATION_STATUSES,
   memoryProviderMigrationKey,
   type MemoryProviderMigrationClaimRejection,
   type MemoryProviderMigrationClaimResult,
+  type MemoryProviderMigrationPreviewWriteInput,
+  type MemoryProviderMigrationPreviewWriteResult,
   type MemoryProviderMigrationRecord,
   type MemoryProviderMigrationStatus
 } from './memory-provider-migration-records'
-
-const DEFAULT_DELEGATE_OPERATIONS = ['provisionBotKey', 'syncProjectKb', 'diagnose'] as const
-
-const ProviderEntrySchema = lazyZodSchema(() =>
-  z.object({
-    enabled: z.boolean().optional(),
-    adminConfig: z.record(z.string().min(1), MemoryProviderConfigValueSchema).optional()
-  })
-)
-
-const DelegationSchema = lazyZodSchema(() =>
-  z.object({
-    delegateBotId: z.string().min(1).nullable(),
-    allowedOperations: z.array(z.string().min(1)).optional(),
-    updatedAt: z.number().optional()
-  })
-)
-
-const ConfigFileSchema = lazyZodSchema(() =>
-  z.object({
-    version: z.literal(1),
-    providers: z.record(z.string().min(1), ProviderEntrySchema).optional(),
-    delegation: DelegationSchema.optional(),
-    migrations: z.record(z.string().min(1), MemoryProviderMigrationRecordSchema).optional()
-  })
-)
-
-export type MemoryProviderDelegation = {
-  delegateBotId: string | null
-  allowedOperations: string[]
-  updatedAt?: number
-}
-
-type PersistedConfigFile = {
-  version: 1
-  providers: Record<
-    string,
-    { enabled?: boolean; adminConfig?: Record<string, MemoryProviderConfigValue> }
-  >
-  delegation?: MemoryProviderDelegation
-  migrations?: MemoryProviderMigrationMap
-}
 
 export function defaultMemoryProviderConfigPath(userDataPath: string): string {
   return join(userDataPath, 'memory-providers', 'config.json')
@@ -78,9 +47,15 @@ export function defaultMemoryProviderConfigPath(userDataPath: string): string {
 
 export class MemoryProviderConfigStore {
   private readonly filePath: string
+  private readonly migrationOps: MemoryProviderConfigMigrationOps
+  private takeoverActiveCache: boolean | null = null
 
   constructor(filePath: string) {
     this.filePath = filePath
+    this.migrationOps = new MemoryProviderConfigMigrationOps({
+      readFile: () => this.readFile(),
+      mutate: (fn) => this.mutate(fn)
+    })
   }
 
   get path(): string {
@@ -157,24 +132,83 @@ export class MemoryProviderConfigStore {
     return delegation.delegateBotId === botId && delegation.allowedOperations.includes(operation)
   }
 
+  isTakeoverActiveSync(): boolean {
+    if (this.takeoverActiveCache !== null) {
+      return this.takeoverActiveCache
+    }
+    let raw: string
+    try {
+      raw = readFileSync(this.filePath, 'utf8')
+    } catch (error) {
+      if (isEnoent(error)) {
+        this.takeoverActiveCache = false
+        return false
+      }
+      throw error
+    }
+    const parsed = parsePersistedConfigFile(raw)
+    this.takeoverActiveCache = parsed.takeover?.active === true
+    return this.takeoverActiveCache
+  }
+
+  async getTakeover(): Promise<MemoryProviderGlobalTakeover> {
+    return normalizeTakeover((await this.readFile()).takeover)
+  }
+
+  async setTakeover(input: { active: boolean }): Promise<MemoryProviderGlobalTakeover> {
+    const next = nextTakeover(input.active, Date.now())
+    await this.mutate((file) => {
+      file.takeover = next
+    })
+    return next
+  }
+
+  async setTakeoverChecked(input: {
+    active: boolean
+    validate?: (file: PersistedConfigFile) => string | null
+  }): Promise<{
+    applied: boolean
+    takeover: MemoryProviderGlobalTakeover
+    error: string | null
+  }> {
+    let result: {
+      applied: boolean
+      takeover: MemoryProviderGlobalTakeover
+      error: string | null
+    } = {
+      applied: false,
+      takeover: normalizeTakeover(undefined),
+      error: null
+    }
+    await this.mutate((file) => {
+      if (input.active && input.validate) {
+        const error = input.validate(file)
+        if (error) {
+          result = { applied: false, takeover: normalizeTakeover(file.takeover), error }
+          return false
+        }
+      }
+      const next = nextTakeover(input.active, Date.now())
+      file.takeover = next
+      result = { applied: true, takeover: next, error: null }
+      return true
+    })
+    return result
+  }
+
+  async getConfigSnapshot(): Promise<PersistedConfigFile> {
+    return this.readFile()
+  }
+
   async getMigration(
     providerId: string,
     botId: string
   ): Promise<MemoryProviderMigrationRecord | null> {
-    const file = await this.readFile()
-    return file.migrations?.[memoryProviderMigrationKey(providerId, botId)] ?? null
+    return this.migrationOps.getMigration(providerId, botId)
   }
 
   async listMigrations(providerId: string): Promise<Record<string, MemoryProviderMigrationRecord>> {
-    const file = await this.readFile()
-    const prefix = `${providerId}\u0000`
-    const matching: Record<string, MemoryProviderMigrationRecord> = {}
-    for (const [key, record] of Object.entries(file.migrations ?? {})) {
-      if (key.startsWith(prefix)) {
-        matching[key.slice(prefix.length)] = record
-      }
-    }
-    return matching
+    return this.migrationOps.listMigrations(providerId)
   }
 
   async setMigration(
@@ -182,12 +216,15 @@ export class MemoryProviderConfigStore {
     botId: string,
     record: MemoryProviderMigrationRecord
   ): Promise<void> {
-    await this.mutate((file) => {
-      file.migrations = {
-        ...file.migrations,
-        [memoryProviderMigrationKey(providerId, botId)]: record
-      }
-    })
+    await this.migrationOps.setMigration(providerId, botId, record)
+  }
+
+  async saveMigrationPreview(
+    providerId: string,
+    botId: string,
+    input: MemoryProviderMigrationPreviewWriteInput
+  ): Promise<MemoryProviderMigrationPreviewWriteResult> {
+    return this.migrationOps.saveMigrationPreview(providerId, botId, input)
   }
 
   async claimMigration(
@@ -195,15 +232,7 @@ export class MemoryProviderConfigStore {
     botId: string,
     input: { previewTokenHash: string; claimToken: string; now: number }
   ): Promise<MemoryProviderMigrationClaimResult> {
-    let result: MemoryProviderMigrationClaimResult = { status: 'rejected', reason: 'not_previewed' }
-    await this.mutate((file) => {
-      const next = claimMigrationRecord(file.migrations, providerId, botId, input)
-      result = next.result
-      if (next.migrations) {
-        file.migrations = next.migrations
-      }
-    })
-    return result
+    return this.migrationOps.claimMigration(providerId, botId, input)
   }
 
   async completeMigration(
@@ -216,15 +245,7 @@ export class MemoryProviderConfigStore {
       now: number
     }
   ): Promise<boolean> {
-    let completed = false
-    await this.mutate((file) => {
-      const next = completeMigrationRecord(file.migrations, providerId, botId, input)
-      completed = next.completed
-      if (next.migrations) {
-        file.migrations = next.migrations
-      }
-    })
-    return completed
+    return this.migrationOps.completeMigration(providerId, botId, input)
   }
 
   async failMigration(
@@ -237,31 +258,19 @@ export class MemoryProviderConfigStore {
       now: number
     }
   ): Promise<boolean> {
-    let failed = false
-    await this.mutate((file) => {
-      const next = failMigrationRecord(file.migrations, providerId, botId, input)
-      failed = next.failed
-      if (next.migrations) {
-        file.migrations = next.migrations
-      }
-    })
-    return failed
+    return this.migrationOps.failMigration(providerId, botId, input)
   }
 
   async cancelMigrationPreviews(providerId: string, botIds?: readonly string[]): Promise<string[]> {
-    let cancelled: string[] = []
-    await this.mutate((file) => {
-      const next = cancelMigrationRecords(file.migrations, providerId, botIds, Date.now())
-      cancelled = next.cancelled
-      file.migrations = next.migrations
-    })
-    return cancelled
+    return this.migrationOps.cancelMigrationPreviews(providerId, botIds)
   }
 
-  private async mutate(fn: (file: PersistedConfigFile) => void): Promise<void> {
-    await inCredentialFileOrder(`${this.filePath}.mutation`, async () => {
+  private async mutate(fn: (file: PersistedConfigFile) => boolean | void): Promise<boolean> {
+    return inCredentialFileOrder(`${this.filePath}.mutation`, async () => {
       const file = await this.readFile()
-      fn(file)
+      if (fn(file) === false) {
+        return false
+      }
       const dir = dirname(this.filePath)
       await mkdir(dir, { recursive: true, mode: 0o700 })
       try {
@@ -273,42 +282,21 @@ export class MemoryProviderConfigStore {
       try {
         await chmod(this.filePath, 0o600)
       } catch {}
+      this.takeoverActiveCache = file.takeover?.active ?? false
+      return true
     })
   }
 
   private async readFile(): Promise<PersistedConfigFile> {
+    let raw: string
     try {
-      const raw = await readFile(this.filePath, 'utf8')
-      const parsed = ConfigFileSchema.safeParse(JSON.parse(raw))
-      if (!parsed.success) {
-        return { version: 1, providers: {} }
+      raw = await readFile(this.filePath, 'utf8')
+    } catch (error) {
+      if (isEnoent(error)) {
+        return emptyPersistedConfigFile()
       }
-      return {
-        version: 1,
-        providers: { ...parsed.data.providers },
-        ...(parsed.data.migrations
-          ? {
-              migrations: Object.fromEntries(
-                Object.entries(parsed.data.migrations).map(([key, record]) => [key, { ...record }])
-              )
-            }
-          : {}),
-        ...(parsed.data.delegation
-          ? {
-              delegation: {
-                delegateBotId: parsed.data.delegation.delegateBotId,
-                allowedOperations: parsed.data.delegation.allowedOperations ?? [
-                  ...DEFAULT_DELEGATE_OPERATIONS
-                ],
-                ...(parsed.data.delegation.updatedAt !== undefined
-                  ? { updatedAt: parsed.data.delegation.updatedAt }
-                  : {})
-              }
-            }
-          : {})
-      }
-    } catch {
-      return { version: 1, providers: {} }
+      throw error
     }
+    return parsePersistedConfigFile(raw)
   }
 }

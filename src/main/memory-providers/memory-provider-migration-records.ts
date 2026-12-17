@@ -43,6 +43,23 @@ export type MemoryProviderMigrationRecord = {
 
 export type MemoryProviderMigrationMap = Record<string, MemoryProviderMigrationRecord>
 
+export type MemoryProviderMigrationPreviewWriteInput =
+  | {
+      kind: 'ready'
+      previewTokenHash: string
+      expiresAt: number
+      sourceDigest: string
+      targetFingerprint: string
+    }
+  | { kind: 'blocked' }
+
+export type MemoryProviderMigrationPreviewWriteResult =
+  | { status: 'saved'; record: MemoryProviderMigrationRecord }
+  | { status: 'already_migrated'; record: MemoryProviderMigrationRecord }
+  | { status: 'claim_in_progress'; record: MemoryProviderMigrationRecord }
+  | { status: 'blocked'; record: MemoryProviderMigrationRecord | null }
+  | { status: 'cancelled'; record: MemoryProviderMigrationRecord }
+
 export function memoryProviderMigrationKey(providerId: string, botId: string): string {
   return `${providerId}\u0000${botId}`
 }
@@ -181,7 +198,7 @@ export function cancelMigrationRecords(
     if (
       !key.startsWith(prefix) ||
       (record.status === 'previewed' && record.claimToken !== undefined) ||
-      (record.status !== 'previewed' && record.status !== 'failed')
+      (record.status !== 'previewed' && record.status !== 'failed' && record.status !== 'completed')
     ) {
       continue
     }
@@ -193,4 +210,57 @@ export function cancelMigrationRecords(
     cancelled.push(botId)
   }
   return { cancelled, migrations: next }
+}
+
+export function applyMigrationPreviewRecord(
+  migrations: MemoryProviderMigrationMap | undefined,
+  providerId: string,
+  botId: string,
+  input: MemoryProviderMigrationPreviewWriteInput,
+  now: number
+): {
+  result: MemoryProviderMigrationPreviewWriteResult
+  migrations?: MemoryProviderMigrationMap
+} {
+  const key = memoryProviderMigrationKey(providerId, botId)
+  const existing = migrations?.[key] ?? null
+  if (existing?.status === 'previewed' && existing.claimToken !== undefined) {
+    return { result: { status: 'claim_in_progress', record: { ...existing } } }
+  }
+  if (input.kind === 'blocked') {
+    if (existing?.status === 'previewed' && existing.confirmed !== true) {
+      const cancelled: MemoryProviderMigrationRecord = { status: 'cancelled', updatedAt: now }
+      return {
+        result: { status: 'cancelled', record: cancelled },
+        migrations: { ...migrations, [key]: cancelled }
+      }
+    }
+    return {
+      result: { status: 'blocked', record: existing ? { ...existing } : null }
+    }
+  }
+  if (
+    existing?.status === 'completed' &&
+    existing.recallVerified === true &&
+    existing.sourceDigest === input.sourceDigest &&
+    existing.targetFingerprint === input.targetFingerprint
+  ) {
+    return { result: { status: 'already_migrated', record: { ...existing } } }
+  }
+  const keepConfirmed =
+    existing !== null &&
+    (existing.confirmed === true || existing.status === 'failed' || existing.status === 'completed')
+  const record: MemoryProviderMigrationRecord = {
+    status: 'previewed',
+    previewTokenHash: input.previewTokenHash,
+    expiresAt: input.expiresAt,
+    sourceDigest: input.sourceDigest,
+    targetFingerprint: input.targetFingerprint,
+    ...(keepConfirmed ? { confirmed: true } : {}),
+    updatedAt: now
+  }
+  return {
+    result: { status: 'saved', record: { ...record } },
+    migrations: { ...migrations, [key]: record }
+  }
 }

@@ -2346,6 +2346,8 @@
       "migrationConfirmLabel": "我确认将所选 Bot 的原生记忆导入其外部 Provider Bank。原文件保持不变。",
       "migrationConfirmAction": "确认迁移（{{count}}）",
       "migrationCancelAction": "取消预览",
+      "migrationAbandonAction": "放弃迁移状态",
+      "migrationIncompleteHint": "未完成或未核验的迁移状态会阻止全局接管。请重新预览并确认迁移，或放弃已保存的迁移状态。",
       "migrationReturnAction": "返回",
       "migrationTargetBankLabel": "目标 Bank",
       "migrationResultSummary": "已迁移 {{migrated}} 个 · 已迁移过 {{already}} 个 · 失败 {{failed}} 个",
@@ -2354,7 +2356,20 @@
       "migrationRecallUnverified": "召回核验未通过",
       "capability": {
         "nativeMemoryMigration": "原生记忆迁移"
-      }
+      },
+      "takeoverTitle": "全局外部记忆接管",
+      "takeoverDescription": "当所有 Bot 均就绪时，可显式将全部 Bot 切换到各自的外部记忆。之后新会话停止注入、写入和整理原生记忆文件；文件仍保留在磁盘上，Bot 的 SOUL 与普通工作流不变。",
+      "takeoverLoading": "正在检查 Bot 就绪状态…",
+      "takeoverActiveBadge": "接管已启用",
+      "takeoverInactiveBadge": "原生记忆生效中",
+      "takeoverBotReady": "就绪",
+      "takeoverBotNotReady": "未就绪",
+      "takeoverMigrationState": "迁移状态：{{state}}",
+      "takeoverMigrationIncompleteHint": "部分 Bot 存在未完成或未核验的迁移状态。请重新预览并确认迁移，或放弃已保存的迁移状态后重试。",
+      "takeoverEnableConfirmLabel": "我确认将全部 Bot 切换到各自的外部记忆。除非我在上方选择迁移，否则不要求先迁移。",
+      "takeoverDisableConfirmLabel": "我确认关闭全局接管并将 Bot 恢复为原生记忆。",
+      "takeoverEnableAction": "启用全局接管",
+      "takeoverDisableAction": "关闭全局接管"
     }
   },
   "menu": {

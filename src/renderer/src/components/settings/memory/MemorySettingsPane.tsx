@@ -5,6 +5,7 @@ import { SearchableSetting } from '../section-layout/SearchableSetting'
 import { getMemoryPaneSearchEntries } from './memory-search'
 import { MemoryPluginsSection } from './MemoryPluginsSection'
 import { MemoryMigrationSection } from './MemoryMigrationSection'
+import { MemoryGlobalTakeoverSection } from './MemoryGlobalTakeoverSection'
 import { MemoryProjectKbsSection } from './MemoryProjectKbsSection'
 import { MemoryBotConfigSection } from './MemoryBotConfigSection'
 
@@ -33,6 +34,7 @@ export function MemorySettingsPane({ target }: MemorySettingsPaneProps): React.J
         onRefresh={refresh}
       />
       <MemoryMigrationSection target={target} providers={providers} />
+      <MemoryGlobalTakeoverSection target={target} />
       <MemoryProjectKbsSection target={target} providers={providers} />
       <MemoryBotConfigSection target={target} />
     </SearchableSetting>

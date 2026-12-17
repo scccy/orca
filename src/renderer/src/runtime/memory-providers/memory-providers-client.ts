@@ -4,6 +4,7 @@ import type {
   MemoryProviderDelegation,
   MemoryProviderDescribeBotScopesResult,
   MemoryProviderDiagnoseResult,
+  MemoryProviderGlobalTakeoverStatus,
   MemoryProviderInitializeAuthorizedBotsResult,
   MemoryProviderListFieldOptionsResult,
   MemoryProviderListProjectKbsResult,
@@ -247,6 +248,24 @@ export async function cancelMemoryMigration(
   input: { providerId: string; botIds?: string[] }
 ): Promise<MemoryProviderMigrationCancelResult> {
   const result = await call<MemoryProviderMigrationCancelResult>(target, 'cancelMigration', input)
+  emitMemoryProvidersChanged(getRuntimeTargetHostId(target))
+  return result
+}
+
+export function getMemoryGlobalTakeover(
+  target: RuntimeClientTarget
+): Promise<MemoryProviderGlobalTakeoverStatus> {
+  return call<MemoryProviderGlobalTakeoverStatus>(target, 'getGlobalTakeover')
+}
+
+export async function setMemoryGlobalTakeover(
+  target: RuntimeClientTarget,
+  input: { enabled: boolean }
+): Promise<MemoryProviderGlobalTakeoverStatus> {
+  const result = await call<MemoryProviderGlobalTakeoverStatus>(target, 'setGlobalTakeover', {
+    enabled: input.enabled,
+    confirm: true
+  })
   emitMemoryProvidersChanged(getRuntimeTargetHostId(target))
   return result
 }

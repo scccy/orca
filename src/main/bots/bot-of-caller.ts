@@ -7,6 +7,7 @@ import { botToolRelay, type BotToolRelay } from './tool-relay/bot-tool-relay'
 export type BotCallerRuntime = {
   bots: Pick<BotController, 'enabled' | 'list'>
   lookAround: Pick<BotLookAroundStore, 'botOfLook'>
+  memoryProviders?: { isGlobalTakeoverActiveSync(): boolean }
 }
 
 /**

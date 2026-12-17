@@ -204,3 +204,21 @@ export type MemoryProviderMigrationCancelResult = {
   providerId: string
   cancelledBotIds: string[]
 }
+
+export type MemoryProviderGlobalTakeoverBotReadiness = {
+  botId: string
+  botName: string
+  providerId: string | null
+  providerName: string | null
+  ready: boolean
+  blockers: string[]
+  migration: 'none' | 'previewed' | 'completed' | 'failed' | 'cancelled'
+}
+
+export type MemoryProviderGlobalTakeoverStatus = {
+  active: boolean
+  activatedAt?: number
+  canEnable: boolean
+  blockers: string[]
+  bots: MemoryProviderGlobalTakeoverBotReadiness[]
+}

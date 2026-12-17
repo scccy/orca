@@ -52,6 +52,8 @@ export function MigrationPreviewResults({
   onCancel: () => void
 }): React.JSX.Element {
   const t = useTranslate()
+  const canCancel =
+    readyCount > 0 || previews.bots.some((bot) => bot.blockers.includes('migration_incomplete'))
   return (
     <div className="space-y-2 rounded-md border border-border bg-muted/20 px-3 py-2 text-xs">
       {!previews.supported ? (
@@ -105,42 +107,54 @@ export function MigrationPreviewResults({
                   {bot.blockers.length > 0 ? (
                     <p className="text-destructive">{bot.blockers.join(', ')}</p>
                   ) : null}
+                  {bot.blockers.includes('migration_incomplete') ? (
+                    <p className="text-muted-foreground">
+                      {t(
+                        'settings.memory.migrationIncompleteHint',
+                        'Unfinished or unverified migration state blocks global takeover. Re-preview and confirm migration, or abandon the saved migration state.'
+                      )}
+                    </p>
+                  ) : null}
                 </li>
               )
             })}
           </ul>
-          {readyCount > 0 ? (
+          {canCancel ? (
             <div className="space-y-2 border-t border-border/70 pt-2">
-              <label className="flex items-start gap-2">
-                <input
-                  type="checkbox"
-                  checked={confirmChecked}
-                  onChange={(event) => onConfirmCheckedChange(event.target.checked)}
-                />
-                <span>
-                  {t(
-                    'settings.memory.migrationConfirmLabel',
-                    'I confirm importing the selected bots’ native memory into their external provider banks. Original files stay untouched.'
-                  )}
-                </span>
-              </label>
+              {readyCount > 0 ? (
+                <label className="flex items-start gap-2">
+                  <input
+                    type="checkbox"
+                    checked={confirmChecked}
+                    onChange={(event) => onConfirmCheckedChange(event.target.checked)}
+                  />
+                  <span>
+                    {t(
+                      'settings.memory.migrationConfirmLabel',
+                      'I confirm importing the selected bots’ native memory into their external provider banks. Original files stay untouched.'
+                    )}
+                  </span>
+                </label>
+              ) : null}
               <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="xs"
-                  disabled={confirming || !confirmChecked}
-                  onClick={onConfirm}
-                >
-                  {confirming ? (
-                    <Loader2 className="size-3 animate-spin" />
-                  ) : (
-                    <ShieldAlert className="size-3" />
-                  )}
-                  {t('settings.memory.migrationConfirmAction', 'Confirm migration ({{count}})', {
-                    count: readyCount
-                  })}
-                </Button>
+                {readyCount > 0 ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    disabled={confirming || !confirmChecked}
+                    onClick={onConfirm}
+                  >
+                    {confirming ? (
+                      <Loader2 className="size-3 animate-spin" />
+                    ) : (
+                      <ShieldAlert className="size-3" />
+                    )}
+                    {t('settings.memory.migrationConfirmAction', 'Confirm migration ({{count}})', {
+                      count: readyCount
+                    })}
+                  </Button>
+                ) : null}
                 <Button
                   type="button"
                   variant="ghost"
@@ -148,7 +162,9 @@ export function MigrationPreviewResults({
                   disabled={cancelling}
                   onClick={onCancel}
                 >
-                  {t('settings.memory.migrationCancelAction', 'Cancel preview')}
+                  {readyCount > 0
+                    ? t('settings.memory.migrationCancelAction', 'Cancel preview')
+                    : t('settings.memory.migrationAbandonAction', 'Abandon migration state')}
                 </Button>
               </div>
             </div>

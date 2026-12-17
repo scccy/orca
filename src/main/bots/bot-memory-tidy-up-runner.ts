@@ -3,8 +3,9 @@
 // run is one History row whose Undo puts MEMORY.md back. Files in memory/ are written first.
 import { randomUUID } from 'node:crypto'
 import { botMemoryDate } from '../../shared/bot-memory-lines'
-import { botNativeMemoryOn, tidyUpSupported, type Bot } from '../../shared/bot-types'
+import type { Bot } from '../../shared/bot-types'
 import { botTidyUp, type TidyNowRefusal } from '../../shared/bots/bot-tidy-up'
+import { effectiveTidyBot, findTidyBot, tidyBotBusy, tidyBotIdle } from './bot-memory-tidy-up-gate'
 import {
   type BackgroundRunWatch,
   stopIfKept,
@@ -74,16 +75,16 @@ export class BotTidyUpRunner {
 
   /** None of the bot's conversations is running a turn, and it may tidy at all. */
   private idle(bot: Bot): boolean {
-    return !bot.paused && botNativeMemoryOn(bot) && tidyUpSupported(bot.agent) && !this.busy(bot)
+    return tidyBotIdle(bot, this.deps.isNativeMemoryEnabled, (entry) => this.busy(entry))
   }
 
   private busy(bot: Bot): boolean {
-    return this.unsettled.has(bot.id, this.deps.turnRunning) || this.deps.busy(bot)
+    return tidyBotBusy(bot, this.unsettled, this.deps.turnRunning, this.deps.busy)
   }
 
   /** Settings' and the phone's Tidy now: a run now, on whatever chats are new, even none. */
   tidyNow(botId: string): { started: true } | { refused: TidyNowRefusal } {
-    const bot = this.deps.bots().find((entry) => entry.id === botId)
+    const bot = findTidyBot(this.deps.bots(), botId, this.deps.isNativeMemoryEnabled)
     const waiting = bot !== undefined && this.slots.waiting(bot.id)
     const refusal = tidyNowRefusal(bot, {
       running: bot ? this.slots.holds(bot.id) && !waiting : false,
@@ -133,7 +134,7 @@ export class BotTidyUpRunner {
     const before = sessionId ? withoutBackgroundRun(state, sessionId) : state
     return (
       (sessionId !== undefined || !this.slots.holds(bot.id)) &&
-      tidyUpOwed(bot, before, now) &&
+      tidyUpOwed(effectiveTidyBot(bot, this.deps.isNativeMemoryEnabled), before, now) &&
       this.idle(bot)
     )
   }
@@ -345,5 +346,3 @@ export class BotTidyUpRunner {
     }
   }
 }
-
-export type { BotTidyUpRunnerDeps } from './bot-memory-tidy-up-runner-deps'

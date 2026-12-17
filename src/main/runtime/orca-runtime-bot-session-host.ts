@@ -69,10 +69,11 @@ export abstract class OrcaRuntimeWithBotSessionHost extends OrcaRuntimeWithBots 
         recentChats: (botId, sessionId) => this.botSessions.recentChats(botId, sessionId),
         unansweredQuestionNote: (...args) => this.botSessions.unansweredQuestionNote(...args),
         botChats: (bot, sessionId) => this.botSessions.chatsOf(bot, sessionId),
-        pairedBotRosters: this.pairedBotRosters.read,
+        pairedBotRosters: (servers) => this.pairedBotRosters.read(servers),
         clientName: (installationId) => listeningClients(this, installationId)[0]?.name ?? null,
         scrubToolSecrets: (bot, agent) => this.scrubBotToolSecrets(bot, agent),
-        memoryCoordinator: this.memoryProviders.coordinator
+        memoryCoordinator: this.memoryProviders.coordinator,
+        isNativeMemoryEnabled: (botId) => this.memoryProviders.isNativeMemoryEnabledById(botId)
       }),
       onStructuredHostInstalled: (
         host: Parameters<typeof this.memoryProviders.coordinator.attachTurnCompletionHost>[0]

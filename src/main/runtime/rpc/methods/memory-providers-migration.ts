@@ -8,7 +8,8 @@ import type {
 import {
   MemoryProvidersCancelMigrationParams,
   MemoryProvidersConfirmMigrationParams,
-  MemoryProvidersPreviewMigrationParams
+  MemoryProvidersPreviewMigrationParams,
+  MemoryProvidersSetGlobalTakeoverParams
 } from '../../../../shared/rpc-contract/memory-providers-params'
 import {
   readNativeMemorySource,
@@ -24,9 +25,11 @@ import {
   migrationCapable,
   previewTokenHash,
   sourceSummary,
+  stableJson,
   PREVIEW_TTL_MS
 } from './memory-providers-migration-preview-state'
 import { migrateBotForProvider } from './memory-providers-migration-executor'
+import { computeGlobalTakeoverStatus } from './memory-providers-takeover-status'
 
 export const MEMORY_PROVIDER_MIGRATION_METHODS = [
   defineMethod({
@@ -37,13 +40,12 @@ export const MEMORY_PROVIDER_MIGRATION_METHODS = [
       ownerOnly(context, 'Only the host owner can preview native memory migration')
       const service = context.runtime.memoryProviders
       const entry = requireProviderEntry(service, params.providerId)
-      const capabilitiesDeclared = entry.capabilitiesDeclared
       const supported = migrationCapable(entry)
       if (!supported) {
         return {
           providerId: params.providerId,
           supported: false,
-          capabilitiesDeclared,
+          capabilitiesDeclared: entry.capabilitiesDeclared,
           source: 'native-memory',
           bots: []
         }
@@ -92,32 +94,16 @@ export const MEMORY_PROVIDER_MIGRATION_METHODS = [
           params.providerId,
           bot
         )
-        const existing = await service.configStore.getMigration(params.providerId, bot.id)
-        const alreadyMigrated =
-          blockers.length === 0 &&
-          existing?.status === 'completed' &&
-          existing.sourceDigest === source.digest &&
-          existing.targetFingerprint === targetFingerprint
-        if (alreadyMigrated) {
-          previews.push({
-            botId: bot.id,
-            botName: bot.name,
-            authorized,
-            status: 'already_migrated',
-            blockers: [],
-            source: {
-              ...sourceSummary(source),
-              files: sourceSummary(source).files
-            }
-          })
-          continue
-        }
         if (blockers.length > 0) {
-          if (existing?.status === 'previewed') {
-            await service.configStore.setMigration(params.providerId, bot.id, {
-              status: 'cancelled',
-              updatedAt: Date.now()
-            })
+          const blockedWrite = await service.configStore.saveMigrationPreview(
+            params.providerId,
+            bot.id,
+            { kind: 'blocked' }
+          )
+          if (blockedWrite.status === 'claim_in_progress') {
+            if (!blockers.includes('migration_in_progress')) {
+              blockers.push('migration_in_progress')
+            }
           }
           previews.push({
             botId: bot.id,
@@ -131,16 +117,42 @@ export const MEMORY_PROVIDER_MIGRATION_METHODS = [
         }
         const token = randomUUID()
         const expiresAt = Date.now() + PREVIEW_TTL_MS
-        const keepConfirmed = existing?.confirmed === true && existing.status !== 'completed'
-        await service.configStore.setMigration(params.providerId, bot.id, {
-          status: 'previewed',
-          previewTokenHash: previewTokenHash(token),
-          expiresAt,
-          sourceDigest: source.digest,
-          targetFingerprint,
-          ...(keepConfirmed ? { confirmed: true } : {}),
-          updatedAt: Date.now()
-        })
+        const writeResult = await service.configStore.saveMigrationPreview(
+          params.providerId,
+          bot.id,
+          {
+            kind: 'ready',
+            previewTokenHash: previewTokenHash(token),
+            expiresAt,
+            sourceDigest: source.digest,
+            targetFingerprint
+          }
+        )
+        if (writeResult.status === 'already_migrated') {
+          previews.push({
+            botId: bot.id,
+            botName: bot.name,
+            authorized,
+            status: 'already_migrated',
+            blockers: [],
+            source: sourceSummary(source)
+          })
+          continue
+        }
+        if (writeResult.status !== 'saved') {
+          previews.push({
+            botId: bot.id,
+            botName: bot.name,
+            authorized,
+            status: 'blocked',
+            blockers:
+              writeResult.status === 'claim_in_progress'
+                ? ['migration_in_progress']
+                : ['migration_state_conflict'],
+            source: sourceSummary(source)
+          })
+          continue
+        }
         previews.push({
           botId: bot.id,
           botName: bot.name,
@@ -155,7 +167,7 @@ export const MEMORY_PROVIDER_MIGRATION_METHODS = [
       return {
         providerId: params.providerId,
         supported: true,
-        capabilitiesDeclared,
+        capabilitiesDeclared: entry.capabilitiesDeclared,
         source: 'native-memory',
         bots: previews
       }
@@ -220,6 +232,66 @@ export const MEMORY_PROVIDER_MIGRATION_METHODS = [
         params.botIds
       )
       return { providerId: params.providerId, cancelledBotIds }
+    }
+  }),
+  defineMethod({
+    name: 'memoryProviders.getGlobalTakeover',
+    ...notShared('host-admin'),
+    params: null,
+    handler: async (_params, context) => {
+      ownerOnly(context, 'Only the host owner can view global memory takeover status')
+      return computeGlobalTakeoverStatus(context, context.runtime.memoryProviders)
+    }
+  }),
+  defineMethod({
+    name: 'memoryProviders.setGlobalTakeover',
+    ...notShared('host-admin'),
+    params: MemoryProvidersSetGlobalTakeoverParams,
+    handler: async (params, context) => {
+      ownerOnly(context, 'Only the host owner can change global memory takeover')
+      if (!params.confirm) {
+        throw new InvalidArgumentError(
+          'Explicit confirmation is required to change global memory takeover'
+        )
+      }
+      const service = context.runtime.memoryProviders
+      if (params.enabled) {
+        const botSignature = stableJson(context.runtime.bots.list())
+        const configSignature = stableJson(await service.configStore.getConfigSnapshot())
+        const readiness = await computeGlobalTakeoverStatus(context, service)
+        if (!readiness.canEnable || readiness.bots.some((bot) => !bot.ready)) {
+          const details = readiness.bots
+            .filter((bot) => !bot.ready)
+            .map((bot) => `${bot.botName} (${bot.blockers.join(', ')})`)
+            .join('; ')
+          throw new InvalidArgumentError(
+            `Global memory takeover requires every bot to be ready${details ? `: ${details}` : ''}`
+          )
+        }
+        const current = await service.configStore.getTakeover()
+        if (!current.active) {
+          const write = await service.configStore.setTakeoverChecked({
+            active: true,
+            validate: (file) => {
+              if (
+                stableJson(context.runtime.bots.list()) !== botSignature ||
+                stableJson(file) !== configSignature
+              ) {
+                return 'Global memory takeover requires every bot to be ready: bot list or migration state changed during check; retry'
+              }
+              return null
+            }
+          })
+          if (!write.applied) {
+            throw new InvalidArgumentError(
+              write.error ?? 'Global memory takeover requires every bot to be ready'
+            )
+          }
+        }
+      } else {
+        await service.configStore.setTakeover({ active: false })
+      }
+      return computeGlobalTakeoverStatus(context, service)
     }
   })
 ] as const

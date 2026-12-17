@@ -101,6 +101,13 @@ export const MemoryProvidersCancelMigrationParams = lazyZodSchema(() =>
   })
 )
 
+export const MemoryProvidersSetGlobalTakeoverParams = lazyZodSchema(() =>
+  z.object({
+    enabled: z.boolean(),
+    confirm: z.boolean()
+  })
+)
+
 export const MemoryProvidersUpdateBotSecretsParams = lazyZodSchema(() =>
   z.object({
     botId: z.string().min(1),
