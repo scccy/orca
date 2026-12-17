@@ -88,6 +88,14 @@ jobs:
           done
           test -f "$profile/orca-profile-index.json"
           kill -0 "$first_pid"
+          osascript -e 'tell application "System Events" to tell process "orca" to set frontmost to true'
+          visible_window=''
+          for _ in $(seq 1 30); do
+            visible_window=$(osascript -e 'tell application "System Events" to tell process "orca" to if visible then get name of every window' 2>/dev/null || true)
+            if [[ -n "$visible_window" ]]; then break; fi
+            sleep 1
+          done
+          test -n "$visible_window"
           env -u ORCA_ZANGAI_BUILD -u ORCA_USER_DATA_PATH -u ORCA_E2E_USER_DATA_DIR -u ORCA_DEV_USER_DATA_PATH HOME="$smoke_home" "$executable" >"$RUNNER_TEMP/zangai-second.log" 2>&1 &
           second_pid=$!
           second_status=''
@@ -104,7 +112,9 @@ jobs:
             exit 1
           fi
           kill -0 "$first_pid"
-          echo "Packaged profile root created; duplicate launch exited with status $second_status while the first process remained alive." >> "$GITHUB_STEP_SUMMARY"
+          visible_after_reopen=$(osascript -e 'tell application "System Events" to tell process "orca" to if visible then get name of every window' 2>/dev/null || true)
+          test -n "$visible_after_reopen"
+          echo "Packaged profile root created; visible window '$visible_window' remained available after duplicate launch status $second_status." >> "$GITHUB_STEP_SUMMARY"
       - name: Verify the app and make a disk image
         shell: bash
         run: |
