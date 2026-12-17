@@ -24,6 +24,7 @@ import {
   supportsDocuments
 } from './memory-providers-prbots-support'
 import { toPrBotProject } from './memory-providers-prbots-bot-links'
+import { revalidateKnowledgeTarget } from './memory-providers-prbots-revalidation'
 
 export const MEMORY_PROVIDER_PR_BOT_ADMIN_METHODS = [
   defineMethod({
@@ -104,17 +105,19 @@ export const MEMORY_PROVIDER_PR_BOT_READ_METHODS = [
       if (!supportsDocuments(target.api)) {
         return { supported: false, documents: [], degradedReason: DEGRADED_DOCS_UNSUPPORTED }
       }
-      const documents = await callProvider('listDocuments', target.timeoutMs, target.auth, () =>
-        target.api!.listDocuments!({
-          projectKey: target.access.projectKey,
+      let checked = await revalidateKnowledgeTarget(context, service, params, target)
+      const documents = await callProvider('listDocuments', checked.timeoutMs, checked.auth, () =>
+        checked.api!.listDocuments!({
+          projectKey: checked.access.projectKey,
           ...(params.kbId ? { kbId: params.kbId } : {}),
           ...(params.query ? { query: params.query } : {}),
-          ...authFields(target.auth, target.access.bot)
+          ...authFields(checked.auth, checked.access.bot)
         })
       )
+      checked = await revalidateKnowledgeTarget(context, service, params, checked)
       return {
         supported: true,
-        documents: filterProjectDocuments(documents, target.access.projectKey, params.kbId)
+        documents: filterProjectDocuments(documents, checked.access.projectKey, params.kbId)
       }
     }
   }),
@@ -147,7 +150,9 @@ export const MEMORY_PROVIDER_PR_BOT_READ_METHODS = [
           degradedReason: DEGRADED_SHARED_KNOWLEDGE_UNSUPPORTED
         }
       }
-      const ensured = await ensureProjectKb(target, params.projectName)
+      let checked = await revalidateKnowledgeTarget(context, service, params, target)
+      const ensured = await ensureProjectKb(checked, params.projectName)
+      checked = await revalidateKnowledgeTarget(context, service, params, checked)
       return { ...base, supported: true, kbId: ensured.kbId, created: ensured.created }
     }
   }),
@@ -164,16 +169,18 @@ export const MEMORY_PROVIDER_PR_BOT_READ_METHODS = [
       if (!supportsDocuments(target.api)) {
         return { supported: false, document: null, degradedReason: DEGRADED_DOCS_UNSUPPORTED }
       }
-      const document = await callProvider('getDocument', target.timeoutMs, target.auth, () =>
-        target.api!.getDocument!({
-          projectKey: target.access.projectKey,
+      let checked = await revalidateKnowledgeTarget(context, service, params, target)
+      const document = await callProvider('getDocument', checked.timeoutMs, checked.auth, () =>
+        checked.api!.getDocument!({
+          projectKey: checked.access.projectKey,
           ...(params.kbId ? { kbId: params.kbId } : {}),
           documentId: params.documentId,
-          ...authFields(target.auth, target.access.bot)
+          ...authFields(checked.auth, checked.access.bot)
         })
       )
+      checked = await revalidateKnowledgeTarget(context, service, params, checked)
       if (document) {
-        assertDocumentProject(document, target.access.projectKey, params.kbId)
+        assertDocumentProject(document, checked.access.projectKey, params.kbId, params.documentId)
       }
       return { supported: true, document }
     }

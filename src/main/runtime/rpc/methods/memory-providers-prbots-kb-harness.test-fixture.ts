@@ -190,13 +190,17 @@ export async function setupHarness() {
     ensureStructuredAgentSessionHost: async () => {},
     bots: {
       list: () => bots,
-      update: async (botId: string, updater: (bot: Bot) => Partial<Bot>) => {
+      update: async (botId: string, updater: (bot: Bot) => Partial<Bot> | null) => {
         const index = bots.findIndex((bot) => bot.id === botId)
         if (index === -1) {
           throw new Error(`Bot "${botId}" not found`)
         }
         const current = bots[index]!
-        bots[index] = { ...current, ...updater(current), updatedAt: current.updatedAt + 1 }
+        const updates = updater(current)
+        if (updates === null) {
+          return current
+        }
+        bots[index] = { ...current, ...updates, updatedAt: current.updatedAt + 1 }
         return bots[index]!
       }
     }
@@ -224,11 +228,20 @@ export async function setupHarness() {
       },
       { caller, ...(options?.pairedDeviceId ? { pairedDeviceId: options.pairedDeviceId } : {}) }
     )
+  const replaceBot = (botId: string, update: (bot: Bot) => Bot): Bot => {
+    const index = bots.findIndex((bot) => bot.id === botId)
+    if (index === -1) {
+      throw new Error(`Bot "${botId}" not found`)
+    }
+    bots[index] = update(bots[index]!)
+    return bots[index]!
+  }
   return {
     dir,
     dirA,
     dirB,
     bots,
+    replaceBot,
     service,
     fake,
     legacy,

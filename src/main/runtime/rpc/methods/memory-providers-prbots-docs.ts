@@ -1,27 +1,24 @@
 import {
-  MemoryProvidersBindProjectKbParams,
   MemoryProvidersCreateProjectDocumentParams,
   MemoryProvidersDeleteProjectDocumentParams,
-  MemoryProvidersDeleteProjectKbParams,
-  MemoryProvidersUnbindProjectKbParams,
   MemoryProvidersUpdateProjectDocumentParams
 } from '../../../../shared/rpc-contract/memory-providers-params'
 import { defineMethod, InvalidArgumentError, notShared } from '../core'
 import { assertDocumentProject } from './memory-providers-prbots-document-guards'
 import {
-  assertProjectKb,
+  revalidateKnowledgeTarget,
+  revalidateProjectKbTarget
+} from './memory-providers-prbots-revalidation'
+import {
   authFields,
   callProvider,
   DEGRADED_DOCS_UNSUPPORTED,
-  DEGRADED_KB_DELETE_UNSUPPORTED,
   DEGRADED_PROVIDER_DISABLED,
-  DEGRADED_SHARED_KNOWLEDGE_UNSUPPORTED,
   ensureProjectKb,
   requireProjectDocument,
   resolveSharedKnowledge,
   supportsDocuments
 } from './memory-providers-prbots-support'
-import { updateBotLinkedProjectKeys } from './memory-providers-prbots-bot-links'
 
 export const MEMORY_PROVIDER_PR_BOT_DOCUMENT_METHODS = [
   defineMethod({
@@ -30,17 +27,22 @@ export const MEMORY_PROVIDER_PR_BOT_DOCUMENT_METHODS = [
     params: MemoryProvidersCreateProjectDocumentParams,
     handler: async (params, context) => {
       const service = context.runtime.memoryProviders
-      const target = await resolveSharedKnowledge(context, service, params)
+      let target = await resolveSharedKnowledge(context, service, params)
       if (!target.enabled) {
         return { supported: false, document: null, degradedReason: DEGRADED_PROVIDER_DISABLED }
       }
       if (!supportsDocuments(target.api)) {
         return { supported: false, document: null, degradedReason: DEGRADED_DOCS_UNSUPPORTED }
       }
-      if (params.kbId) {
-        await assertProjectKb(target, params.kbId)
+      let kbId = params.kbId
+      if (kbId) {
+        target = await revalidateProjectKbTarget(context, service, params, target, kbId)
+      } else {
+        target = await revalidateKnowledgeTarget(context, service, params, target)
+        kbId = (await ensureProjectKb(target)).kbId
+        target = await revalidateKnowledgeTarget(context, service, params, target)
       }
-      const kbId = params.kbId ?? (await ensureProjectKb(target)).kbId
+      target = await revalidateKnowledgeTarget(context, service, params, target)
       const document = await callProvider('createDocument', target.timeoutMs, target.auth, () =>
         target.api!.createDocument!({
           projectKey: target.access.projectKey,
@@ -51,6 +53,7 @@ export const MEMORY_PROVIDER_PR_BOT_DOCUMENT_METHODS = [
           ...authFields(target.auth, target.access.bot)
         })
       )
+      target = await revalidateKnowledgeTarget(context, service, params, target)
       assertDocumentProject(document, target.access.projectKey, kbId)
       return { supported: true, document }
     }
@@ -64,7 +67,7 @@ export const MEMORY_PROVIDER_PR_BOT_DOCUMENT_METHODS = [
         throw new InvalidArgumentError('title, content, or path is required')
       }
       const service = context.runtime.memoryProviders
-      const target = await resolveSharedKnowledge(context, service, params)
+      let target = await resolveSharedKnowledge(context, service, params)
       if (!target.enabled) {
         return { supported: false, document: null, degradedReason: DEGRADED_PROVIDER_DISABLED }
       }
@@ -72,6 +75,7 @@ export const MEMORY_PROVIDER_PR_BOT_DOCUMENT_METHODS = [
         return { supported: false, document: null, degradedReason: DEGRADED_DOCS_UNSUPPORTED }
       }
       const existing = await requireProjectDocument(target, params)
+      target = await revalidateKnowledgeTarget(context, service, params, target)
       const document = await callProvider('updateDocument', target.timeoutMs, target.auth, () =>
         target.api!.updateDocument!({
           projectKey: target.access.projectKey,
@@ -83,8 +87,9 @@ export const MEMORY_PROVIDER_PR_BOT_DOCUMENT_METHODS = [
           ...authFields(target.auth, target.access.bot)
         })
       )
+      target = await revalidateKnowledgeTarget(context, service, params, target)
       if (document) {
-        assertDocumentProject(document, target.access.projectKey, existing.kbId)
+        assertDocumentProject(document, target.access.projectKey, existing.kbId, params.documentId)
       }
       return { supported: true, document }
     }
@@ -95,7 +100,7 @@ export const MEMORY_PROVIDER_PR_BOT_DOCUMENT_METHODS = [
     params: MemoryProvidersDeleteProjectDocumentParams,
     handler: async (params, context) => {
       const service = context.runtime.memoryProviders
-      const target = await resolveSharedKnowledge(context, service, params)
+      let target = await resolveSharedKnowledge(context, service, params)
       if (!target.enabled) {
         return { supported: false, deleted: false, degradedReason: DEGRADED_PROVIDER_DISABLED }
       }
@@ -103,6 +108,7 @@ export const MEMORY_PROVIDER_PR_BOT_DOCUMENT_METHODS = [
         return { supported: false, deleted: false, degradedReason: DEGRADED_DOCS_UNSUPPORTED }
       }
       const existing = await requireProjectDocument(target, params)
+      target = await revalidateKnowledgeTarget(context, service, params, target)
       const result = await callProvider('deleteDocument', target.timeoutMs, target.auth, () =>
         target.api!.deleteDocument!({
           projectKey: target.access.projectKey,
@@ -111,154 +117,8 @@ export const MEMORY_PROVIDER_PR_BOT_DOCUMENT_METHODS = [
           ...authFields(target.auth, target.access.bot)
         })
       )
+      target = await revalidateKnowledgeTarget(context, service, params, target)
       return { supported: true, deleted: result.ok }
-    }
-  }),
-  defineMethod({
-    name: 'memoryProviders.deleteProjectKb',
-    ...notShared('workspace'),
-    params: MemoryProvidersDeleteProjectKbParams,
-    handler: async (params, context) => {
-      const service = context.runtime.memoryProviders
-      const target = await resolveSharedKnowledge(context, service, params)
-      if (!target.enabled) {
-        return { supported: false, deleted: false, degradedReason: DEGRADED_PROVIDER_DISABLED }
-      }
-      if (!target.api?.deleteProjectKB) {
-        return {
-          supported: false,
-          deleted: false,
-          degradedReason: DEGRADED_KB_DELETE_UNSUPPORTED
-        }
-      }
-      await assertProjectKb(target, params.kbId)
-      const result = await callProvider('deleteProjectKB', target.timeoutMs, target.auth, () =>
-        target.api!.deleteProjectKB!({
-          projectKey: target.access.projectKey,
-          ...(params.kbId ? { kbId: params.kbId } : {}),
-          ...authFields(target.auth, target.access.bot)
-        })
-      )
-      return { supported: true, deleted: result.ok }
-    }
-  }),
-  defineMethod({
-    name: 'memoryProviders.bindProjectKb',
-    ...notShared('workspace'),
-    params: MemoryProvidersBindProjectKbParams,
-    handler: async (params, context) => {
-      const service = context.runtime.memoryProviders
-      const target = await resolveSharedKnowledge(context, service, params, {
-        allowTargetBot: true
-      })
-      const bot = target.access.targetBot ?? target.access.bot
-      if (!target.enabled) {
-        return {
-          supported: false,
-          bound: false,
-          providerId: target.providerId,
-          projectKey: target.access.projectKey,
-          botId: bot.id,
-          degradedReason: DEGRADED_PROVIDER_DISABLED
-        }
-      }
-      if (!target.api?.linkBotToProjectKB) {
-        return {
-          supported: false,
-          bound: false,
-          providerId: target.providerId,
-          projectKey: target.access.projectKey,
-          botId: bot.id,
-          degradedReason: DEGRADED_SHARED_KNOWLEDGE_UNSUPPORTED
-        }
-      }
-      await assertProjectKb(target, params.kbId)
-      const result = await callProvider('linkBotToProjectKB', target.timeoutMs, target.auth, () =>
-        target.api!.linkBotToProjectKB!({
-          botId: bot.id,
-          projectKey: target.access.projectKey,
-          ...(params.kbId ? { kbId: params.kbId } : {}),
-          permission: params.permission ?? 'ro',
-          ...authFields(target.auth, bot)
-        })
-      )
-      if (result.ok) {
-        await updateBotLinkedProjectKeys(
-          context,
-          bot,
-          target.providerId,
-          target.access.projectKey,
-          true
-        )
-      }
-      return {
-        supported: true,
-        bound: result.ok,
-        providerId: target.providerId,
-        projectKey: target.access.projectKey,
-        botId: bot.id
-      }
-    }
-  }),
-  defineMethod({
-    name: 'memoryProviders.unbindProjectKb',
-    ...notShared('workspace'),
-    params: MemoryProvidersUnbindProjectKbParams,
-    handler: async (params, context) => {
-      const service = context.runtime.memoryProviders
-      const target = await resolveSharedKnowledge(context, service, params, {
-        allowTargetBot: true
-      })
-      const bot = target.access.targetBot ?? target.access.bot
-      if (!target.enabled) {
-        return {
-          supported: false,
-          unlinked: false,
-          providerId: target.providerId,
-          projectKey: target.access.projectKey,
-          botId: bot.id,
-          degradedReason: DEGRADED_PROVIDER_DISABLED
-        }
-      }
-      if (!target.api?.unlinkBotFromProjectKB) {
-        return {
-          supported: false,
-          unlinked: false,
-          providerId: target.providerId,
-          projectKey: target.access.projectKey,
-          botId: bot.id,
-          degradedReason: DEGRADED_SHARED_KNOWLEDGE_UNSUPPORTED
-        }
-      }
-      await assertProjectKb(target, params.kbId)
-      const result = await callProvider(
-        'unlinkBotFromProjectKB',
-        target.timeoutMs,
-        target.auth,
-        () =>
-          target.api!.unlinkBotFromProjectKB!({
-            botId: bot.id,
-            projectKey: target.access.projectKey,
-            ...(params.kbId ? { kbId: params.kbId } : {}),
-            ...authFields(target.auth, bot)
-          })
-      )
-      if (result.ok) {
-        await updateBotLinkedProjectKeys(
-          context,
-          bot,
-          target.providerId,
-          target.access.projectKey,
-          false
-        )
-      }
-      return {
-        supported: true,
-        unlinked: result.ok,
-        providerId: target.providerId,
-        projectKey: target.access.projectKey,
-        botId: bot.id
-      }
     }
   })
 ] as const

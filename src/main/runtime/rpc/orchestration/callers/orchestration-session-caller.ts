@@ -72,7 +72,8 @@ const SESSION_CALLER_METHODS: ReadonlySet<string> = new Set([
   ...BOT_ITEM_WRITE_METHOD_NAMES,
   ...BOT_ITEM_READ_METHOD_NAMES,
   ...CONNECTOR_POST_METHOD_NAMES,
-  ...MEMORY_PROVIDER_PR_BOT_KNOWLEDGE_METHOD_NAMES
+  ...MEMORY_PROVIDER_PR_BOT_KNOWLEDGE_METHOD_NAMES,
+  'memoryProviders.syncProjectKb'
 ])
 
 /** Detect session evidence or a declared session caller synchronously so terminal calls avoid another async hop. */

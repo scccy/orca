@@ -15,12 +15,16 @@ export function filterProjectDocuments(
 export function assertDocumentProject(
   document: SharedKnowledgeDocument,
   projectKey: string,
-  kbId?: string
+  kbId?: string,
+  documentId?: string
 ): void {
   if (document.projectKey !== projectKey) {
     throw new InvalidArgumentError('Provider returned a document for another project')
   }
   if (kbId !== undefined && document.kbId !== kbId) {
     throw new InvalidArgumentError('Provider returned a document from another knowledge base')
+  }
+  if (documentId !== undefined && document.documentId !== documentId) {
+    throw new InvalidArgumentError('Provider returned a different document than requested')
   }
 }

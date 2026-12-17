@@ -1,4 +1,5 @@
 import { withTimeout } from '../../../../shared/concurrency/promise-timeout-fallback'
+import type { MemoryProviderResolvedAuth } from '../../../../shared/memory-providers/memory-provider-interface'
 import {
   MemoryProvidersInitializeAuthorizedBotsParams,
   MemoryProvidersListProjectKbsParams,
@@ -12,7 +13,15 @@ import { defineMethod, InvalidArgumentError, notShared } from '../core'
 import { ownerOnly } from './bots-caller-gates'
 import { initializeAuthorizedBots } from './memory-providers-initialize-bots'
 import { assertDelegatedOrOwner, requireProviderEntry } from './memory-providers-admin'
-import { resolveKnowledgeAccess } from './memory-providers-prbots'
+import {
+  resolveKnowledgeAccess,
+  resolveSharedKnowledge,
+  snapshotTargetBinding,
+  type SharedKnowledgeTarget
+} from './memory-providers-prbots-access'
+import { updateBotLinkedProjectKeys } from './memory-providers-prbots-bot-links'
+import { revalidateKnowledgeTarget } from './memory-providers-prbots-revalidation'
+import { assertProjectKb } from './memory-providers-prbots-support'
 import { provisionBotForProvider } from './memory-providers-provisioning'
 import { isAgentRpcCaller } from '../callers/rpc-caller-identity'
 import {
@@ -97,9 +106,7 @@ export const MEMORY_PROVIDER_BOT_METHODS = [
         return { supported: false, kbs: [] }
       }
       const agentCaller = isAgentRpcCaller(context.caller)
-      const access = agentCaller
-        ? await resolveKnowledgeAccess(context, service, params)
-        : undefined
+      let access = agentCaller ? await resolveKnowledgeAccess(context, service, params) : undefined
       const botId = access?.bot.id ?? params.botId
       const projectKey = access?.projectKey ?? params.projectKey
       const auth = await service.registry.resolveAuthFor(params.providerId, botId)
@@ -119,6 +126,17 @@ export const MEMORY_PROVIDER_BOT_METHODS = [
         entry.recallTimeoutMs,
         []
       )
+      if (agentCaller) {
+        const fresh = await resolveKnowledgeAccess(context, service, params)
+        if (!access || fresh.bot.id !== access.bot.id || fresh.projectKey !== access.projectKey) {
+          throw new InvalidArgumentError('PRBot authorization changed during the operation')
+        }
+        requireProviderEntry(service, params.providerId)
+        if (!(await service.configStore.isEnabled(params.providerId))) {
+          throw new InvalidArgumentError('Memory provider is no longer enabled')
+        }
+        access = fresh
+      }
       return {
         supported: true,
         kbs: access ? kbs.filter((kb) => kb.projectKey === access.projectKey) : kbs
@@ -131,7 +149,7 @@ export const MEMORY_PROVIDER_BOT_METHODS = [
     params: MemoryProvidersSyncProjectKbParams,
     handler: async (params, context) => {
       const service = context.runtime.memoryProviders
-      await assertDelegatedOrOwner(context, service, 'syncProjectKb', params)
+      const caller = await assertDelegatedOrOwner(context, service, 'syncProjectKb', params)
       const entry = requireProviderEntry(service, params.providerId)
       const skb = entry.provider.sharedKnowledge
       if (!entry.provider.descriptor.capabilities.sharedKnowledgeBase || !skb) {
@@ -153,7 +171,66 @@ export const MEMORY_PROVIDER_BOT_METHODS = [
       if (!projectKey) {
         throw new InvalidArgumentError('projectKey or directory is required to sync project KB')
       }
-      const auth = await service.registry.resolveAuthFor(params.providerId, params.botId)
+      const prbotParams = {
+        providerId: params.providerId,
+        ...(params.botId ? { botId: params.botId } : {}),
+        projectKey,
+        ...(params.callerSessionId ? { callerSessionId: params.callerSessionId } : {}),
+        ...(params.actingBotId ? { actingBotId: params.actingBotId } : {})
+      }
+      let prbot: SharedKnowledgeTarget | null = null
+      let auth: MemoryProviderResolvedAuth
+      let activeBot = botScope?.bot
+      if (caller.caller === 'delegated-bot') {
+        prbot = await resolveSharedKnowledge(context, service, prbotParams, {
+          allowTargetBot: true
+        })
+        if (!prbot.enabled) {
+          throw new InvalidArgumentError('Memory provider is no longer enabled')
+        }
+        if (!prbot.api) {
+          throw new InvalidArgumentError(
+            `Memory provider "${params.providerId}" does not support shared knowledge bases`
+          )
+        }
+        prbot = await revalidateKnowledgeTarget(context, service, prbotParams, prbot, {
+          allowTargetBot: true
+        })
+        auth = prbot.auth
+        activeBot = prbot.access.targetBot ?? prbot.access.bot
+      } else {
+        auth = await service.registry.resolveAuthFor(params.providerId, params.botId)
+      }
+      const revalidate = async (): Promise<void> => {
+        if (!prbot) {
+          return
+        }
+        prbot = await revalidateKnowledgeTarget(context, service, prbotParams, prbot, {
+          allowTargetBot: true
+        })
+        auth = prbot.auth
+        activeBot = prbot.access.targetBot ?? prbot.access.bot
+      }
+      const verifyKb = async (kbId: string): Promise<void> => {
+        if (prbot) {
+          await revalidate()
+        }
+        await assertProjectKb(
+          {
+            access: { projectKey, ...(activeBot ? { bot: activeBot } : {}) },
+            api: skb,
+            auth,
+            timeoutMs: entry.recallTimeoutMs
+          },
+          kbId
+        )
+        if (prbot) {
+          await revalidate()
+        }
+      }
+      if (prbot) {
+        await revalidate()
+      }
       const ensured = await skb.ensureProjectKB({
         projectKey,
         projectName: params.projectName ?? botScope?.ctx.projectName,
@@ -161,50 +238,50 @@ export const MEMORY_PROVIDER_BOT_METHODS = [
         adminConfig: auth.adminConfig,
         adminSecrets: auth.adminSecrets
       })
-      const ingested =
-        repoRoot !== undefined
-          ? await skb.ingestProjectDocs({
-              projectKey,
-              kbId: ensured.kbId,
-              repoRoot,
-              adminConfig: auth.adminConfig,
-              adminSecrets: auth.adminSecrets
-            })
-          : { ingestedCount: 0 }
+      if (!ensured.kbId) {
+        throw new InvalidArgumentError('Memory provider did not return a project knowledge base id')
+      }
+      await verifyKb(ensured.kbId)
+      let ingested: { ingestedCount: number } = { ingestedCount: 0 }
+      if (repoRoot !== undefined) {
+        await verifyKb(ensured.kbId)
+        ingested = await skb.ingestProjectDocs({
+          projectKey,
+          kbId: ensured.kbId,
+          repoRoot,
+          adminConfig: auth.adminConfig,
+          adminSecrets: auth.adminSecrets
+        })
+      }
 
       let linked = false
-      if (params.linkBot && botScope) {
+      if (params.linkBot && botScope && activeBot) {
+        await verifyKb(ensured.kbId)
+        const expectedBinding =
+          prbot?.targetBinding ?? (await snapshotTargetBinding(service, activeBot, projectKey))
         const res = await skb.linkBotToProjectKB({
-          botId: botScope.bot.id,
+          botId: activeBot.id,
           projectKey,
           kbId: ensured.kbId,
           adminConfig: auth.adminConfig,
           adminSecrets: auth.adminSecrets,
-          ...(botScope.bot.externalMemory?.botConfig
-            ? { botConfig: botScope.bot.externalMemory.botConfig }
+          ...(activeBot.externalMemory?.botConfig
+            ? { botConfig: activeBot.externalMemory.botConfig }
             : {})
         })
         linked = res.ok
         if (linked) {
-          const currentKeys = botScope.bot.externalMemory?.linkedProjectKeys ?? []
-          if (!currentKeys.includes(projectKey)) {
-            await context.runtime.bots.update(botScope.bot.id, (current) => ({
-              externalMemory: {
-                on: current.externalMemory?.on ?? false,
-                providerId: current.externalMemory?.providerId ?? params.providerId,
-                ...(current.externalMemory?.autoInjectMode
-                  ? { autoInjectMode: current.externalMemory.autoInjectMode }
-                  : {}),
-                ...(current.externalMemory?.botConfig
-                  ? { botConfig: current.externalMemory.botConfig }
-                  : {}),
-                linkedProjectKeys: [
-                  ...(current.externalMemory?.linkedProjectKeys ?? []),
-                  projectKey
-                ]
-              }
-            }))
+          if (prbot) {
+            await revalidate()
           }
+          await updateBotLinkedProjectKeys(
+            context,
+            activeBot,
+            params.providerId,
+            projectKey,
+            true,
+            expectedBinding
+          )
         }
       }
       return {

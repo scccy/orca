@@ -2,36 +2,59 @@ import type { Bot } from '../../../../shared/bot-types'
 import type { MemoryProviderPrBotAuthorization } from '../../../memory-providers/memory-provider-config-store'
 import { botHomeFolder } from '../../../bots/bot-home'
 import { advanceBotToolsEpoch } from '../../../bots/bot-tools-revision'
-import type { RpcContext } from '../core'
+import { InvalidArgumentError, type RpcContext } from '../core'
+import {
+  matchesTargetBinding,
+  type TargetBotBindingSnapshot
+} from './memory-providers-prbots-access'
 
 export async function updateBotLinkedProjectKeys(
   context: RpcContext,
   bot: Bot,
   providerId: string,
   projectKey: string,
-  linked: boolean
+  linked: boolean,
+  expectedBinding?: TargetBotBindingSnapshot
 ): Promise<void> {
-  const currentKeys = new Set(bot.externalMemory?.linkedProjectKeys ?? [])
-  if (linked) {
-    currentKeys.add(projectKey)
-  } else {
-    currentKeys.delete(projectKey)
+  let stale = false
+  let wrote = false
+  await context.runtime.bots.update(bot.id, (current) => {
+    if (expectedBinding && !matchesTargetBinding(current, expectedBinding)) {
+      stale = true
+      return null
+    }
+    if (!linked && !current.externalMemory) {
+      return null
+    }
+    const currentKeys = new Set(current.externalMemory?.linkedProjectKeys ?? [])
+    if (linked) {
+      currentKeys.add(projectKey)
+    } else {
+      currentKeys.delete(projectKey)
+    }
+    wrote = true
+    return {
+      externalMemory: {
+        on: current.externalMemory?.on ?? false,
+        providerId: current.externalMemory?.providerId ?? providerId,
+        ...(current.externalMemory?.autoInjectMode
+          ? { autoInjectMode: current.externalMemory.autoInjectMode }
+          : {}),
+        ...(current.externalMemory?.botConfig
+          ? { botConfig: current.externalMemory.botConfig }
+          : {}),
+        linkedProjectKeys: [...currentKeys]
+      }
+    }
+  })
+  if (stale) {
+    throw new InvalidArgumentError(
+      `Bot "${bot.id}" memory configuration or project changed during the operation`
+    )
   }
-  const nextKeys = [...currentKeys]
-  if (!linked && !bot.externalMemory) {
+  if (!wrote) {
     return
   }
-  await context.runtime.bots.update(bot.id, (current) => ({
-    externalMemory: {
-      on: current.externalMemory?.on ?? false,
-      providerId: current.externalMemory?.providerId ?? providerId,
-      ...(current.externalMemory?.autoInjectMode
-        ? { autoInjectMode: current.externalMemory.autoInjectMode }
-        : {}),
-      ...(current.externalMemory?.botConfig ? { botConfig: current.externalMemory.botConfig } : {}),
-      ...(nextKeys.length > 0 ? { linkedProjectKeys: nextKeys } : { linkedProjectKeys: [] })
-    }
-  }))
   advanceBotToolsEpoch(botHomeFolder(bot))
   await context.runtime.memoryProviders.revokeWorkerMemoryBot(bot.id, 'bot_project_kb_changed')
 }

@@ -114,3 +114,10 @@ export function listProjectsFromRpc(response: unknown): Record<string, unknown>[
   }
   return response.result.projects.filter(isRecord)
 }
+
+export function listKbsFromRpc(response: unknown): Record<string, unknown>[] {
+  if (!isRecord(response) || !isRecord(response.result) || !Array.isArray(response.result.kbs)) {
+    return []
+  }
+  return response.result.kbs.filter(isRecord)
+}

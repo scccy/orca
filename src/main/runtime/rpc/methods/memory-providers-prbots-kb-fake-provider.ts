@@ -51,6 +51,9 @@ export function makeKnowledgeProvider(options: KnowledgeProviderOptions = {}): {
       calls.push({ method: 'ensureProjectKB', projectKey: input.projectKey })
       const existing = [...kbs.values()].find((kb) => kb.projectKey === input.projectKey)
       if (existing) {
+        if (input.projectName) {
+          existing.name = input.projectName
+        }
         return { kbId: existing.kbId, created: false }
       }
       const kb = ensureKb(input.projectKey)
