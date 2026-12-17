@@ -44,6 +44,9 @@ const SAFE_PROTOCOL_METHODS = new Set([
 ])
 
 function inferToolOperation(name: string): MemoryMcpToolOperation | null {
+  if (!Object.hasOwn(BASE_TOOL_OPERATIONS, name)) {
+    return null
+  }
   const access = BASE_TOOL_OPERATIONS[name]
   if (!access) {
     return null

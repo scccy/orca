@@ -47,6 +47,36 @@ async function bind(
   return { botId, sessionId, binding, tools }
 }
 
+async function bindExplicitWorker(
+  value: Harness,
+  input: { agent: 'codex' | 'dsh'; dispatchId?: string; sessionId?: string }
+) {
+  const dispatchId = input.dispatchId ?? 'dispatch-a'
+  return value.service.bindWorkerMemory({
+    sessionId: input.sessionId ?? `worker-${input.agent}-production`,
+    dispatchId,
+    botId: value.service.resolveDispatchBotId(dispatchId),
+    kind: 'structured',
+    agent: input.agent,
+    worktreeId: value.sharedDir,
+    launchDirectory: value.sharedDir
+  })
+}
+
+function productionWorkerTools(value: Harness, sessionId: string, agent: 'codex' | 'dsh') {
+  return mergeSessionMemoryTools(
+    value.service.coordinator,
+    agentSessionRecordFixture({
+      sessionId,
+      provider: agent,
+      location: { workspaceId: value.sharedDir }
+    }),
+    value.sharedDir,
+    SessionMcpTools.none,
+    { relays: false }
+  )
+}
+
 function deferred(): { promise: Promise<void>; resolve: () => void } {
   let resolve: () => void = () => undefined
   const promise = new Promise<void>((done) => {
@@ -391,4 +421,95 @@ describe('worker memory review fixes', () => {
       expect(text).toContain('https://memory.example/bank-bot-a/')
     })
   }
+
+  for (const agent of ['codex', 'dsh'] as const) {
+    it(`binds a ${agent} worker from production mergeSessionMemoryTools and handles release/redispatch`, async () => {
+      const value = await harness()
+      const sessionId = `worker-production-${agent}-${randomUUID()}`
+      const binding = await bindExplicitWorker(value, { agent, sessionId })
+      const workerTools = await productionWorkerTools(value, binding.sessionId, agent)
+      expect(firstServerUrl(workerTools)).toContain('/memory-mcp/fake-mem/mcp')
+      const topic = `worker-topic-${agent}-${randomUUID()}`
+      const marker = `worker-marker-${randomUUID()}`
+      expect(topic).not.toContain(marker)
+      expect(
+        (await mcpCall(workerTools, { tool: 'write', content: `${topic} ${marker}` })).status
+      ).toBe(200)
+      const recalled = await mcpCall(workerTools, { tool: 'recall', query: topic })
+      expect(recalled.status).toBe(200)
+      expect(JSON.stringify(recalled.json.items)).toContain(marker)
+
+      const fresh = await mergeSessionMemoryTools(
+        value.service.coordinator,
+        agentSessionRecordFixture({
+          sessionId: `fresh-worker-production-${agent}-${randomUUID()}`,
+          provider: agent,
+          location: { workspaceId: folderWorkspaceKey('ws-alpha') }
+        }),
+        value.botHome(value.bots[0]!),
+        SessionMcpTools.none,
+        { relays: false }
+      )
+      expect(firstServerUrl(fresh)).toContain('/memory-mcp/fake-mem/mcp')
+      const freshRecalled = await mcpCall(fresh, { tool: 'recall', query: topic })
+      expect(freshRecalled.status).toBe(200)
+      const freshText = JSON.stringify(freshRecalled.json.items)
+      expect(freshText).toContain(marker)
+      expect(freshText).toContain('https://memory.example/bank-bot-a/')
+
+      await value.service.releaseWorkerMemoryDispatch('dispatch-a', 'released')
+      const callsBefore = value.upstream.calls.length
+      expect((await mcpCall(workerTools, { tool: 'recall', query: topic })).status).toBe(401)
+      expect(value.upstream.calls.length).toBe(callsBefore)
+      const nextBinding = await bindExplicitWorker(value, {
+        agent,
+        dispatchId: 'dispatch-a2',
+        sessionId
+      })
+      const nextTools = await productionWorkerTools(value, nextBinding.sessionId, agent)
+      expect(firstServerUrl(nextTools)).toContain('/memory-mcp/fake-mem/mcp')
+      expect(
+        (await mcpCall(nextTools, { tool: 'write', content: `new-${topic} ${marker}` })).status
+      ).toBe(200)
+      expect((await mcpCall(nextTools, { tool: 'recall', query: `new-${topic}` })).status).toBe(200)
+      expect((await mcpCall(workerTools, { tool: 'recall', query: topic })).status).toBe(401)
+    })
+  }
+
+  it('rejects an explicit binding instance that does not match the trusted resolved binding', async () => {
+    const value = await harness()
+    const binding = await bindExplicitWorker(value, {
+      agent: 'codex',
+      sessionId: `worker-instance-${randomUUID()}`
+    })
+    const record = agentSessionRecordFixture({
+      sessionId: binding.sessionId,
+      provider: 'codex',
+      location: { workspaceId: value.sharedDir }
+    })
+    const mismatched = await value.service.coordinator.resolveSessionMemoryTools(
+      record,
+      value.sharedDir,
+      SessionMcpTools.none,
+      { bindingInstanceId: randomUUID() }
+    )
+    expect(mismatched.servers).toEqual([])
+    const matched = await value.service.coordinator.resolveSessionMemoryTools(
+      record,
+      value.sharedDir,
+      SessionMcpTools.none,
+      { bindingInstanceId: binding.instanceId }
+    )
+    expect(firstServerUrl(matched)).toContain('/memory-mcp/fake-mem/mcp')
+  })
+
+  it('rejects inherited tool names when the provider omits toolOperations', async () => {
+    const value = await harness()
+    const worker = await bind(value, { agent: 'codex', sessionId: 'worker-inherited-tool-names' })
+    const callsBefore = value.upstream.calls.length
+    for (const tool of ['constructor', 'toString', 'hasOwnProperty', '__proto__']) {
+      expect((await mcpCall(worker.tools, { tool, query: 'alpha' })).status).toBe(403)
+    }
+    expect(value.upstream.calls.length).toBe(callsBefore)
+  })
 })

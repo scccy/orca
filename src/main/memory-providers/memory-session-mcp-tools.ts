@@ -63,6 +63,10 @@ export async function resolveCoordinatorSessionMemoryTools(
   if (!resolved) {
     return baseTools
   }
+  const bindingInstanceId = resolved.bindingInstanceId
+  if (options?.bindingInstanceId !== undefined && options.bindingInstanceId !== bindingInstanceId) {
+    return baseTools
+  }
   if (!hasAnyMemoryPermission(resolved.ctx.permissions)) {
     return baseTools
   }
@@ -104,7 +108,7 @@ export async function resolveCoordinatorSessionMemoryTools(
       if (!live || live.bot.id !== resolved.bot.id) {
         return null
       }
-      if (live.bindingInstanceId !== options?.bindingInstanceId) {
+      if (live.bindingInstanceId !== bindingInstanceId) {
         return null
       }
       const liveExt = live.bot.externalMemory
@@ -138,7 +142,7 @@ export async function resolveCoordinatorSessionMemoryTools(
       upstream,
       normalizeForAntigravity: record.provider === 'antigravity',
       validate: validateScope,
-      ...(options?.bindingInstanceId ? { bindingInstanceId: options.bindingInstanceId } : {}),
+      ...(bindingInstanceId !== undefined ? { bindingInstanceId } : {}),
       ...(options?.keepFor ? { keepFor: options.keepFor } : {})
     })
     const usesEnvRef = options?.useEnvToken === true || ENV_REFERENCING_AGENTS.has(record.provider)
