@@ -48,16 +48,19 @@ describe('orca葬爱版 packaged identity and userData isolation', () => {
     electronState.setPath.mockClear()
     delete process.env.ORCA_DEV_USER_DATA_PATH
     delete process.env.ORCA_E2E_USER_DATA_DIR
+    process.env.ORCA_ZANGAI_BUILD = '1'
   })
 
-  it('redirects packaged orca葬爱版 userData to <appData>/orca-zangai without disturbing dev or official Orca', () => {
+  it('redirects packaged builds even when Electron reports the embedded name orca', () => {
+    electronState.appName = 'orca'
     configureDevUserDataPath(false)
     expect(electronState.setPath).toHaveBeenCalledWith(
       'userData',
-      join('/Users/tester/Library/Application Support', 'orca-zangai')
+      join('/Users/tester/Library/Application Support', 'orca-zangai-local-profile')
     )
 
     electronState.setPath.mockClear()
+    delete process.env.ORCA_ZANGAI_BUILD
     electronState.appName = 'Orca'
     configureDevUserDataPath(false)
     expect(electronState.setPath).not.toHaveBeenCalled()
@@ -76,7 +79,7 @@ describe('orca葬爱版 packaged identity and userData isolation', () => {
     expect(
       resolvePackagedAppUserDataPath({
         isDev: false,
-        appName: 'orca葬爱版',
+        isZangaiBuild: true,
         appDataPath: '/Users/tester/Library/Application Support',
         hasUserDataDirSwitch: true
       })

@@ -2,17 +2,17 @@ import type { App } from 'electron'
 import { join } from 'node:path'
 import {
   ZANGAI_USER_DATA_DIR_NAME,
-  isZangaiAppName
+  isZangaiBuild
 } from '../../../shared/app-lifecycle/identity/zangai-app-identity'
 
 /** Separate userData keeps packaged orca葬爱版 single-instance locks isolated from official Orca. */
 export function resolvePackagedAppUserDataPath(options: {
   isDev: boolean
-  appName: string | null | undefined
+  isZangaiBuild: boolean
   appDataPath: string
   hasUserDataDirSwitch?: boolean
 }): string | null {
-  if (options.isDev || options.hasUserDataDirSwitch || !isZangaiAppName(options.appName)) {
+  if (options.isDev || options.hasUserDataDirSwitch || !options.isZangaiBuild) {
     return null
   }
   return join(options.appDataPath, ZANGAI_USER_DATA_DIR_NAME)
@@ -24,7 +24,7 @@ export function applyPackagedZangaiUserDataPath(
 ): void {
   const packagedUserDataPath = resolvePackagedAppUserDataPath({
     isDev,
-    appName: hostApp.getName(),
+    isZangaiBuild: isZangaiBuild(),
     appDataPath: hostApp.getPath('appData'),
     hasUserDataDirSwitch: hostApp.commandLine.hasSwitch('user-data-dir')
   })

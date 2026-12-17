@@ -3,7 +3,7 @@ name: Zangai macOS preview
 on:
   workflow_dispatch:
   push:
-    branches: [codex/preview-macos]
+    branches: [codex/preview-macos, zangai-macos-profile-isolation]
 
 permissions:
   contents: read
