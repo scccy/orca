@@ -929,6 +929,60 @@ stay intact, and bot authorization is not changed. External memory recall/retent
 use each bot's own provider bank; provider failures never fall back to native writes. Migration
 remains explicit and optional.
 
+### Structured worker memory binding
+
+Orca-dispatched structured Codex and DSH workers receive their bot identity only from trusted host
+dispatch records, never from the working directory, client-supplied headers or session ids implied
+by a tool call. A structured worker session is bound to the dispatch that created it and to the bot
+owning the dispatch creator's chat session; dispatch records whose creator is another worker or is
+not a valid bot chat resolve no bot. Reused or redispatched workers are rebound to the latest
+dispatch, and superseded bindings stop authorizing memory tools.
+
+Worker memory tools are host-managed MCP servers issued by the relay at
+`/memory-mcp/<provider>/mcp` with a per-session bearer grant bound to the bot and resolved scope.
+The grant is valid only while the bot has external memory enabled for the active provider, the
+provider is installed and enabled, and the resolved scope still matches the live configuration,
+provider endpoint and authorization. Worker scopes never gain shared knowledge-base administration
+rights: for a worker bound to the bot's own project, permissions are `botPrivate: rw`,
+`botProject: rw`, `projectShared: ro` and `sessionScratch: rw`; a worker linked only through
+`externalMemory.linkedProjectKeys` gets `botPrivate: none`, `botProject: none`,
+`projectShared: ro` and `sessionScratch: rw`; a worker without a project binding gets
+`botPrivate: rw`, `sessionScratch: rw`; unrelated projects are denied. Session scratch remains
+isolated per worker session.
+
+The relay ignores any client-supplied `x-orca-memory-*` identity or scope headers and derives them
+from the live grant. For HTTP upstreams it accepts JSON-RPC MCP requests (single or array),
+allows read/list/initialize-style protocol methods and authorizes `tools/call` requests before
+contacting the provider: tool names must map to an explicit `toolOperations` entry on the session
+MCP configuration (`{ name, access: 'read' | 'write', scope?: 'botPrivate' | 'botProject' |
+'projectShared' | 'sessionScratch' }`) or to an unambiguous read/write tool name, and arguments
+must not try to override bot, bank, project, knowledge-base, session, owner, workspace or
+permission identity. Unknown or ambiguous operations and operations outside the resolved scope are
+refused with 403 without an upstream call. Worker sessions reject stdio session MCP
+configuration; bot chat sessions keep their existing stdio support.
+
+Session lifecycle hooks are forwarded once per active structured session. Ending a session,
+redispatching or releasing/stopping/abandoning a worker, or changing a bot's project, credentials,
+memory configuration or permissions, deletes a bot, disables a provider or changes provider
+configuration revokes affected active worker grants and aborts matching in-flight memory calls;
+old tokens fail with 401 or 404 `This tool’s session ended. Start a new one.` Closed or superseded
+grants never fall back to another bot or native memory. Whether automatic recall or retention runs
+is decided by the plugin's `capabilities.autoInject` / `autoRetain`, its implemented hooks and the
+bot's `autoInjectMode` (`manual` disables automatic hooks); active recall/write tools remain
+available when automatic behavior is off, and Orca does not schedule memory reads or writes at
+fixed points in a task. This release covers structured Codex/DSH workers only; terminal worker
+memory channels and shared knowledge-base management tools are out of scope.
+
+Related host files: `src/main/memory-providers/worker-memory-bindings.ts`,
+`src/main/memory-providers/worker-memory-host.ts`,
+`src/main/memory-providers/worker-memory-tools.ts`,
+`src/main/memory-providers/memory-provider-bot-identity.ts`,
+`src/main/memory-providers/memory-provider-service.ts`,
+`src/main/memory-providers/memory-session-mcp-tools.ts`,
+`src/main/memory-providers/memory-runtime-coordinator.ts`,
+`src/main/bots/tool-relay/bot-tool-relay-memory.ts` and
+`src/main/bots/tool-relay/bot-tool-relay-memory-authorize.ts`.
+
 ## Stability
 
 Plugins are in Alpha: the manifest v2 format and catalog format are stable contracts; items

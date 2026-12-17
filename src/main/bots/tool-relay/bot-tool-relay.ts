@@ -3,10 +3,6 @@
 // real server and back. A host list command server Orca runs once is reached through it too.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { resolve } from 'node:path'
-import type {
-  MemoryScopeContext,
-  MemorySessionMcpConfig
-} from '../../../shared/memory-providers/memory-provider-schemas'
 import { BoundedMap } from '../../../shared/collections/bounded-map'
 import { COMPOSIO_HEADER_SOURCE } from '../../../shared/composio/composio-apps'
 import { readComposioKey } from '../../composio/composio-key-store'
@@ -20,28 +16,27 @@ import * as grants from './bot-tool-relay-grants'
 import { KeptRelayGrants, type RelayGrantAnswer } from './bot-tool-relay-kept-grants'
 import type { ToolRelayKeep } from './bot-tool-relay-fronts'
 import {
+  AGENT_LEFT,
+  CREDENTIAL_ENDED,
   handleMemoryScopeRequest,
   MemoryScopeRelayStore,
+  SESSION_ENDED,
   type MemoryScopeRelayGrant
 } from './bot-tool-relay-memory'
+import {
+  grantRelayMemoryScope,
+  revokeMemoryOwnerAccess,
+  revokeMemoryProviderAccess,
+  revokeMemorySessionAccess,
+  type MemoryScopeContextGrantInput,
+  type MemoryScopeGrantAnswer
+} from './bot-tool-relay-memory-ops'
 import { readBody, RelayRefusal } from './bot-tool-relay-requests'
 import * as upstreamClient from './bot-tool-relay-upstream'
 
-/** Why a call was aborted: the agent hung up, or the tool, its sign-in or the bot went. */
-const AGENT_LEFT = Symbol('agent left')
-const CREDENTIAL_ENDED = Symbol('credential ended')
-
 const credentialKey = (folder: string, credentialId: string) => `${folder}\0${credentialId}`
-const SESSION_ENDED = 'This tool’s session ended. Start a new one.'
 
-export type { MemoryScopeRelayGrant }
-
-export type MemoryScopeGrantAnswer = {
-  token: string
-  mcpUrl: string
-  expiresAt: number
-  front?: string
-}
+export type { MemoryScopeRelayGrant, MemoryScopeGrantAnswer }
 
 export {
   MCP_HOST_LIST_RELAY_OWNER,
@@ -111,29 +106,11 @@ export class BotToolRelay {
   }
 
   /** Issues a short-lived scoped bearer token bound to `scopeCtx` for `/memory-mcp/<providerId>/mcp`. */
-  async grantMemoryScope(input: {
-    owner: string
-    providerId: string
-    scopeCtx: MemoryScopeContext
-    upstream: MemorySessionMcpConfig
-    ttlMs?: number
-    normalizeForAntigravity?: boolean
-    keepFor?: ToolRelayKeep
-  }): Promise<MemoryScopeGrantAnswer> {
-    const { token, expiresAt } = this.memoryScopes.issue(input)
-    const appOrigin = `http://127.0.0.1:${await this.listen()}`
-    const front = input.keepFor ? await this.kept.fronts.current(input.keepFor) : null
-    const origin = front?.origin ?? appOrigin
-    return {
-      token,
-      mcpUrl: grants.relayMemoryToolUrl(
-        origin,
-        input.providerId,
-        input.normalizeForAntigravity === true
-      ),
-      expiresAt,
-      ...(front ? { front: front.daemonInstance } : {})
-    }
+  grantMemoryScope(input: MemoryScopeContextGrantInput): Promise<MemoryScopeGrantAnswer> {
+    return grantRelayMemoryScope(
+      { memoryScopes: this.memoryScopes, listen: () => this.listen(), kept: this.kept },
+      input
+    )
   }
 
   resolveMemoryScope(token: string): MemoryScopeRelayGrant | null {
@@ -142,6 +119,21 @@ export class BotToolRelay {
 
   revokeMemoryScope(token: string): void {
     this.memoryScopes.revokeToken(token)
+  }
+
+  /** Drops every memory grant for one worker session and cuts its in-flight memory calls. */
+  revokeMemorySession(sessionId: string): void {
+    revokeMemorySessionAccess(this.memoryScopes, this.admission, sessionId)
+  }
+
+  /** Drops every memory grant for one bot and cuts its in-flight memory calls. */
+  revokeMemoryOwner(botId: string): void {
+    revokeMemoryOwnerAccess(this.memoryScopes, this.admission, botId)
+  }
+
+  /** Drops every memory grant for one provider and cuts its in-flight memory calls. */
+  revokeMemoryProvider(providerId: string): void {
+    revokeMemoryProviderAccess(this.memoryScopes, this.admission, providerId)
   }
 
   /** Drops host MCP reach from a bot's live tokens and cuts its in-flight host tool calls. */

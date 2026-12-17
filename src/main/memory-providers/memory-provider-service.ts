@@ -8,7 +8,7 @@ import type {
 } from '../../shared/memory-providers/memory-provider-schemas'
 import { folderWorkspaceKey } from '../../shared/workspace/identity/workspace-scope'
 import { botHomeFolder, botsRootFolder } from '../bots/bot-home'
-import { botToolRelay, type BotToolRelay } from '../bots/tool-relay/bot-tool-relay'
+import { botToolRelay } from '../bots/tool-relay/bot-tool-relay'
 import {
   defaultMemoryProviderConfigPath,
   MemoryProviderConfigStore
@@ -18,15 +18,23 @@ import {
   defaultMemoryBotSecretsPath,
   MemoryCredentialStore
 } from './memory-credential-store'
+import { resolveDispatchBotIdFor } from './memory-provider-bot-identity'
 import { type MemoryProviderPluginHost, MemoryProviderRegistry } from './memory-provider-registry'
 import { MemoryRuntimeCoordinator } from './memory-runtime-coordinator'
 import { ScopeResolver, type ScopeResolverDeps } from './scope-resolver'
+import type { SessionMcpTools } from '../mcp-servers/session-mcp-tools'
+import type {
+  BindWorkerMemoryInput,
+  WorkerMemoryBinding,
+  WorkerMemoryBindingRegistry
+} from './worker-memory-bindings'
+import { WorkerMemoryHost, type MemoryProviderRelay } from './worker-memory-host'
 
 export type MemoryProviderServiceDeps = Omit<ScopeResolverDeps, 'bots'> & {
   userDataPath: string
   bots: () => readonly Bot[]
   botsRoot?: () => string
-  relay?: Pick<BotToolRelay, 'grantMemoryScope'>
+  relay?: MemoryProviderRelay
 }
 
 export class MemoryProviderService {
@@ -35,7 +43,8 @@ export class MemoryProviderService {
   readonly registry: MemoryProviderRegistry
   readonly scopeResolver: ScopeResolver
   readonly coordinator: MemoryRuntimeCoordinator
-  private readonly relay: Pick<BotToolRelay, 'grantMemoryScope'>
+  private readonly relay: MemoryProviderRelay
+  private readonly workers: WorkerMemoryHost
 
   constructor(private readonly deps: MemoryProviderServiceDeps) {
     this.configStore = new MemoryProviderConfigStore(
@@ -54,6 +63,8 @@ export class MemoryProviderService {
       getFolderWorkspace: deps.getFolderWorkspace,
       getSessionRecord: deps.getSessionRecord,
       getOrchestrationDb: deps.getOrchestrationDb,
+      getWorkerMemoryBinding: (sessionId, lineageRootId) =>
+        this.workerBindings.findForSession(sessionId, lineageRootId),
       resolveWorktreePath: deps.resolveWorktreePath,
       resolveGitCommonDir: deps.resolveGitCommonDir,
       resolveRealPath: deps.resolveRealPath,
@@ -61,6 +72,14 @@ export class MemoryProviderService {
     })
     this.relay = deps.relay ?? botToolRelay
     this.coordinator = new MemoryRuntimeCoordinator(this.registry, this.scopeResolver, this.relay)
+    this.workers = new WorkerMemoryHost({
+      bots: deps.bots,
+      relay: this.relay,
+      coordinator: this.coordinator,
+      registry: this.registry,
+      scopeResolver: this.scopeResolver,
+      resolveDispatchBotId: (dispatchId) => this.resolveDispatchBotId(dispatchId)
+    })
   }
 
   bindPluginService(host: MemoryProviderPluginHost | null): void {
@@ -128,7 +147,90 @@ export class MemoryProviderService {
     }
   }
 
+  resolveCallerBotId(callerSessionId: string | null | undefined): string | null {
+    if (!callerSessionId) {
+      return null
+    }
+    return this.deps.bots().find((bot) => bot.chatSessionId === callerSessionId)?.id ?? null
+  }
+
+  resolveDispatchBotId(dispatchId: string): string | null {
+    return resolveDispatchBotIdFor(this.deps, dispatchId)
+  }
+
+  get workerBindings(): WorkerMemoryBindingRegistry {
+    return this.workers.bindings
+  }
+
+  getWorkerMemoryBinding(
+    sessionId: string,
+    lineageRootId?: string
+  ): WorkerMemoryBinding | undefined {
+    return this.workers.getWorkerMemoryBinding(sessionId, lineageRootId)
+  }
+
+  markWorkerMemoryToolsUnavailable(
+    sessionId: string,
+    reason: string
+  ): WorkerMemoryBinding | undefined {
+    return this.workers.markWorkerMemoryToolsUnavailable(sessionId, reason)
+  }
+
+  workerMemoryExpected(botId: string | null | undefined): boolean {
+    return this.workers.workerMemoryExpected(botId)
+  }
+
+  bindWorkerMemory(input: BindWorkerMemoryInput): Promise<WorkerMemoryBinding> {
+    return this.workers.bindWorkerMemory(input)
+  }
+
+  releaseWorkerMemorySession(
+    sessionId: string | null | undefined,
+    options?: { lineageRootId?: string; reason?: string }
+  ): Promise<void> {
+    return this.workers.releaseWorkerMemorySession(sessionId, options)
+  }
+
+  endSessionMemory(
+    sessionId: string,
+    input: {
+      workspaceId: string
+      lineageRootId?: string
+      launchDirectory?: string
+      sessionRole?: MemorySessionRole
+      reason?: string
+    }
+  ): Promise<void> {
+    return this.workers.endSessionMemory(sessionId, input)
+  }
+
+  releaseWorkerMemoryDispatch(dispatchId: string, reason = 'released'): Promise<void> {
+    return this.workers.releaseWorkerMemoryDispatch(dispatchId, reason)
+  }
+
+  revokeWorkerMemoryBot(botId: string, reason = 'bot_revoked'): Promise<void> {
+    return this.workers.revokeWorkerMemoryBot(botId, reason)
+  }
+
+  revokeWorkerMemoryProvider(providerId: string, reason = 'provider_revoked'): Promise<void> {
+    return this.workers.revokeWorkerMemoryProvider(providerId, reason)
+  }
+
+  resolveWorkerMemoryTools(input: {
+    binding: Pick<
+      WorkerMemoryBinding,
+      'sessionId' | 'dispatchId' | 'worktreeId' | 'launchDirectory'
+    >
+    provider: string
+    workspaceId: string
+    launchDirectory: string
+    ttlMs?: number
+  }): Promise<SessionMcpTools> {
+    return this.workers.resolveWorkerMemoryTools(input)
+  }
+
   dispose(): void {
     this.registry.dispose()
+    this.workers.bindings.clear()
   }
 }

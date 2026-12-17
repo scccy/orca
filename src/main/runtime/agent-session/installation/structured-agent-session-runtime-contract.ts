@@ -113,6 +113,8 @@ export type StructuredAgentSessionRuntimeDeps = StructuredAgentSessionTransportO
   ) => Promise<DshMemoryGuardInput | null>
   /** Optional hook invoked once the StructuredAgentSessionHost is installed (e.g. for async retain). */
   onStructuredHostInstalled?: (host: StructuredAgentSessionHost) => (() => void) | void
+  /** Optional hook invoked once a structured child process ends, for session-scoped host state. */
+  onChildEnded?: (sessionId: string, record: AgentSessionRecord | null) => Promise<void> | void
   /** See `StructuredAgentLaunchSources.resolveLinkedSkills`. */
   resolveSessionLinkedSkills?: (record: AgentSessionRecord) => Promise<LinkedSkills>
   /** See `StructuredAgentLaunchSources.resolveOwnSkills`. */

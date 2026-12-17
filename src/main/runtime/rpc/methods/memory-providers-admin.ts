@@ -94,6 +94,9 @@ export const MEMORY_PROVIDER_ADMIN_METHODS = [
       const service = context.runtime.memoryProviders
       requireProviderEntry(service, params.providerId)
       await service.configStore.setEnabled(params.providerId, params.enabled)
+      if (!params.enabled) {
+        await service.revokeWorkerMemoryProvider(params.providerId, 'provider_disabled')
+      }
       return { provider: await service.registry.getPublicInfo(params.providerId) }
     }
   }),
@@ -130,6 +133,7 @@ export const MEMORY_PROVIDER_ADMIN_METHODS = [
       if (Object.keys(routedSecrets).length > 0) {
         await service.credentialStore.setAdminSecrets(params.providerId, routedSecrets)
       }
+      await service.revokeWorkerMemoryProvider(params.providerId, 'provider_config_changed')
       return { provider: await service.registry.getPublicInfo(params.providerId) }
     }
   }),

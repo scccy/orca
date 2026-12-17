@@ -54,6 +54,10 @@ export const ORCHESTRATION_WORKER_RELEASE_METHODS = [
       }
       const requested = db.requestWorkerTerminalRelease(params.dispatch)
       if (requested.disposition === 'released') {
+        await runtime.memoryProviders?.releaseWorkerMemoryDispatch?.(
+          params.dispatch,
+          'worker_released'
+        )
         await closeWorkerBoundTerminals(runtime, db, params.dispatch)
         runtime.notifyMessageArrived(`dispatch:${params.dispatch}`, 'status')
         return {
@@ -64,6 +68,10 @@ export const ORCHESTRATION_WORKER_RELEASE_METHODS = [
         }
       }
       if (requested.disposition === 'already_released') {
+        await runtime.memoryProviders?.releaseWorkerMemoryDispatch?.(
+          params.dispatch,
+          'worker_released'
+        )
         if (!requested.resource) {
           await closeWorkerBoundTerminals(runtime, db, params.dispatch)
         }
@@ -104,6 +112,10 @@ export const ORCHESTRATION_WORKER_RELEASE_METHODS = [
           expectedAttempt: requested.attempt
         })
         if (exited) {
+          await runtime.memoryProviders?.releaseWorkerMemoryDispatch?.(
+            params.dispatch,
+            'worker_released'
+          )
           await closeWorkerBoundTerminals(runtime, db, exited.origin_dispatch_id)
           return {
             dispatchId: params.dispatch,

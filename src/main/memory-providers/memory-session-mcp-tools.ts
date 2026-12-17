@@ -1,12 +1,15 @@
-import type { AgentSessionRecord } from '../../shared/agent-session/lifecycle/agent-session-record'
 import type { BotToolServer } from '../../shared/bot-tools'
 import { withTimeout } from '../../shared/concurrency/promise-timeout-fallback'
-import type { MemorySessionRole } from '../../shared/memory-providers/memory-provider-schemas'
+import type {
+  MemoryScopeContext,
+  MemorySessionRole
+} from '../../shared/memory-providers/memory-provider-schemas'
 import type { BotToolRelay } from '../bots/tool-relay/bot-tool-relay'
 import type { ToolRelayKeep } from '../bots/tool-relay/bot-tool-relay-fronts'
 import type { SessionMcpTools } from '../mcp-servers/session-mcp-tools'
 import type { MemoryProviderRegistry } from './memory-provider-registry'
 import type { ScopeResolver } from './scope-resolver'
+import { hasAnyMemoryPermission, sameMcpUpstreamConfig } from './memory-upstream-config-match'
 
 export const ORCA_MEMORY_MCP_TOKEN_ENV = 'ORCA_MEMORY_MCP_TOKEN'
 const ENV_REFERENCING_AGENTS = new Set(['claude', 'pi'])
@@ -17,7 +20,10 @@ export async function resolveCoordinatorSessionMemoryTools(
     scopeResolver: ScopeResolver
     relay: Pick<BotToolRelay, 'grantMemoryScope'>
   },
-  record: Pick<AgentSessionRecord, 'sessionId' | 'provider' | 'location'> & {
+  record: {
+    sessionId: string
+    provider: string
+    location: { workspaceId: string; [key: string]: unknown }
     lineageRootId?: string
   },
   launchDirectory: string,
@@ -25,6 +31,7 @@ export async function resolveCoordinatorSessionMemoryTools(
   options?: {
     keepFor?: ToolRelayKeep
     sessionRole?: MemorySessionRole
+    useEnvToken?: boolean
   }
 ): Promise<SessionMcpTools> {
   const resolved = await deps.scopeResolver.resolve(
@@ -38,6 +45,9 @@ export async function resolveCoordinatorSessionMemoryTools(
     'runtime'
   )
   if (!resolved) {
+    return baseTools
+  }
+  if (!hasAnyMemoryPermission(resolved.ctx.permissions)) {
     return baseTools
   }
   const ext = resolved.bot.externalMemory
@@ -61,15 +71,54 @@ export async function resolveCoordinatorSessionMemoryTools(
   }
   const serverName = upstream.name ?? `memory-${entry.provider.descriptor.id}`
   if (upstream.transport === 'http' && upstream.url) {
+    const providerId = entry.provider.descriptor.id
+    const lineageRootId = record.lineageRootId ?? resolved.ctx.lineageRootId
+    const requestedSessionRole = options?.sessionRole ?? resolved.ctx.sessionRole
+    const validateScope = async (): Promise<MemoryScopeContext | null> => {
+      const live = await deps.scopeResolver.resolve(
+        {
+          sessionId: record.sessionId,
+          lineageRootId,
+          workspaceId: record.location.workspaceId,
+          launchDirectory,
+          sessionRole: requestedSessionRole
+        },
+        'runtime'
+      )
+      if (!live || live.bot.id !== resolved.bot.id) {
+        return null
+      }
+      const liveExt = live.bot.externalMemory
+      if (!liveExt?.on || liveExt.providerId !== providerId) {
+        return null
+      }
+      const liveEntry = await deps.registry.getActiveProvider(providerId)
+      if (!liveEntry || !liveEntry.provider.getSessionMcpConfig) {
+        return null
+      }
+      const liveAuth = await deps.registry.resolveAuthFor(providerId, live.bot.id)
+      const liveConfig = await withTimeout(
+        liveEntry.provider
+          .getSessionMcpConfig(live.ctx, { ...liveAuth, botConfig: liveExt.botConfig ?? {} })
+          .catch(() => null),
+        liveEntry.recallTimeoutMs,
+        null
+      )
+      if (!liveConfig || !sameMcpUpstreamConfig(liveConfig, upstream)) {
+        return null
+      }
+      return hasAnyMemoryPermission(live.ctx.permissions) ? live.ctx : null
+    }
     const grant = await deps.relay.grantMemoryScope({
       owner: resolved.bot.id,
-      providerId: entry.provider.descriptor.id,
+      providerId,
       scopeCtx: resolved.ctx,
       upstream,
       normalizeForAntigravity: record.provider === 'antigravity',
+      validate: validateScope,
       ...(options?.keepFor ? { keepFor: options.keepFor } : {})
     })
-    const usesEnvRef = ENV_REFERENCING_AGENTS.has(record.provider)
+    const usesEnvRef = options?.useEnvToken === true || ENV_REFERENCING_AGENTS.has(record.provider)
     const server: BotToolServer = {
       name: serverName,
       url: grant.mcpUrl,
@@ -88,6 +137,12 @@ export async function resolveCoordinatorSessionMemoryTools(
     )
   }
   if (upstream.transport === 'stdio' && upstream.command) {
+    if (
+      resolved.ctx.sessionRole === 'worker-dispatch' ||
+      options?.sessionRole === 'worker-dispatch'
+    ) {
+      return baseTools
+    }
     const server: BotToolServer = {
       name: serverName,
       command: upstream.command,

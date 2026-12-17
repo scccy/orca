@@ -1,0 +1,103 @@
+import { createHash, randomBytes } from 'node:crypto'
+import type {
+  MemoryScopeContext,
+  MemorySessionMcpConfig
+} from '../../../shared/memory-providers/memory-provider-schemas'
+
+export const DEFAULT_MEMORY_SCOPE_TTL_MS = 12 * 60 * 60_000
+/** Why a call was aborted: the agent hung up, or the tool, its sign-in or the bot went. */
+export const AGENT_LEFT = Symbol('agent left')
+export const CREDENTIAL_ENDED = Symbol('credential ended')
+export const SESSION_ENDED = 'This tool’s session ended. Start a new one.'
+
+const hashMemoryToken = (token: string): string => createHash('sha256').update(token).digest('hex')
+
+export type MemoryScopeRelayGrant = {
+  owner: string
+  providerId: string
+  scopeCtx: MemoryScopeContext
+  upstream: MemorySessionMcpConfig
+  expiresAt: number
+  validate?: () => Promise<MemoryScopeContext | null>
+  onExpired?: () => void
+}
+
+export class MemoryScopeRelayStore {
+  private readonly grants = new Map<string, MemoryScopeRelayGrant>()
+
+  issue(input: {
+    owner: string
+    providerId: string
+    scopeCtx: MemoryScopeContext
+    upstream: MemorySessionMcpConfig
+    ttlMs?: number
+    validate?: () => Promise<MemoryScopeContext | null>
+    onExpired?: () => void
+  }): { token: string; expiresAt: number } {
+    const now = Date.now()
+    for (const [hash, existing] of this.grants) {
+      if (existing.expiresAt <= now) {
+        this.grants.delete(hash)
+        existing.onExpired?.()
+      }
+    }
+    const token = randomBytes(32).toString('base64url')
+    const expiresAt = now + (input.ttlMs ?? DEFAULT_MEMORY_SCOPE_TTL_MS)
+    this.grants.set(hashMemoryToken(token), {
+      owner: input.owner,
+      providerId: input.providerId,
+      scopeCtx: input.scopeCtx,
+      upstream: input.upstream,
+      expiresAt,
+      ...(input.validate ? { validate: input.validate } : {}),
+      ...(input.onExpired ? { onExpired: input.onExpired } : {})
+    })
+    return { token, expiresAt }
+  }
+
+  resolve(token: string): MemoryScopeRelayGrant | null {
+    const hash = hashMemoryToken(token)
+    const grant = this.grants.get(hash)
+    if (!grant) {
+      return null
+    }
+    if (grant.expiresAt <= Date.now()) {
+      this.grants.delete(hash)
+      grant.onExpired?.()
+      return null
+    }
+    return grant
+  }
+
+  revokeToken(token: string): void {
+    this.grants.delete(hashMemoryToken(token))
+  }
+
+  revokeOwner(botId: string): void {
+    for (const [hash, grant] of this.grants) {
+      if (grant.owner === botId) {
+        this.grants.delete(hash)
+      }
+    }
+  }
+
+  revokeSession(sessionId: string): void {
+    for (const [hash, grant] of this.grants) {
+      if (grant.scopeCtx.sessionId === sessionId) {
+        this.grants.delete(hash)
+      }
+    }
+  }
+
+  revokeProvider(providerId: string): void {
+    for (const [hash, grant] of this.grants) {
+      if (grant.providerId === providerId) {
+        this.grants.delete(hash)
+      }
+    }
+  }
+
+  clear(): void {
+    this.grants.clear()
+  }
+}

@@ -155,7 +155,7 @@ describe('ScopeResolver', () => {
     expect(botChatScope?.ctx.permissions).toEqual(MEMORY_ROLE_PERMISSIONS['bot-chat'])
   })
 
-  it('falls back deterministically for non-git directories and assigns worker read-only shared/project permissions via orchestration DB', async () => {
+  it('falls back deterministically for non-git directories and limits worker permissions to its own private bank without a project binding', async () => {
     const base = await mkdtemp(join(tmpdir(), 'orca-scope-nongit-'))
     tempDirs.push(base)
     const plainDir = join(base, 'plain-dir')
@@ -207,9 +207,9 @@ describe('ScopeResolver', () => {
     expect(resolved?.bot.id).toBe('bot-owner')
     expect(resolved?.ctx.sessionRole).toBe('worker-dispatch')
     expect(resolved?.ctx.permissions).toEqual({
-      botPrivate: 'none',
-      botProject: 'ro',
-      projectShared: 'ro',
+      botPrivate: 'rw',
+      botProject: 'none',
+      projectShared: 'none',
       sessionScratch: 'rw'
     })
     expect(resolved?.ctx.projectKey).toBeTruthy()

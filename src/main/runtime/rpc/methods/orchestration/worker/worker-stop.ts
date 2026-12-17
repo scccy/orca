@@ -36,6 +36,7 @@ export function stopWorkerAndHelpers(
   return dedupeWorkerStop(runtime, dispatchId, async () => {
     const stopped = await stopSingleWorker(runtime, dispatchId, mutation)
     if (stopped.state === 'stopped' && !stopped.alreadySettled) {
+      await runtime.memoryProviders?.releaseWorkerMemoryDispatch?.(dispatchId, 'worker_stopped')
       await closeStoppedWorkerTerminals(runtime, runtime.getOrchestrationDb(), dispatchId)
     }
     return withStoppedHelpers(runtime, dispatchId, mutation, stopped)

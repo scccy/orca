@@ -44,12 +44,40 @@ export function activeBotOwner(owner: WorkspaceBotOwner | undefined): WorkspaceB
   return owner && !owner.released ? owner : null
 }
 
+export function hasOrchestratedWorkerSession(
+  db: OrchestrationDbConnection,
+  input: { sessionId: string; lineageRootId?: string }
+): boolean {
+  const candidateSessions = [input.sessionId, input.lineageRootId].filter(
+    (value): value is string => Boolean(value)
+  )
+  if (candidateSessions.length === 0) {
+    return false
+  }
+  try {
+    return (
+      db.db
+        .prepare(
+          `SELECT 1 FROM dispatch_contexts
+            WHERE assignee_orca_session_id IN (SELECT value FROM json_each(?))
+            LIMIT 1`
+        )
+        .get(JSON.stringify(candidateSessions)) !== undefined
+    )
+  } catch {
+    return false
+  }
+}
+
 export function lookupBotInOrchestrationDb(
   db: OrchestrationDbConnection,
   input: { sessionId: string; lineageRootId?: string; workspaceId: string },
   bots: readonly Bot[],
   lookup: ReturnType<typeof createBotLookupIndex>,
-  getSessionRecord?: (sessionId: string) => { location: { workspaceId: string } } | null | undefined
+  getSessionRecord?: (
+    sessionId: string
+  ) => { location: { workspaceId: string } } | null | undefined,
+  options?: { trustedOnly?: boolean }
 ): Bot | null {
   const candidateSessions = [input.sessionId, input.lineageRootId].filter(
     (value): value is string => Boolean(value)
@@ -69,7 +97,7 @@ export function lookupBotInOrchestrationDb(
         )
         .all(JSON.stringify(candidateSessions)) as OrchestrationOriginRow[]
     }
-    if (rows.length === 0 && input.workspaceId) {
+    if (rows.length === 0 && input.workspaceId && options?.trustedOnly !== true) {
       // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: query selects exact column names.
       rows = db.db
         .prepare(
@@ -83,7 +111,7 @@ export function lookupBotInOrchestrationDb(
         )
         .all(input.workspaceId) as OrchestrationOriginRow[]
     }
-    if (rows.length === 0 && input.workspaceId) {
+    if (rows.length === 0 && input.workspaceId && options?.trustedOnly !== true) {
       // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: query selects exact column names.
       rows = db.db
         .prepare(

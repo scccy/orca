@@ -1,6 +1,7 @@
 import type { AgentJournalMessageItem } from '../../shared/agent-session/journal/agent-session-journal-types'
 import { isPromptCommand } from '../../shared/agent-session/lifecycle/stopping/agent-session-stopped-history'
 import type { AgentSessionRecord } from '../../shared/agent-session/lifecycle/agent-session-record'
+import { BoundedMap } from '../../shared/collections/bounded-map'
 import { withTimeout } from '../../shared/concurrency/promise-timeout-fallback'
 import type {
   MemorySessionRole,
@@ -10,8 +11,6 @@ import type { BotToolRelay } from '../bots/tool-relay/bot-tool-relay'
 import type { ToolRelayKeep } from '../bots/tool-relay/bot-tool-relay-fronts'
 import type { DshMemoryGuardInput } from '../dsh/dsh-memory-guard'
 import type { SessionMcpTools } from '../mcp-servers/session-mcp-tools'
-import type { StructuredAgentSessionHost } from '../native-chat/agent-session-wire/host/structured-agent-session-host'
-import { readTurnEndedItems } from '../native-chat/agent-session-wire/structured-agent-session-turn-context'
 import type { MemoryProviderRegistry } from './memory-provider-registry'
 import {
   ORCA_MEMORY_MCP_TOKEN_ENV,
@@ -25,6 +24,11 @@ import {
   scrubTurnMessagesWithSecrets
 } from './memory-turn-payloads'
 import type { ResolvedBotScope, ScopeResolver } from './scope-resolver'
+import {
+  attachMemoryTurnCompletion,
+  type MemoryTurnCompletionHost,
+  type MemoryTurnCompletionOptions
+} from './memory-turn-completion'
 
 export {
   extractMemoryTurnMessagesFromItems,
@@ -33,11 +37,18 @@ export {
 }
 
 export class MemoryRuntimeCoordinator {
+  private readonly lifecycleActive = new BoundedMap<string, boolean>({ maxEntries: 2_000 })
+  private readonly retainedTurns = new BoundedMap<string, boolean>({ maxEntries: 4_000 })
+
   constructor(
     private readonly registry: MemoryProviderRegistry,
     private readonly scopeResolver: ScopeResolver,
     private readonly relay: Pick<BotToolRelay, 'grantMemoryScope'>
   ) {}
+
+  hasExternalMemory(): boolean {
+    return this.scopeResolver.hasExternalMemory()
+  }
 
   async resolveSessionScope(input: {
     sessionId: string
@@ -147,6 +158,11 @@ export class MemoryRuntimeCoordinator {
     if (!entry || !entry.provider.descriptor.capabilities.autoRetain || !entry.provider.afterTurn) {
       return
     }
+    const retainKey = `${input.sessionId}\0${input.turnId}`
+    if (this.retainedTurns.get(retainKey)) {
+      return
+    }
+    this.retainedTurns.set(retainKey, true)
     try {
       const auth = await this.registry.resolveAuthFor(ext.providerId, resolved.bot.id)
       const secretValues = [
@@ -171,50 +187,17 @@ export class MemoryRuntimeCoordinator {
   }
 
   attachTurnCompletionHost(
-    host: Pick<StructuredAgentSessionHost, 'subscribeTurnCompletions' | 'journalReads'> & {
-      deps: { store: { getRecord: (sessionId: string) => AgentSessionRecord | null | undefined } }
-    },
-    options?: {
-      resolveWorkspacePath?: (workspaceId: string) => Promise<string | undefined>
-      readSessionRole?: (sessionId: string) => MemorySessionRole | undefined
-    }
+    host: MemoryTurnCompletionHost,
+    options?: MemoryTurnCompletionOptions
   ): () => void {
-    return host.subscribeTurnCompletions({
-      id: 'memory-runtime-retain',
-      emit: (event) => {
-        if (event.type !== 'completion' || !this.scopeResolver.hasExternalMemory()) {
-          return
-        }
-        const { sessionId, turnId, outcome } = event.completion
-        const record = host.deps.store.getRecord(sessionId)
-        if (!record) {
-          return
-        }
-        void (async () => {
-          const reads = await host.journalReads(sessionId)
-          const rows = await readTurnEndedItems(reads, turnId, null)
-          const messages = extractMemoryTurnMessagesFromItems(rows.items)
-          const launchDirectory = options?.resolveWorkspacePath
-            ? await options.resolveWorkspacePath(record.location.workspaceId).catch(() => undefined)
-            : undefined
-          await this.afterTurnRetain({
-            sessionId,
-            workspaceId: record.location.workspaceId,
-            launchDirectory,
-            turnId,
-            messages,
-            outcome,
-            sessionRole: options?.readSessionRole?.(sessionId)
-          })
-        })().catch((error: unknown) => {
-          console.warn('[memory-providers] async turn completion retain failed:', error)
-        })
-      }
-    })
+    return attachMemoryTurnCompletion(this, host, options)
   }
 
   async resolveSessionMemoryTools(
-    record: Pick<AgentSessionRecord, 'sessionId' | 'provider' | 'location'> & {
+    record: {
+      sessionId: string
+      provider: string
+      location: { workspaceId: string; [key: string]: unknown }
       lineageRootId?: string
     },
     launchDirectory: string,
@@ -222,6 +205,7 @@ export class MemoryRuntimeCoordinator {
     options?: {
       keepFor?: ToolRelayKeep
       sessionRole?: MemorySessionRole
+      useEnvToken?: boolean
     }
   ): Promise<SessionMcpTools> {
     return resolveCoordinatorSessionMemoryTools(
@@ -282,27 +266,42 @@ export class MemoryRuntimeCoordinator {
       sessionRole?: MemorySessionRole
     }
   ): Promise<void> {
-    const resolved = await this.scopeResolver.resolve(input, 'runtime')
-    if (!resolved) {
-      return
+    if (kind === 'start') {
+      if (this.lifecycleActive.get(input.sessionId)) {
+        return
+      }
+      this.lifecycleActive.set(input.sessionId, true)
+    } else {
+      if (!this.lifecycleActive.get(input.sessionId)) {
+        return
+      }
+      this.lifecycleActive.delete(input.sessionId)
     }
-    const ext = resolved.bot.externalMemory
-    if (!ext?.on || !ext.providerId) {
-      return
+    try {
+      const resolved = await this.scopeResolver.resolve(input, 'runtime')
+      if (!resolved) {
+        return
+      }
+      const ext = resolved.bot.externalMemory
+      if (!ext?.on || !ext.providerId) {
+        return
+      }
+      const entry = await this.registry.getActiveProvider(ext.providerId)
+      if (!entry) {
+        return
+      }
+      const fn = kind === 'start' ? entry.provider.onSessionStart : entry.provider.onSessionEnd
+      if (!fn) {
+        return
+      }
+      const auth = await this.registry.resolveAuthFor(ext.providerId, resolved.bot.id)
+      await withTimeout(
+        fn(resolved.ctx, { ...auth, botConfig: ext.botConfig ?? {} }).catch(() => undefined),
+        entry.retainTimeoutMs,
+        undefined
+      )
+    } catch {
+      // Host lifecycle must never break worker start or release.
     }
-    const entry = await this.registry.getActiveProvider(ext.providerId)
-    if (!entry) {
-      return
-    }
-    const fn = kind === 'start' ? entry.provider.onSessionStart : entry.provider.onSessionEnd
-    if (!fn) {
-      return
-    }
-    const auth = await this.registry.resolveAuthFor(ext.providerId, resolved.bot.id)
-    await withTimeout(
-      fn(resolved.ctx, { ...auth, botConfig: ext.botConfig ?? {} }).catch(() => undefined),
-      entry.retainTimeoutMs,
-      undefined
-    )
   }
 }

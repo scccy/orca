@@ -254,7 +254,7 @@ export async function startLocalWorker(args: {
     const handOver = async (deliveryDeadline = readinessDeadline): Promise<unknown> => {
       bindTerminal()
       if (workerChat) {
-        rebindReusedStructuredWorker(handle, db)
+        rebindReusedStructuredWorker(handle, db, runtime)
       }
       return deliverAndSettleWorkerStartReadiness({
         runtime,

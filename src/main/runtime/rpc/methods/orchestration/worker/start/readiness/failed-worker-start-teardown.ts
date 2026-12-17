@@ -31,9 +31,11 @@ export async function tearDownFailedWorkerStart(args: {
           stopped.reason
         )
       }
+      await runtime.memoryProviders?.releaseWorkerMemoryDispatch?.(args.dispatchId, 'start_failed')
       return
     }
     releaseStructuredWorkerSession(structuredSession.identity.sessionId, runtime)
     await discardStructuredWorkerSession(structuredSession.identity.sessionId, runtime)
   }
+  await runtime.memoryProviders?.releaseWorkerMemoryDispatch?.(args.dispatchId, 'start_failed')
 }
