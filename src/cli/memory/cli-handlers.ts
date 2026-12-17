@@ -1,13 +1,10 @@
 import {
   getOptionalStringFlag,
-  getPresentNonBlankRepeatedStringFlag,
   getPresentNonBlankStringFlag,
   getRequiredStringFlag
 } from '../arguments/flags'
 import { readOrcaCliVersion } from '../cli-version'
 import type { CommandHandler } from '../dispatch/dispatch'
-import { rejectRemoteSelectionFlags } from '../dispatch/remote-selection-flag-rejection'
-import { isLocalEnvironmentSelector } from '../hosts/local-environment-selector'
 import { writeStdoutLine } from '../output/stdout-line'
 import { RuntimeClientError } from '../runtime/connection/types'
 import { readBridgeConfig, runMemoryBridgeHook } from './bridge-runtime'
@@ -18,91 +15,17 @@ import {
   parseStdinMessages,
   readOptionalStdinJson
 } from './cli-handler-io'
-import {
-  getMemoryBridgeStatus,
-  installMemoryBridge,
-  parseTargetsOption,
-  uninstallMemoryBridge
-} from './installer'
+import { getMemoryBridgeStatus, installMemoryBridge, uninstallMemoryBridge } from './installer'
 import { shouldDeferInOrca } from './project-identity'
-import { MEMORY_CLI_TARGETS, type BridgeHookEvent, type MemoryCliTarget } from './types'
-
-const BRIDGE_HOOK_EVENTS: readonly BridgeHookEvent[] = ['session-start', 'prompt', 'stop']
-
-function rejectRemoteMemoryFlags(
-  flags: ReadonlyMap<string, string | boolean>,
-  commandName: string
-): void {
-  const remaining = new Map(flags)
-  if (isLocalEnvironmentSelector(remaining.get('environment'))) {
-    remaining.delete('environment')
-  }
-  rejectRemoteSelectionFlags(remaining, `orca memory ${commandName}; it acts on this machine`, {
-    nextSteps: [`Run \`orca memory ${commandName}\` locally without remote host flags.`]
-  })
-}
-
-function resolveTargetsFlag(flags: Map<string, string | boolean>): MemoryCliTarget[] | undefined {
-  const repeated = getPresentNonBlankRepeatedStringFlag(flags, 'targets')
-  if (repeated.length === 0) {
-    return undefined
-  }
-  const tokens = repeated.flatMap((part) => part.split(',')).map((part) => part.trim())
-  if (tokens.some((part) => part.length === 0)) {
-    throw new RuntimeClientError(
-      'invalid_argument',
-      `Invalid --targets value "${repeated.join(', ')}". Allowed: ${MEMORY_CLI_TARGETS.join(', ')}`
-    )
-  }
-  try {
-    return parseTargetsOption(tokens.join(','))
-  } catch (error) {
-    throw new RuntimeClientError(
-      'invalid_argument',
-      error instanceof Error ? error.message : String(error)
-    )
-  }
-}
-
-function requireCliTarget(flags: Map<string, string | boolean>): MemoryCliTarget {
-  const raw = getRequiredStringFlag(flags, 'target')
-  try {
-    return parseTargetsOption(raw)[0]
-  } catch (error) {
-    throw new RuntimeClientError(
-      'invalid_argument',
-      error instanceof Error ? error.message : String(error)
-    )
-  }
-}
-
-function requireHookEvent(flags: Map<string, string | boolean>): BridgeHookEvent {
-  const hook = getRequiredStringFlag(flags, 'hook')
-  if (BRIDGE_HOOK_EVENTS.some((entry) => entry === hook)) {
-    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: guarded against BRIDGE_HOOK_EVENTS allowlist.
-    return hook as BridgeHookEvent
-  }
-  throw new RuntimeClientError(
-    'invalid_argument',
-    `Unsupported --hook "${hook}". Allowed: ${BRIDGE_HOOK_EVENTS.join(', ')}`
-  )
-}
-
-function validateEndpointFlag(flags: Map<string, string | boolean>): string | undefined {
-  const raw = getOptionalStringFlag(flags, 'endpoint')
-  if (raw === undefined) {
-    return undefined
-  }
-  try {
-    const parsed = new URL(raw)
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      throw new Error('unsupported protocol')
-    }
-    return raw
-  } catch {
-    throw new RuntimeClientError('invalid_argument', `--endpoint must be an http(s) URL: ${raw}`)
-  }
-}
+import { formatMemoryProjectResult } from './memory-project-output'
+import {
+  rejectRemoteMemoryFlags,
+  requireCliTarget,
+  requireHookEvent,
+  resolveTargetsFlag,
+  validateEndpointFlag
+} from './memory-command-flags'
+import { readInjectedAgentSessionId } from '../../shared/agent-session/lifecycle/launch/agent-session-caller-env'
 
 export const MEMORY_HANDLERS: Record<string, CommandHandler> = {
   'memory install': async ({ flags, json }) => {
@@ -206,5 +129,111 @@ export const MEMORY_HANDLERS: Record<string, CommandHandler> = {
     const { serveNoTools } =
       await import('../../main/mcp-servers/agent-files/mcp-connect-bridge.js')
     await serveNoTools(readOrcaCliVersion() ?? '0.0.0')
+  },
+  'memory project': async ({ flags, json, client }) => {
+    rejectRemoteMemoryFlags(flags, 'project')
+    const action = getRequiredStringFlag(flags, 'action')
+    const providerId = getRequiredStringFlag(flags, 'provider')
+    const callerSessionId = readInjectedAgentSessionId()
+    if (!callerSessionId) {
+      throw new RuntimeClientError(
+        'invalid_argument',
+        "Run `orca memory project` from a PRBot's own chat."
+      )
+    }
+    const kbId = getPresentNonBlankStringFlag(flags, 'kb')
+    const base = {
+      providerId,
+      callerSessionId,
+      ...(kbId ? { kbId } : {})
+    }
+    let method: string
+    let params: Record<string, unknown>
+    switch (action) {
+      case 'list-kbs': {
+        method = 'memoryProviders.listProjectKbs'
+        params = { providerId, callerSessionId }
+        break
+      }
+      case 'create-kb': {
+        method = 'memoryProviders.createProjectKb'
+        params = { providerId, callerSessionId }
+        break
+      }
+      case 'list': {
+        method = 'memoryProviders.listProjectDocuments'
+        const query = getPresentNonBlankStringFlag(flags, 'query')
+        params = { ...base, ...(query ? { query } : {}) }
+        break
+      }
+      case 'get': {
+        method = 'memoryProviders.getProjectDocument'
+        params = { ...base, documentId: getRequiredStringFlag(flags, 'document') }
+        break
+      }
+      case 'create': {
+        method = 'memoryProviders.createProjectDocument'
+        const path = getPresentNonBlankStringFlag(flags, 'path')
+        params = {
+          ...base,
+          title: getRequiredStringFlag(flags, 'title'),
+          content: getRequiredStringFlag(flags, 'content'),
+          ...(path ? { path } : {})
+        }
+        break
+      }
+      case 'update': {
+        method = 'memoryProviders.updateProjectDocument'
+        const title = getPresentNonBlankStringFlag(flags, 'title')
+        const content = getPresentNonBlankStringFlag(flags, 'content')
+        const path = getPresentNonBlankStringFlag(flags, 'path')
+        params = {
+          ...base,
+          documentId: getRequiredStringFlag(flags, 'document'),
+          ...(title !== undefined ? { title } : {}),
+          ...(content !== undefined ? { content } : {}),
+          ...(path !== undefined ? { path } : {})
+        }
+        break
+      }
+      case 'delete': {
+        method = 'memoryProviders.deleteProjectDocument'
+        params = { ...base, documentId: getRequiredStringFlag(flags, 'document') }
+        break
+      }
+      case 'delete-kb': {
+        method = 'memoryProviders.deleteProjectKb'
+        params = base
+        break
+      }
+      case 'bind': {
+        method = 'memoryProviders.bindProjectKb'
+        const permission = getPresentNonBlankStringFlag(flags, 'permission')
+        const botId = getPresentNonBlankStringFlag(flags, 'bot')
+        params = {
+          ...base,
+          ...(permission ? { permission } : {}),
+          ...(botId ? { botId } : {})
+        }
+        break
+      }
+      case 'unbind': {
+        method = 'memoryProviders.unbindProjectKb'
+        const botId = getPresentNonBlankStringFlag(flags, 'bot')
+        params = { ...base, ...(botId ? { botId } : {}) }
+        break
+      }
+      default:
+        throw new RuntimeClientError(
+          'invalid_argument',
+          `Unsupported memory project action "${action}". Allowed: list-kbs, create-kb, list, get, create, update, delete, delete-kb, bind, unbind`
+        )
+    }
+    const response = await client.call(method, params)
+    writeStdoutLine(
+      json
+        ? JSON.stringify(response.result, null, 2)
+        : formatMemoryProjectResult(action, response.result)
+    )
   }
 }

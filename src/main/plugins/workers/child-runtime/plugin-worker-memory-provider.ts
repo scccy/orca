@@ -100,6 +100,48 @@ async function dispatchMemoryProviderMethod(
         )
       }
       return provider.sharedKnowledge.listLinkedKBs(arg)
+    case 'sharedKnowledge.deleteProjectKB':
+      if (!provider.sharedKnowledge?.deleteProjectKB) {
+        throw new Error(
+          `memory provider ${provider.descriptor.id} does not support sharedKnowledge.deleteProjectKB`
+        )
+      }
+      return provider.sharedKnowledge.deleteProjectKB(arg)
+    case 'sharedKnowledge.listDocuments':
+      if (!provider.sharedKnowledge?.listDocuments) {
+        throw new Error(
+          `memory provider ${provider.descriptor.id} does not support sharedKnowledge.listDocuments`
+        )
+      }
+      return provider.sharedKnowledge.listDocuments(arg)
+    case 'sharedKnowledge.getDocument':
+      if (!provider.sharedKnowledge?.getDocument) {
+        throw new Error(
+          `memory provider ${provider.descriptor.id} does not support sharedKnowledge.getDocument`
+        )
+      }
+      return provider.sharedKnowledge.getDocument(arg)
+    case 'sharedKnowledge.createDocument':
+      if (!provider.sharedKnowledge?.createDocument) {
+        throw new Error(
+          `memory provider ${provider.descriptor.id} does not support sharedKnowledge.createDocument`
+        )
+      }
+      return provider.sharedKnowledge.createDocument(arg)
+    case 'sharedKnowledge.updateDocument':
+      if (!provider.sharedKnowledge?.updateDocument) {
+        throw new Error(
+          `memory provider ${provider.descriptor.id} does not support sharedKnowledge.updateDocument`
+        )
+      }
+      return provider.sharedKnowledge.updateDocument(arg)
+    case 'sharedKnowledge.deleteDocument':
+      if (!provider.sharedKnowledge?.deleteDocument) {
+        throw new Error(
+          `memory provider ${provider.descriptor.id} does not support sharedKnowledge.deleteDocument`
+        )
+      }
+      return provider.sharedKnowledge.deleteDocument(arg)
     default:
       throw new Error(`unknown memory provider method "${method}"`)
   }

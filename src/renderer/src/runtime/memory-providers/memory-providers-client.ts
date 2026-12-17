@@ -5,62 +5,40 @@ import type {
   MemoryProviderDescribeBotScopesResult,
   MemoryProviderDiagnoseResult,
   MemoryProviderGlobalTakeoverStatus,
+  MemoryProviderGrantPrBotProjectResult,
   MemoryProviderInitializeAuthorizedBotsResult,
   MemoryProviderListFieldOptionsResult,
+  MemoryProviderListPrBotsResult,
   MemoryProviderListProjectKbsResult,
   MemoryProviderMigrationCancelResult,
   MemoryProviderMigrationConfirmResult,
   MemoryProviderMigrationPreviewResult,
   MemoryProviderProvisionBotKeyRpcResult,
+  MemoryProviderRevokePrBotProjectResult,
   MemoryProviderSyncProjectKbResult,
   MemoryProviderTestRecallResult,
   MemoryProviderUpdateBotSecretsResult,
   MemorySessionRole,
   PublicMemoryProviderInfo
 } from '../../../../shared/memory-providers'
-import type { ExecutionHostId } from '../../../../shared/execution-host/execution-host'
 import type { RuntimeClientTarget } from '../../../../shared/remote-runtime/host-catalog/runtime-client-target'
-import { callRuntimeRpc } from '../rpc/calls/runtime-rpc-call'
+import { call, emitMemoryProvidersChanged } from './memory-providers-client-core'
 import { getRuntimeTargetHostId } from '../rpc/targets/runtime-client-target'
 
-const MEMORY_PROVIDERS_CHANGED_EVENT = 'orca:memory-providers-changed'
-
-export function emitMemoryProvidersChanged(hostId: ExecutionHostId): void {
-  if (typeof window === 'undefined') {
-    return
-  }
-  window.dispatchEvent(new CustomEvent(MEMORY_PROVIDERS_CHANGED_EVENT, { detail: { hostId } }))
-}
-
-export function onMemoryProvidersChanged(
-  listener: () => void,
-  hostId?: ExecutionHostId
-): () => void {
-  if (typeof window === 'undefined') {
-    return () => {}
-  }
-  const handler = (event: Event): void => {
-    if (!(event instanceof CustomEvent)) {
-      return
-    }
-    const detail: unknown = event.detail
-    const changedHostId =
-      typeof detail === 'object' && detail !== null && 'hostId' in detail ? detail.hostId : null
-    if (!hostId || !changedHostId || changedHostId === hostId) {
-      listener()
-    }
-  }
-  window.addEventListener(MEMORY_PROVIDERS_CHANGED_EVENT, handler)
-  return () => window.removeEventListener(MEMORY_PROVIDERS_CHANGED_EVENT, handler)
-}
-
-function call<T>(
-  target: RuntimeClientTarget,
-  method: string,
-  params?: Readonly<Record<string, unknown>>
-): Promise<T> {
-  return callRuntimeRpc<T>(target, `memoryProviders.${method}`, params)
-}
+export {
+  emitMemoryProvidersChanged,
+  onMemoryProvidersChanged
+} from './memory-providers-client-core'
+export {
+  bindMemoryProjectKb,
+  createMemoryProjectDocument,
+  deleteMemoryProjectDocument,
+  deleteMemoryProjectKb,
+  getMemoryProjectDocument,
+  listMemoryProjectDocuments,
+  unbindMemoryProjectKb,
+  updateMemoryProjectDocument
+} from './memory-providers-project-kb-client'
 
 export async function listMemoryProviders(
   target: RuntimeClientTarget,
@@ -177,52 +155,6 @@ export async function initializeAuthorizedMemoryBots(
   return result
 }
 
-export function listMemoryProviderFieldOptions(
-  target: RuntimeClientTarget,
-  input: { providerId: string; fieldKey: string; botId?: string }
-): Promise<MemoryProviderListFieldOptionsResult> {
-  return call<MemoryProviderListFieldOptionsResult>(target, 'listFieldOptions', input)
-}
-
-export function listMemoryProjectKbs(
-  target: RuntimeClientTarget,
-  input: { providerId: string; botId?: string; projectKey?: string }
-): Promise<MemoryProviderListProjectKbsResult> {
-  return call<MemoryProviderListProjectKbsResult>(target, 'listProjectKbs', input)
-}
-
-export async function syncMemoryProjectKb(
-  target: RuntimeClientTarget,
-  input: {
-    providerId: string
-    botId?: string
-    projectKey?: string
-    directory?: string
-    projectName?: string
-    forceReindex?: boolean
-    linkBot?: boolean
-  }
-): Promise<MemoryProviderSyncProjectKbResult> {
-  const result = await call<MemoryProviderSyncProjectKbResult>(target, 'syncProjectKb', input)
-  emitMemoryProvidersChanged(getRuntimeTargetHostId(target))
-  return result
-}
-
-export function testBotMemoryRecall(
-  target: RuntimeClientTarget,
-  input: {
-    botId: string
-    query: string
-    providerId?: string
-    workspaceId?: string
-    projectKey?: string
-    mode?: MemoryAutoInjectMode
-    limit?: number
-  }
-): Promise<MemoryProviderTestRecallResult> {
-  return call<MemoryProviderTestRecallResult>(target, 'testRecall', input)
-}
-
 export function previewMemoryMigration(
   target: RuntimeClientTarget,
   input: { providerId: string; botIds: string[] }
@@ -268,4 +200,82 @@ export async function setMemoryGlobalTakeover(
   })
   emitMemoryProvidersChanged(getRuntimeTargetHostId(target))
   return result
+}
+
+export function listMemoryProviderFieldOptions(
+  target: RuntimeClientTarget,
+  input: { providerId: string; fieldKey: string; botId?: string }
+): Promise<MemoryProviderListFieldOptionsResult> {
+  return call<MemoryProviderListFieldOptionsResult>(target, 'listFieldOptions', input)
+}
+
+export function listMemoryProjectKbs(
+  target: RuntimeClientTarget,
+  input: { providerId: string; botId?: string; projectKey?: string }
+): Promise<MemoryProviderListProjectKbsResult> {
+  return call<MemoryProviderListProjectKbsResult>(target, 'listProjectKbs', input)
+}
+
+export async function syncMemoryProjectKb(
+  target: RuntimeClientTarget,
+  input: {
+    providerId: string
+    botId?: string
+    projectKey?: string
+    directory?: string
+    projectName?: string
+    forceReindex?: boolean
+    linkBot?: boolean
+  }
+): Promise<MemoryProviderSyncProjectKbResult> {
+  const result = await call<MemoryProviderSyncProjectKbResult>(target, 'syncProjectKb', input)
+  emitMemoryProvidersChanged(getRuntimeTargetHostId(target))
+  return result
+}
+
+export async function listMemoryPrBots(
+  target: RuntimeClientTarget
+): Promise<MemoryProviderListPrBotsResult> {
+  return call<MemoryProviderListPrBotsResult>(target, 'listPrBots', {})
+}
+
+export async function grantMemoryPrBotProject(
+  target: RuntimeClientTarget,
+  input: { botId: string; projectKey: string }
+): Promise<MemoryProviderGrantPrBotProjectResult> {
+  const result = await call<MemoryProviderGrantPrBotProjectResult>(
+    target,
+    'grantPrBotProject',
+    input
+  )
+  emitMemoryProvidersChanged(getRuntimeTargetHostId(target))
+  return result
+}
+
+export async function revokeMemoryPrBotProject(
+  target: RuntimeClientTarget,
+  input: { botId: string; projectKey?: string }
+): Promise<MemoryProviderRevokePrBotProjectResult> {
+  const result = await call<MemoryProviderRevokePrBotProjectResult>(
+    target,
+    'revokePrBotProject',
+    input
+  )
+  emitMemoryProvidersChanged(getRuntimeTargetHostId(target))
+  return result
+}
+
+export function testBotMemoryRecall(
+  target: RuntimeClientTarget,
+  input: {
+    botId: string
+    query: string
+    providerId?: string
+    workspaceId?: string
+    projectKey?: string
+    mode?: MemoryAutoInjectMode
+    limit?: number
+  }
+): Promise<MemoryProviderTestRecallResult> {
+  return call<MemoryProviderTestRecallResult>(target, 'testRecall', input)
 }

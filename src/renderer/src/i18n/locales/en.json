@@ -3504,7 +3504,9 @@
         "nativeMemory": "native memory",
         "knowledgeBase": "knowledge base",
         "plugins": "plugins",
-        "scopes": "scopes"
+        "scopes": "scopes",
+        "prbot": "PRBot project authorization",
+        "documents": "knowledge base documents"
       },
       "loadFailed": "Could not load memory plugins. Check the connection and try again.",
       "capabilitiesNotDeclared": "Legacy plugin — capabilities not declared",
@@ -3570,7 +3572,29 @@
       "takeoverEnableConfirmLabel": "I confirm switching every bot to its external memory. Migration is optional unless you choose it above.",
       "takeoverDisableConfirmLabel": "I confirm turning off global takeover and returning bots to native memory.",
       "takeoverEnableAction": "Enable global takeover",
-      "takeoverDisableAction": "Disable global takeover"
+      "takeoverDisableAction": "Disable global takeover",
+      "kbPrBotAuthorizedAs": "Authorized PRBot: {{bot}}",
+      "kbPrBotBotUnavailable": "Authorized PRBot {{bot}} is not available on this host.",
+      "kbPrBotChatGuidance": "Open the authorized PRBot’s own chat and run `orca memory project` there (for example `create-kb --provider {{provider}}`, `list-kbs`, document actions, or `bind`/`unbind`). This page does not send messages automatically.",
+      "kbPrBotDocsUnsupported": "This provider does not declare document management support. Other PRBot project knowledge operations may still be available from its chat.",
+      "kbPrBotGuidance": "Documents and Bank bindings are managed by an authorized PRBot from its own chat.",
+      "kbPrBotNoChat": "PRBot {{bot}} has no chat session yet. Open a chat with it in its Home, then manage project knowledge from that chat.",
+      "kbPrBotNone": "No PRBot is authorized for project {{projectKey}}. Authorize one in PRBots above first; this page cannot act as a PRBot.",
+      "kbPrBotOpenChat": "Open PRBot chat",
+      "kbPrBotSelect": "Select authorized PRBot",
+      "kbPrBotsLoadFailed": "Could not load authorized PRBots: {{error}}",
+      "kbPrBotsLoading": "Loading authorized PRBots…",
+      "loadingPrBots": "Loading PRBot authorizations…",
+      "manageKb": "Manage",
+      "noPrBots": "No PRBot project authorizations yet.",
+      "prBotGrant": "Authorize project",
+      "prBotGrantedToast": "PRBot project authorization saved.",
+      "prBotProjectKeyPlaceholder": "Project key",
+      "prBotRevoke": "Revoke",
+      "prBotRevokedToast": "PRBot project authorization revoked.",
+      "prBotSelectBot": "Select PRBot",
+      "prBotsDescription": "Authorize a bot chat to manage one project. Each PRBot can bind to only one project; multiple PRBots may share a project.",
+      "prBotsTitle": "PRBot project authorizations"
     }
   },
   "menu": {

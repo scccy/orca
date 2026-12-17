@@ -120,7 +120,9 @@ export const MemoryProvidersListProjectKbsParams = lazyZodSchema(() =>
   z.object({
     providerId: z.string().min(1),
     botId: z.string().min(1).optional(),
-    projectKey: z.string().min(1).optional()
+    projectKey: z.string().min(1).optional(),
+    callerSessionId: z.string().min(1).optional(),
+    actingBotId: z.string().min(1).optional()
   })
 )
 
@@ -156,4 +158,98 @@ export const MemoryProvidersTestRecallParams = lazyZodSchema(() =>
     mode: z.enum(['auto', 'manual', 'deep']).optional(),
     limit: z.number().int().positive().max(100).optional()
   })
+)
+
+const callerFields = () => ({
+  callerSessionId: z.string().min(1).optional(),
+  actingBotId: z.string().min(1).optional()
+})
+
+export const MemoryProvidersListPrBotsParams = lazyZodSchema(() => z.object({}))
+
+export const MemoryProvidersGrantPrBotProjectParams = lazyZodSchema(() =>
+  z.object({
+    botId: z.string().min(1),
+    projectKey: z.string().min(1)
+  })
+)
+
+export const MemoryProvidersRevokePrBotProjectParams = lazyZodSchema(() =>
+  z.object({
+    botId: z.string().min(1),
+    projectKey: z.string().min(1).optional()
+  })
+)
+
+const knowledgeTargetFields = () => ({
+  providerId: z.string().min(1),
+  botId: z.string().min(1).optional(),
+  projectKey: z.string().min(1).optional(),
+  kbId: z.string().min(1).optional(),
+  ...callerFields()
+})
+
+export const MemoryProvidersListProjectDocumentsParams = lazyZodSchema(() =>
+  z.object({
+    ...knowledgeTargetFields(),
+    query: z.string().optional()
+  })
+)
+
+export const MemoryProvidersCreateProjectKbParams = lazyZodSchema(() =>
+  z.object({
+    providerId: z.string().min(1),
+    botId: z.string().min(1).optional(),
+    projectKey: z.string().min(1).optional(),
+    projectName: z.string().min(1).max(200).optional(),
+    ...callerFields()
+  })
+)
+
+export const MemoryProvidersGetProjectDocumentParams = lazyZodSchema(() =>
+  z.object({
+    ...knowledgeTargetFields(),
+    documentId: z.string().min(1)
+  })
+)
+
+export const MemoryProvidersCreateProjectDocumentParams = lazyZodSchema(() =>
+  z.object({
+    ...knowledgeTargetFields(),
+    title: z.string().min(1).max(500),
+    content: z.string().max(2_000_000),
+    path: z.string().min(1).max(2_000).optional()
+  })
+)
+
+export const MemoryProvidersUpdateProjectDocumentParams = lazyZodSchema(() =>
+  z.object({
+    ...knowledgeTargetFields(),
+    documentId: z.string().min(1),
+    title: z.string().min(1).max(500).optional(),
+    content: z.string().max(2_000_000).optional(),
+    path: z.string().min(1).max(2_000).optional()
+  })
+)
+
+export const MemoryProvidersDeleteProjectDocumentParams = lazyZodSchema(() =>
+  z.object({
+    ...knowledgeTargetFields(),
+    documentId: z.string().min(1)
+  })
+)
+
+export const MemoryProvidersDeleteProjectKbParams = lazyZodSchema(() =>
+  z.object(knowledgeTargetFields())
+)
+
+export const MemoryProvidersBindProjectKbParams = lazyZodSchema(() =>
+  z.object({
+    ...knowledgeTargetFields(),
+    permission: z.enum(['ro', 'rw']).optional()
+  })
+)
+
+export const MemoryProvidersUnbindProjectKbParams = lazyZodSchema(() =>
+  z.object(knowledgeTargetFields())
 )

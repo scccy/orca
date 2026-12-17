@@ -830,7 +830,10 @@ service (including creating a bank for a bot when provisioning).
 
 `capabilities` has four required booleans when the block is present: `autoInject`, `autoRetain`,
 `sharedKnowledgeBase` and `autoProvisionBotKey`. Optional boolean capabilities such as
-`nativeMemoryMigration` are displayed as badges and unknown boolean keys are retained. A provider
+`nativeMemoryMigration` and `sharedKnowledgeDocs` are displayed as badges and unknown boolean keys
+are retained. `sharedKnowledgeDocs: true` advertises the optional document-management/delete APIs;
+older providers that only implement the original five shared-knowledge methods keep working and
+report an explicit degraded result for hosted document operations. A provider
 without `nativeMemoryMigration: true` (including legacy plugins) is reported as `supported: false`
 by migration preview and is not offered native memory migration. A plugin that omits `capabilities`
 is supported as a legacy plugin: Orca substitutes conservative defaults and reports
@@ -929,6 +932,71 @@ stay intact, and bot authorization is not changed. External memory recall/retent
 use each bot's own provider bank; provider failures never fall back to native writes. Migration
 remains explicit and optional.
 
+### PRBot project authorization and project knowledge
+
+Project/PR bot authorization is a host-owned, explicit owner action stored in the memory-provider
+config file (`prBots`), independent of provider logic:
+
+- `memoryProviders.listPrBots {}` lists authorized PRBots, `memoryProviders.grantPrBotProject
+  { botId, projectKey }` grants one project to one bot, and `memoryProviders.revokePrBotProject
+  { botId, projectKey? }` revokes it. These are owner-only. Each PRBot can be bound to at most one
+  project; granting a second project is rejected and preserves the original binding. A project can
+  have any number of PRBots. Grants never change a bot's own `projectId` or bot records.
+- A PRBot call must come from the host-local RPC path (never a paired device), present an Orca
+  session-evidence identity (`orchestrationCompatibilityEvidence.agentSessionId` resolved by the
+  host admission path, not a self-reported request parameter) that resolves to the authorized
+  bot's own chat session (not a worker, look, tidy or synthetic session). Any supplied
+  `callerSessionId`, `botId`, `projectKey` or `actingBotId` must match the resolved session and
+  stored authorization. Normal bot-chat permissions do not imply PRBot management rights, and a
+  revoked or redispatched session is rejected on replay. Owner/desktop callers may grant and
+  revoke PRBots but cannot bypass these PRBot checks to read or mutate project knowledge.
+- Project knowledge operations are `createProjectKb`, `listProjectKbs` (agent PRBot path),
+  `listProjectDocuments`, `getProjectDocument`, `createProjectDocument`, `updateProjectDocument`,
+  `deleteProjectDocument`, `deleteProjectKb`, `bindProjectKb` and `unbindProjectKb`. They take a
+  provider id plus a project target resolved from the stored PRBot authorization; owners cannot
+  select an arbitrary project for these operations. A PRBot can start from zero project KBs and
+  zero Bank links: `createProjectKb` calls `ensureProjectKB` for its authorized project,
+  `listProjectKbs` for an agent caller lists project KBs before linking by querying
+  `listLinkedKBs` without a bot filter and keeping only the authorized project, and
+  `createProjectDocument` with no `--kb` ensures the project KB first. Before any update, delete,
+  `deleteProjectKb`, bind or unbind, the host resolves the target from the provider
+  (`getDocument`/`listLinkedKBs`) and rejects missing or cross-project document/KB targets before
+  calling a mutating provider method; this also allows the first bind of an unlinked project KB.
+  Provider responses are re-checked so a document or KB belonging to another project is never
+  returned or changed.
+- For `bindProjectKb`/`unbindProjectKb`, the PRBot target defaults to its own Bot; an optional
+  `botId` may target another Bot that belongs to the same authorized project (verified through the
+  provider project links/project identity). Other project knowledge operations reject another
+  `botId`, so a PRBot cannot edit another bot's records or another project.
+- PRBots can call the same operations from their own chat through the Orca CLI:
+  `orca memory project <list-kbs|create-kb|list|get|create|update|delete|delete-kb|bind|unbind>
+  --provider <id>` with flags `--kb`, `--document`, `--title`, `--content`, `--path`, `--query`
+  and `--permission` (and optional `--bot` for bind/unbind targets). The command requires the
+  injected Orca agent session id and refuses remote selectors; it is available only from a PRBot's
+  own chat session.
+- The memory settings page keeps owner-only listing, grant and revoke controls. It does not run
+  document or Bank-binding operations from the desktop owner session; instead, each project KB
+  offers an entry that opens the authorized project PRBot's existing chat (without sending any
+  command or message), or states that no PRBot, chat session or document capability is available.
+- `bindProjectKb { botId, permission? }` calls `sharedKnowledge.linkBotToProjectKB` for the same
+  project and records the project key in the bot's `externalMemory.linkedProjectKeys`;
+  `unbindProjectKb` calls `unlinkBotFromProjectKB` and removes it. Binding/unbinding advances the
+  bot tools epoch and revokes active worker memory grants for that bot so old MCP tokens cannot
+  keep recalling after an unlink. Documents already written to the provider remain; unlink only
+  removes recall access for the bot.
+- The provider SPI keeps the original five required shared-knowledge methods
+  (`ensureProjectKB`, `ingestProjectDocs`, `linkBotToProjectKB`, `unlinkBotFromProjectKB`,
+  `listLinkedKBs`). Optional document/KB methods are `deleteProjectKB`, `listDocuments`,
+  `getDocument`, `createDocument`, `updateDocument`, `deleteDocument` with
+  `SharedKnowledgeDocument { documentId, projectKey, kbId, title, content, path?, updatedAt? }`.
+  Plugins advertise them with `capabilities.sharedKnowledgeDocs: true` and implement the matching
+  `sharedKnowledge.*` worker methods; Orca never hardcodes a specific memory provider. Missing
+  capability or methods degrade explicitly (`provider_missing_shared_knowledge_docs`,
+  `provider_missing_shared_knowledge_delete_kb`, `provider_missing_shared_knowledge` or
+  `provider_disabled`) instead of pretending success. Revoking a PRBot immediately rejects replay
+  of its old session, leaves other project authorizations and provider content intact, and
+  provider errors are redacted before reaching clients.
+
 ### Worker memory binding and terminal instances
 
 Orca-dispatched structured Codex and DSH workers receive their bot identity only from trusted host
@@ -1011,7 +1079,7 @@ is decided by the plugin's
 (`manual` disables both automatic before-turn recall and after-turn retention); active recall/write
 tools remain available when automatic behavior is off, and Orca does not schedule memory reads or
 writes at fixed points in a task. This batch covers structured and Orca-launched terminal
-Codex/DSH workers; shared knowledge-base management, PRBot management and management tool operations
+Codex/DSH workers; shared knowledge-base management tool exposure and management tool operations
 remain out of scope. Automated verification uses a fake provider and simulated Codex/DSH terminal
 launches; live Codex/DSH CLI and Electron interop is not verified here. DSH patch files are
 temporary and removed on terminal cleanup, and channel TTL defaults to 12 hours.

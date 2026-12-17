@@ -20,6 +20,13 @@ export function parsePersistedConfigFile(raw: string): PersistedConfigFile {
   return {
     version: 1,
     providers: { ...parsed.data.providers },
+    ...(parsed.data.prBots
+      ? {
+          prBots: Object.fromEntries(
+            Object.entries(parsed.data.prBots).map(([key, record]) => [key, { ...record }])
+          )
+        }
+      : {}),
     ...(parsed.data.takeover ? { takeover: { ...parsed.data.takeover } } : {}),
     ...(parsed.data.migrations
       ? {

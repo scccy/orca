@@ -17,6 +17,8 @@ export function getMemoryPaneSearchEntries(t: Translate = translate): SettingsSe
         ...translateSearchKeyword('settings.memory.search.externalMemory', 'external memory'),
         ...translateSearchKeyword('settings.memory.search.nativeMemory', 'native memory'),
         ...translateSearchKeyword('settings.memory.search.knowledgeBase', 'knowledge base'),
+        ...translateSearchKeyword('settings.memory.search.prbot', 'PRBot project authorization'),
+        ...translateSearchKeyword('settings.memory.search.documents', 'knowledge base documents'),
         ...translateSearchKeyword('settings.memory.search.plugins', 'plugins'),
         ...translateSearchKeyword('settings.memory.search.scopes', 'scopes')
       ]

@@ -12,7 +12,9 @@ import { defineMethod, InvalidArgumentError, notShared } from '../core'
 import { ownerOnly } from './bots-caller-gates'
 import { initializeAuthorizedBots } from './memory-providers-initialize-bots'
 import { assertDelegatedOrOwner, requireProviderEntry } from './memory-providers-admin'
+import { resolveKnowledgeAccess } from './memory-providers-prbots'
 import { provisionBotForProvider } from './memory-providers-provisioning'
+import { isAgentRpcCaller } from '../callers/rpc-caller-identity'
 import {
   MEMORY_PROVIDER_BOT_QUERY_METHODS,
   resolveBotAndProviderId
@@ -94,14 +96,20 @@ export const MEMORY_PROVIDER_BOT_METHODS = [
       ) {
         return { supported: false, kbs: [] }
       }
-      const auth = await service.registry.resolveAuthFor(params.providerId, params.botId)
-      const targetBot = params.botId
-        ? context.runtime.bots.list().find((candidate) => candidate.id === params.botId)
+      const agentCaller = isAgentRpcCaller(context.caller)
+      const access = agentCaller
+        ? await resolveKnowledgeAccess(context, service, params)
+        : undefined
+      const botId = access?.bot.id ?? params.botId
+      const projectKey = access?.projectKey ?? params.projectKey
+      const auth = await service.registry.resolveAuthFor(params.providerId, botId)
+      const targetBot = botId
+        ? context.runtime.bots.list().find((candidate) => candidate.id === botId)
         : undefined
       const kbs = await withTimeout(
         entry.provider.sharedKnowledge.listLinkedKBs({
-          botId: params.botId,
-          projectKey: params.projectKey,
+          ...(access ? {} : params.botId ? { botId: params.botId } : {}),
+          ...(projectKey ? { projectKey } : {}),
           adminConfig: auth.adminConfig,
           adminSecrets: auth.adminSecrets,
           ...(targetBot?.externalMemory?.botConfig
@@ -111,7 +119,10 @@ export const MEMORY_PROVIDER_BOT_METHODS = [
         entry.recallTimeoutMs,
         []
       )
-      return { supported: true, kbs }
+      return {
+        supported: true,
+        kbs: access ? kbs.filter((kb) => kb.projectKey === access.projectKey) : kbs
+      }
     }
   }),
   defineMethod({

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { runCliMain } from '../cli-main'
+import { MEMORY_HANDLERS } from './cli-handlers'
 
 async function startMockKbEndpoint(): Promise<{
   endpoint: string
@@ -88,6 +89,158 @@ describe('orca memory CLI subcommands', () => {
     logs.length = 0
     await runCliMain(['help', 'memory'], process.cwd())
     expect(logs.join('\n')).toContain('orca memory <command>')
+  })
+
+  it('exposes the PRBot project knowledge CLI entry and refuses use outside a PRBot chat', async () => {
+    const logs: string[] = []
+    vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => {
+      logs.push(args.map(String).join(' '))
+    })
+    await runCliMain(['memory', '--help'], process.cwd())
+    expect(logs.join('\n')).toContain('project')
+    logs.length = 0
+    await runCliMain(['memory', 'project', '--help'], process.cwd())
+    const projectHelp = logs.join('\n')
+    expect(projectHelp).toContain('list')
+    expect(projectHelp).toContain('list-kbs')
+    expect(projectHelp).toContain('create-kb')
+    expect(projectHelp).toContain('create')
+    expect(projectHelp).toContain('bind')
+    expect(projectHelp).toContain('--provider <id>')
+
+    const errors: string[] = []
+    vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+      errors.push(args.map(String).join(' '))
+    })
+    vi.spyOn(process.stderr, 'write').mockImplementation((chunk: string | Uint8Array) => {
+      errors.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'))
+      return true
+    })
+    const previousSession = process.env.ORCA_AGENT_SESSION_ID
+    delete process.env.ORCA_AGENT_SESSION_ID
+    try {
+      process.exitCode = undefined
+      await runCliMain(['memory', 'project', 'list', '--provider', 'fake-mem'], process.cwd())
+      expect(process.exitCode).toBe(1)
+      expect(errors.join('\n')).toContain("Run `orca memory project` from a PRBot's own chat.")
+    } finally {
+      if (previousSession === undefined) {
+        delete process.env.ORCA_AGENT_SESSION_ID
+      } else {
+        process.env.ORCA_AGENT_SESSION_ID = previousSession
+      }
+    }
+  })
+
+  it('routes memory project actions through the injected PRBot session', async () => {
+    const sessionId = '00000000-0000-4000-8000-0000000000e1'
+    vi.stubEnv('ORCA_AGENT_SESSION_ID', sessionId)
+    vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+    const calls: unknown[][] = []
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: test double implements the injected RPC client surface used by these handlers.
+    const client = {
+      call: vi.fn(async (method: string, params: Record<string, unknown>) => {
+        calls.push([method, params])
+        return { result: { supported: true } }
+      })
+    } as unknown as Parameters<(typeof MEMORY_HANDLERS)[string]>[0]['client']
+    const run = (entries: [string, string][]) =>
+      MEMORY_HANDLERS['memory project']!({
+        flags: new Map(entries),
+        client,
+        cwd: process.cwd(),
+        json: true
+      })
+    const base = { providerId: 'fake-mem', callerSessionId: sessionId }
+    await run([
+      ['action', 'list-kbs'],
+      ['provider', 'fake-mem']
+    ])
+    await run([
+      ['action', 'create-kb'],
+      ['provider', 'fake-mem']
+    ])
+    await run([
+      ['action', 'list'],
+      ['provider', 'fake-mem'],
+      ['query', 'runbook']
+    ])
+    await run([
+      ['action', 'create'],
+      ['provider', 'fake-mem'],
+      ['kb', 'kb-a'],
+      ['title', 'Runbook'],
+      ['content', 'Steps'],
+      ['path', 'docs/runbook.md']
+    ])
+    await run([
+      ['action', 'get'],
+      ['provider', 'fake-mem'],
+      ['document', 'doc-1']
+    ])
+    await run([
+      ['action', 'update'],
+      ['provider', 'fake-mem'],
+      ['document', 'doc-1'],
+      ['content', 'Updated']
+    ])
+    await run([
+      ['action', 'delete'],
+      ['provider', 'fake-mem'],
+      ['document', 'doc-1']
+    ])
+    await run([
+      ['action', 'bind'],
+      ['provider', 'fake-mem'],
+      ['kb', 'kb-a'],
+      ['permission', 'ro']
+    ])
+    await run([
+      ['action', 'bind'],
+      ['provider', 'fake-mem'],
+      ['kb', 'kb-a'],
+      ['permission', 'rw'],
+      ['bot', 'bot-b']
+    ])
+    await run([
+      ['action', 'unbind'],
+      ['provider', 'fake-mem'],
+      ['kb', 'kb-a'],
+      ['bot', 'bot-b']
+    ])
+    await run([
+      ['action', 'delete-kb'],
+      ['provider', 'fake-mem'],
+      ['kb', 'kb-a']
+    ])
+    expect(calls).toEqual([
+      ['memoryProviders.listProjectKbs', base],
+      ['memoryProviders.createProjectKb', base],
+      ['memoryProviders.listProjectDocuments', { ...base, query: 'runbook' }],
+      [
+        'memoryProviders.createProjectDocument',
+        {
+          ...base,
+          kbId: 'kb-a',
+          title: 'Runbook',
+          content: 'Steps',
+          path: 'docs/runbook.md'
+        }
+      ],
+      ['memoryProviders.getProjectDocument', { ...base, documentId: 'doc-1' }],
+      [
+        'memoryProviders.updateProjectDocument',
+        { ...base, documentId: 'doc-1', content: 'Updated' }
+      ],
+      ['memoryProviders.deleteProjectDocument', { ...base, documentId: 'doc-1' }],
+      ['memoryProviders.bindProjectKb', { ...base, kbId: 'kb-a', permission: 'ro' }],
+      [
+        'memoryProviders.bindProjectKb',
+        { ...base, kbId: 'kb-a', permission: 'rw', botId: 'bot-b' }
+      ],
+      ['memoryProviders.unbindProjectKb', { ...base, kbId: 'kb-a', botId: 'bot-b' }],
+      ['memoryProviders.deleteProjectKb', { ...base, kbId: 'kb-a' }]
+    ])
   })
 
   it('validates arguments, exits 1 on invalid flags, and rejects remote selectors', async () => {

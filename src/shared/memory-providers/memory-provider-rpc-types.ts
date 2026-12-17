@@ -2,10 +2,12 @@ import type {
   MemoryProviderConfigFieldOption,
   MemoryProviderConfigValue,
   MemoryProviderDescriptor,
+  MemoryProviderPrBotAuthorization,
   MemoryProviderStatus,
   MemoryRecallItem,
   MemoryScopeBinding,
   MemoryScopeContext,
+  SharedKnowledgeDocument,
   SharedKnowledgeProjectKbInfo
 } from './memory-provider-schemas'
 import type { MemoryProviderDiagnosisClass } from './memory-provider-diagnostics'
@@ -221,4 +223,86 @@ export type MemoryProviderGlobalTakeoverStatus = {
   canEnable: boolean
   blockers: string[]
   bots: MemoryProviderGlobalTakeoverBotReadiness[]
+}
+
+export type MemoryProviderPrBotProject = MemoryProviderPrBotAuthorization & {
+  botName?: string
+  projectName?: string
+}
+
+export type MemoryProviderListPrBotsResult = {
+  projects: MemoryProviderPrBotProject[]
+}
+
+export type MemoryProviderGrantPrBotProjectResult = {
+  created: boolean
+  project: MemoryProviderPrBotProject
+}
+
+export type MemoryProviderRevokePrBotProjectResult = {
+  revoked: boolean
+  projectKey: string | null
+}
+
+export type MemoryProviderListProjectDocumentsResult = {
+  supported: boolean
+  documents: SharedKnowledgeDocument[]
+  degradedReason?: string
+}
+
+export type MemoryProviderCreateProjectKbResult = {
+  supported: boolean
+  providerId: string
+  projectKey: string
+  kbId: string | null
+  created: boolean
+  degradedReason?: string
+}
+
+export type MemoryProviderGetProjectDocumentResult = {
+  supported: boolean
+  document: SharedKnowledgeDocument | null
+  degradedReason?: string
+}
+
+export type MemoryProviderCreateProjectDocumentResult = {
+  supported: boolean
+  document: SharedKnowledgeDocument | null
+  degradedReason?: string
+}
+
+export type MemoryProviderUpdateProjectDocumentResult = {
+  supported: boolean
+  document: SharedKnowledgeDocument | null
+  degradedReason?: string
+}
+
+export type MemoryProviderDeleteProjectDocumentResult = {
+  supported: boolean
+  deleted: boolean
+  degradedReason?: string
+}
+
+export type MemoryProviderDeleteProjectKbResult = {
+  supported: boolean
+  deleted: boolean
+  degradedReason?: string
+}
+
+export type MemoryProviderBindProjectKbResult = {
+  supported: boolean
+  bound: boolean
+  providerId: string
+  projectKey: string
+  botId: string
+  degradedReason?: string
+}
+
+export type MemoryProviderUnbindProjectKbResult = {
+  supported: boolean
+  unlinked: boolean
+  providerId: string
+  projectKey: string
+  botId: string
+  degradedReason?: string
 }
