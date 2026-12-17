@@ -71,6 +71,36 @@ export const MemoryProvidersInitializeAuthorizedBotsParams = lazyZodSchema(() =>
   })
 )
 
+export const MemoryProvidersPreviewMigrationParams = lazyZodSchema(() =>
+  z.object({
+    providerId: z.string().min(1),
+    botIds: z.array(z.string().min(1)).min(1).max(100)
+  })
+)
+
+export const MemoryProvidersConfirmMigrationParams = lazyZodSchema(() =>
+  z.object({
+    providerId: z.string().min(1),
+    confirm: z.literal(true),
+    bots: z
+      .array(
+        z.object({
+          botId: z.string().min(1),
+          previewToken: z.string().min(1)
+        })
+      )
+      .min(1)
+      .max(100)
+  })
+)
+
+export const MemoryProvidersCancelMigrationParams = lazyZodSchema(() =>
+  z.object({
+    providerId: z.string().min(1),
+    botIds: z.array(z.string().min(1)).min(1).max(100).optional()
+  })
+)
+
 export const MemoryProvidersUpdateBotSecretsParams = lazyZodSchema(() =>
   z.object({
     botId: z.string().min(1),

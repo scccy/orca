@@ -771,12 +771,15 @@ import {
   McpServersList
 } from './mcp-servers-params'
 import {
+  MemoryProvidersCancelMigrationParams,
+  MemoryProvidersConfirmMigrationParams,
   MemoryProvidersDescribeBotScopesParams,
   MemoryProvidersDiagnoseParams,
   MemoryProvidersInitializeAuthorizedBotsParams,
   MemoryProvidersListFieldOptionsParams,
   MemoryProvidersListParams,
   MemoryProvidersListProjectKbsParams,
+  MemoryProvidersPreviewMigrationParams,
   MemoryProvidersProvisionBotKeyParams,
   MemoryProvidersSetDelegationParams,
   MemoryProvidersSetEnabledParams,
@@ -2226,6 +2229,8 @@ export const RPC_PARAMS_BY_METHOD = {
   'mcpServers.signIn.wait': McpServerSignInWait,
   'mcpServers.signOut': McpServerTarget,
   'mcpServers.update': McpServerUpdate,
+  'memoryProviders.cancelMigration': MemoryProvidersCancelMigrationParams,
+  'memoryProviders.confirmMigration': MemoryProvidersConfirmMigrationParams,
   'memoryProviders.describeBotScopes': MemoryProvidersDescribeBotScopesParams,
   'memoryProviders.diagnose': MemoryProvidersDiagnoseParams,
   'memoryProviders.getDelegation': null,
@@ -2233,6 +2238,7 @@ export const RPC_PARAMS_BY_METHOD = {
   'memoryProviders.list': MemoryProvidersListParams,
   'memoryProviders.listFieldOptions': MemoryProvidersListFieldOptionsParams,
   'memoryProviders.listProjectKbs': MemoryProvidersListProjectKbsParams,
+  'memoryProviders.previewMigration': MemoryProvidersPreviewMigrationParams,
   'memoryProviders.provisionBotKey': MemoryProvidersProvisionBotKeyParams,
   'memoryProviders.setDelegation': MemoryProvidersSetDelegationParams,
   'memoryProviders.setEnabled': MemoryProvidersSetEnabledParams,

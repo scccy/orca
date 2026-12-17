@@ -7,6 +7,9 @@ import type {
   MemoryProviderInitializeAuthorizedBotsResult,
   MemoryProviderListFieldOptionsResult,
   MemoryProviderListProjectKbsResult,
+  MemoryProviderMigrationCancelResult,
+  MemoryProviderMigrationConfirmResult,
+  MemoryProviderMigrationPreviewResult,
   MemoryProviderProvisionBotKeyRpcResult,
   MemoryProviderSyncProjectKbResult,
   MemoryProviderTestRecallResult,
@@ -217,4 +220,33 @@ export function testBotMemoryRecall(
   }
 ): Promise<MemoryProviderTestRecallResult> {
   return call<MemoryProviderTestRecallResult>(target, 'testRecall', input)
+}
+
+export function previewMemoryMigration(
+  target: RuntimeClientTarget,
+  input: { providerId: string; botIds: string[] }
+): Promise<MemoryProviderMigrationPreviewResult> {
+  return call<MemoryProviderMigrationPreviewResult>(target, 'previewMigration', input)
+}
+
+export async function confirmMemoryMigration(
+  target: RuntimeClientTarget,
+  input: { providerId: string; bots: { botId: string; previewToken: string }[] }
+): Promise<MemoryProviderMigrationConfirmResult> {
+  const result = await call<MemoryProviderMigrationConfirmResult>(target, 'confirmMigration', {
+    providerId: input.providerId,
+    confirm: true,
+    bots: input.bots
+  })
+  emitMemoryProvidersChanged(getRuntimeTargetHostId(target))
+  return result
+}
+
+export async function cancelMemoryMigration(
+  target: RuntimeClientTarget,
+  input: { providerId: string; botIds?: string[] }
+): Promise<MemoryProviderMigrationCancelResult> {
+  const result = await call<MemoryProviderMigrationCancelResult>(target, 'cancelMigration', input)
+  emitMemoryProvidersChanged(getRuntimeTargetHostId(target))
+  return result
 }

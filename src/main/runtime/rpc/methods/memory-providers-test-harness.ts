@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto'
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { join, relative } from 'node:path'
 import { expect } from 'vitest'
 import type { Bot } from '../../../../shared/bot-types'
 import type {
@@ -33,6 +36,14 @@ export function expectOk(res: RpcResponse): RpcSuccess {
 export function expectResult<T>(res: RpcResponse): T {
   // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: each test asserts the RPC result shape through this explicit generic
   return expectOk(res).result as T
+}
+
+export function expectFail(res: RpcResponse): string {
+  expect(res.ok).toBe(false)
+  if (res.ok) {
+    throw new Error('Expected RPC failure')
+  }
+  return JSON.stringify(res)
 }
 
 export function installFakeEncryptedSecretStore(): () => void {
@@ -78,7 +89,7 @@ export function makeBot(
   }
 }
 
-export function makeHarness(userDataPath: string, botsList: Bot[]) {
+export function makeHarness(userDataPath: string, botsList: Bot[], botsRoot?: string) {
   const snapshotBots = (): Bot[] => {
     const snapshot = [...botsList]
     Object.freeze(snapshot)
@@ -87,7 +98,8 @@ export function makeHarness(userDataPath: string, botsList: Bot[]) {
   let updateQueue = Promise.resolve()
   const memoryProviders = new MemoryProviderService({
     userDataPath,
-    bots: snapshotBots
+    bots: snapshotBots,
+    ...(botsRoot ? { botsRoot: () => botsRoot } : {})
   })
   const runtime = {
     getRuntimeId: () => 'test-runtime',
@@ -133,6 +145,8 @@ export function makeHarness(userDataPath: string, botsList: Bot[]) {
 export function makeFakeProvider(options?: { capabilities?: Partial<MemoryProviderCapabilities> }) {
   const banks = new Map<string, { id: string; content: string }[]>()
   const provisionCalls: MemoryProviderProvisionBotKeyInput[] = []
+  const writeCalls: { botId: string; uri?: string; content: string }[] = []
+  const recallCalls: { botId: string; query: string }[] = []
   let nextId = 0
   let statusHandler = (
     _input?: Partial<MemoryScopeContext> | MemoryProviderStatusInput
@@ -189,6 +203,7 @@ export function makeFakeProvider(options?: { capabilities?: Partial<MemoryProvid
       return provisionHandler(input)
     },
     recall: async (input) => {
+      recallCalls.push({ botId: input.ctx.botId, query: input.query })
       const bankId = bankFor(input)
       const items = (banks.get(bankId) ?? [])
         .filter((entry) => entry.content.includes(input.query))
@@ -196,6 +211,11 @@ export function makeFakeProvider(options?: { capabilities?: Partial<MemoryProvid
       return { items, formattedContext: items.map((item) => item.content).join('\n') }
     },
     write: async (input) => {
+      writeCalls.push({
+        botId: input.ctx.botId,
+        ...(input.uri ? { uri: input.uri } : {}),
+        content: input.content
+      })
       const bankId = bankFor(input)
       const id = `rec-${++nextId}`
       const list = banks.get(bankId) ?? []
@@ -209,6 +229,8 @@ export function makeFakeProvider(options?: { capabilities?: Partial<MemoryProvid
     provider,
     banks,
     provisionCalls,
+    writeCalls,
+    recallCalls,
     setStatus: (handler: typeof statusHandler) => {
       statusHandler = handler
     },
@@ -224,4 +246,57 @@ export async function seedAdminConfig(call: ReturnType<typeof makeHarness>['call
     adminConfig: { endpoint: 'https://fake-memory.example.test', root_key: ADMIN_SECRET }
   })
   expect(res.ok).toBe(true)
+}
+
+export async function seedBotBinding(
+  memoryProviders: MemoryProviderService,
+  botsList: Bot[],
+  botId: string,
+  providerId = 'fake-mem'
+): Promise<void> {
+  const idx = botsList.findIndex((bot) => bot.id === botId)
+  botsList[idx] = {
+    ...botsList[idx],
+    externalMemory: {
+      on: true,
+      providerId,
+      botConfig: { bank_id: `bank-${botId}` }
+    }
+  }
+  await memoryProviders.credentialStore.setBotSecrets(botId, providerId, {
+    bot_key: `bot-key-${botId}-secret`
+  })
+}
+
+export async function makeBotHome(
+  botsRoot: string,
+  bot: Bot,
+  marker: string
+): Promise<{ memoryPath: string; topicPath: string }> {
+  const folder = join(botsRoot, bot.folder)
+  await mkdir(join(folder, 'memory'), { recursive: true })
+  const memoryPath = join(folder, 'MEMORY.md')
+  const topicPath = join(folder, 'memory', 'topic.md')
+  await writeFile(join(folder, 'SOUL.md'), `Soul of ${bot.name}\n`)
+  await writeFile(memoryPath, `# Native Memory\n- ${marker}\n- shared routine\n`)
+  await writeFile(topicPath, `- topic for ${bot.name}: ${marker}\n`)
+  return { memoryPath, topicPath }
+}
+
+export async function snapshotFiles(root: string): Promise<Record<string, string>> {
+  const out: Record<string, string> = {}
+  const walk = async (dir: string): Promise<void> => {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name)
+      if (entry.isDirectory()) {
+        await walk(full)
+      } else if (entry.isFile()) {
+        out[relative(root, full)] = createHash('sha256')
+          .update(await readFile(full))
+          .digest('hex')
+      }
+    }
+  }
+  await walk(root)
+  return out
 }

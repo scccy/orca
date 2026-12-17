@@ -1,10 +1,12 @@
+import { realpath } from 'node:fs/promises'
+import { sep } from 'node:path'
 import type { Bot } from '../../shared/bot-types'
 import type {
   MemoryScopeContext,
   MemorySessionRole
 } from '../../shared/memory-providers/memory-provider-schemas'
 import { folderWorkspaceKey } from '../../shared/workspace/identity/workspace-scope'
-import { botHomeFolder } from '../bots/bot-home'
+import { botHomeFolder, botsRootFolder } from '../bots/bot-home'
 import { botToolRelay, type BotToolRelay } from '../bots/tool-relay/bot-tool-relay'
 import {
   defaultMemoryProviderConfigPath,
@@ -62,6 +64,19 @@ export class MemoryProviderService {
 
   bindPluginService(host: MemoryProviderPluginHost | null): void {
     this.registry.bindPluginService(host)
+  }
+
+  botFolder(bot: Pick<Bot, 'folder'>): string {
+    return botHomeFolder(bot, this.deps.botsRoot?.())
+  }
+
+  async isBotFolderContained(bot: Pick<Bot, 'folder'>): Promise<boolean> {
+    const root = await realpath(this.deps.botsRoot?.() ?? botsRootFolder()).catch(() => null)
+    const folder = await realpath(this.botFolder(bot)).catch(() => null)
+    if (!root || !folder) {
+      return true
+    }
+    return folder === root || folder.startsWith(`${root}${sep}`)
   }
 
   async resolveBotScope(input: {

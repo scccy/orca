@@ -121,3 +121,86 @@ export type MemoryProviderTestRecallResult = {
 export type MemoryProviderListFieldOptionsResult = {
   options: MemoryProviderConfigFieldOption[]
 }
+
+export type MemoryProviderMigrationFailureKind =
+  | 'unreachable'
+  | 'invalid_credentials'
+  | 'missing_capability'
+  | 'stale_preview'
+  | 'expired_preview'
+  | 'not_authorized'
+  | 'unsupported'
+  | 'provider_disabled'
+  | 'no_source'
+  | 'source_unreadable'
+  | 'provider_error'
+  | 'recall_unverified'
+
+export type MemoryProviderMigrationSourceFile = {
+  path: string
+  bytes: number
+  chars: number
+  sha256: string
+}
+
+export type MemoryProviderMigrationSourceSummary = {
+  files: MemoryProviderMigrationSourceFile[]
+  totalFiles: number
+  totalChars: number
+  totalBytes: number
+  digest: string
+}
+
+export type MemoryProviderMigrationPreviewBot = {
+  botId: string
+  botName: string
+  authorized: boolean
+  status: 'ready' | 'blocked' | 'already_migrated'
+  blockers: string[]
+  source: MemoryProviderMigrationSourceSummary
+  previewToken?: string
+  expiresAt?: number
+}
+
+export type MemoryProviderMigrationPreviewResult = {
+  providerId: string
+  supported: boolean
+  capabilitiesDeclared: boolean
+  source: 'native-memory'
+  bots: MemoryProviderMigrationPreviewBot[]
+}
+
+export type MemoryProviderMigrationRecallVerification = {
+  verified: boolean
+  query?: string
+  matchedCount?: number
+}
+
+export type MemoryProviderMigrationBotResult = {
+  botId: string
+  botName: string
+  status: 'migrated' | 'already_migrated' | 'failed' | 'skipped'
+  filesImported?: number
+  charsImported?: number
+  recallVerification?: MemoryProviderMigrationRecallVerification
+  failureKind?: MemoryProviderMigrationFailureKind
+  message?: string
+  retryable?: boolean
+}
+
+export type MemoryProviderMigrationConfirmResult = {
+  providerId: string
+  results: MemoryProviderMigrationBotResult[]
+  summary: {
+    total: number
+    migrated: number
+    alreadyMigrated: number
+    failed: number
+    skipped: number
+  }
+}
+
+export type MemoryProviderMigrationCancelResult = {
+  providerId: string
+  cancelledBotIds: string[]
+}

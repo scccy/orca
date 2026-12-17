@@ -3472,7 +3472,8 @@
         "deepReflect": "Deep reflect",
         "managedPages": "Managed pages",
         "nativeAclIsolation": "Native ACL",
-        "degradedFallback": "Degraded fallback"
+        "degradedFallback": "Degraded fallback",
+        "nativeMemoryMigration": "Native memory migration"
       },
       "scopePermission": {
         "rw": "RW",
@@ -3535,7 +3536,25 @@
       "onboardingNotAuthorizedBadge": "Not authorized",
       "onboardingBoundElsewhereHint": "Not selectable — bound to another provider: {{names}}",
       "onboardingConfirmAction": "Authorize and initialize selected ({{count}})",
-      "cancelAction": "Cancel"
+      "cancelAction": "Cancel",
+      "migrationTitle": "Migrate native memory",
+      "migrationDescription": "Preview a keep-original copy of each selected bot’s native memory files into its external provider bank, then confirm the import. Native files are never deleted.",
+      "migrationUnsupportedHint": "No installed memory provider declares nativeMemoryMigration. Migration is unavailable until a compatible plugin is installed.",
+      "migrationProviderLabel": "Migration provider",
+      "migrationPreviewAction": "Preview selected bots ({{count}})",
+      "migrationAuthorizedBadge": "Authorized",
+      "migrationNotAuthorizedBadge": "Not authorized",
+      "migrationUnsupported": "This provider does not declare nativeMemoryMigration, so nothing was previewed.",
+      "migrationSourceSummary": "{{files}} file(s) · {{chars}} chars (source kept)",
+      "migrationConfirmLabel": "I confirm importing the selected bots’ native memory into their external provider banks. Original files stay untouched.",
+      "migrationConfirmAction": "Confirm migration ({{count}})",
+      "migrationCancelAction": "Cancel preview",
+      "migrationReturnAction": "Back",
+      "migrationTargetBankLabel": "Target bank",
+      "migrationResultSummary": "{{migrated}} migrated · {{already}} already migrated · {{failed}} failed",
+      "migrationImportedCount": "{{files}} file(s) · {{chars}} chars imported",
+      "migrationRecallVerified": "Recall verified",
+      "migrationRecallUnverified": "Recall not verified"
     }
   },
   "menu": {
