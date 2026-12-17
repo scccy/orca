@@ -2333,7 +2333,28 @@
       "onboardingNotAuthorizedBadge": "未授权",
       "onboardingBoundElsewhereHint": "不可选择——已绑定其他 Provider：{{names}}",
       "onboardingConfirmAction": "授权并初始化所选 Bot（{{count}}）",
-      "cancelAction": "取消"
+      "cancelAction": "取消",
+      "migrationTitle": "迁移原生记忆",
+      "migrationDescription": "预览将所选 Bot 的原生记忆文件保留副本导入其外部 Provider Bank，然后确认导入。原生文件不会被删除。",
+      "migrationUnsupportedHint": "没有已安装的记忆插件声明 nativeMemoryMigration。安装兼容插件后才能使用迁移。",
+      "migrationProviderLabel": "迁移 Provider",
+      "migrationPreviewAction": "预览所选 Bot（{{count}}）",
+      "migrationAuthorizedBadge": "已授权",
+      "migrationNotAuthorizedBadge": "未授权",
+      "migrationUnsupported": "此 Provider 未声明 nativeMemoryMigration，未生成预览。",
+      "migrationSourceSummary": "{{files}} 个文件 · {{chars}} 字符（保留原件）",
+      "migrationConfirmLabel": "我确认将所选 Bot 的原生记忆导入其外部 Provider Bank。原文件保持不变。",
+      "migrationConfirmAction": "确认迁移（{{count}}）",
+      "migrationCancelAction": "取消预览",
+      "migrationReturnAction": "返回",
+      "migrationTargetBankLabel": "目标 Bank",
+      "migrationResultSummary": "已迁移 {{migrated}} 个 · 已迁移过 {{already}} 个 · 失败 {{failed}} 个",
+      "migrationImportedCount": "已导入 {{files}} 个文件 · {{chars}} 字符",
+      "migrationRecallVerified": "召回核验通过",
+      "migrationRecallUnverified": "召回核验未通过",
+      "capability": {
+        "nativeMemoryMigration": "原生记忆迁移"
+      }
     }
   },
   "menu": {

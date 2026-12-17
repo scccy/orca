@@ -30,7 +30,11 @@ export function listProviderCapabilityBadges(
     deepReflect: t('settings.memory.capability.deepReflect', 'Deep reflect'),
     managedPages: t('settings.memory.capability.managedPages', 'Managed pages'),
     nativeAclIsolation: t('settings.memory.capability.nativeAclIsolation', 'Native ACL'),
-    degradedFallback: t('settings.memory.capability.degradedFallback', 'Degraded fallback')
+    degradedFallback: t('settings.memory.capability.degradedFallback', 'Degraded fallback'),
+    nativeMemoryMigration: t(
+      'settings.memory.capability.nativeMemoryMigration',
+      'Native memory migration'
+    )
   }
   const badges: CapabilityBadgeItem[] = []
   for (const [key, enabled] of Object.entries(capabilities)) {

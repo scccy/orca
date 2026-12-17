@@ -796,6 +796,106 @@ arbitrary plugin UI:
 
 See [the manifest reference](plugin-manifest.md#planned-contribution-points) for details.
 
+## Memory provider plugins
+
+An external memory provider is contributed by a `trusted-worker` plugin in
+`contributes.memoryProviders`. Orca owns configuration, credential storage, per-bot authorization
+and the RPC boundary; the plugin owns recall/write/forget, shared knowledge and the actual memory
+service (including creating a bank for a bot when provisioning).
+
+```json
+{
+  "contributes": {
+    "memoryProviders": [
+      {
+        "id": "example-memory",
+        "name": "Example Memory",
+        "summary": "Optional summary shown in settings",
+        "recallTimeoutMs": 5000,
+        "retainTimeoutMs": 15000,
+        "capabilities": {
+          "autoInject": true,
+          "autoRetain": true,
+          "sharedKnowledgeBase": false,
+          "autoProvisionBotKey": true,
+          "nativeMemoryMigration": true
+        },
+        "adminConfigSchema": [],
+        "botConfigSchema": []
+      }
+    ]
+  }
+}
+```
+
+`capabilities` has four required booleans when the block is present: `autoInject`, `autoRetain`,
+`sharedKnowledgeBase` and `autoProvisionBotKey`. Optional boolean capabilities such as
+`nativeMemoryMigration` are displayed as badges and unknown boolean keys are retained. A provider
+without `nativeMemoryMigration: true` (including legacy plugins) is reported as `supported: false`
+by migration preview and is not offered native memory migration. A plugin that omits `capabilities`
+is supported as a legacy plugin: Orca substitutes conservative defaults and reports
+`capabilitiesDeclared: false` on `list`, `diagnose` and `initializeAuthorizedBots`.
+
+### Diagnose
+
+`memoryProviders.diagnose` accepts `{ providerId, botId?, callerSessionId?, actingBotId? }` and
+returns `{ providerId, enabled, status, classification, capabilities: { declared, supported } }`.
+`getStatus` may return `failureKind` from `unreachable`, `invalid_credentials`,
+`missing_capability`, `rate_limited`, `misconfigured`, `timeout` or `unknown`; otherwise Orca
+classifies status messages by common status codes and phrases. Feedback is sanitized before it
+leaves the host: configured secret values are replaced with `[redacted]`, secret fields are removed
+from `details`, messages are capped at 1000 characters and `details` is depth-limited.
+
+### Authorized bot initialization
+
+`memoryProviders.initializeAuthorizedBots` is owner-only and accepts
+`{ providerId, botIds?, selectedBotIds?, rotate? }`. When `selectedBotIds` is given it is the
+explicit owner selection for first-time onboarding: every id must exist and must not already be
+bound to a different provider, and `botIds`/`selectedBotIds` are mutually exclusive. A successful
+explicit selection binds the bot with `externalMemory.on: true` and
+`externalMemory.providerId: providerId`; unselected bots and bots bound elsewhere are untouched.
+Without `selectedBotIds`, only bots already authorized for the provider are targeted.
+
+For each target bot Orca calls the plugin's `provisionBotKey` worker method with
+`{ botId, botName, adminConfig, adminSecrets, existingBotConfig, authorization }`, where
+`authorization` is `{ granted: true, operation: 'provisionBotKey', caller, scope, providerId, botId,
+selection? }`. `selection: 'explicitly_selected'` is present only for explicit onboarding
+selection. The plugin must create or reuse the bank bound to `botId` and return
+`{ botSecrets, botConfig? }`; the host validates the result, removes secret fields from `botConfig`,
+rejects a `uniquePerBot` value already bound to another bot, stores `botSecrets` in the keychain,
+merges non-secret `botConfig` into the bot while preserving `on`, `autoInjectMode` and
+`linkedProjectKeys`, and never returns secrets or writes them to logs. Initialization is
+idempotent unless `rotate: true`; a failure for one bot does not stop the remaining bots.
+
+### Per-bot native memory migration
+
+Migration is owner-only, explicit, preview-first and per bot:
+
+- `memoryProviders.previewMigration { providerId, botIds }` reads `MEMORY.md` and
+  `memory/**/*.md` under each explicitly listed bot's home read-only. Missing bot ids are rejected
+  instead of being ignored; source files are read only when the bot is authorized, the provider is
+  enabled and the bot folder is contained inside the bots root. Symlinked source files/directories
+  and paths escaping the bot home are rejected as `source_unreadable`, never followed. Preview
+  returns a source summary (paths, sizes, hashes, digest; never raw memory text), per-bot blockers
+  (`not_authorized`, `provider_disabled`, `source_unreadable`, `no_source`), an `already_migrated`
+  status when the same source digest was already migrated, or a `previewToken` (15 minutes) bound
+  to the source digest and a target fingerprint (provider identity/config and bot config/secret
+  presence). Preview never calls provider `write`/`recall` and never writes bot files. A provider
+  without `nativeMemoryMigration` returns `supported: false`.
+- `memoryProviders.confirmMigration { providerId, confirm: true, bots: [{ botId, previewToken }] }`
+  re-verifies authorization, token, expiry, source digest and target fingerprint before any write.
+  Stale/expired previews (`stale_preview`, `expired_preview`), unauthorized bots (`not_authorized`),
+  missing capability and provider failures are reported per bot without partially writing that bot.
+  Each file is written through the existing worker `write` method with
+  `{ ctx, content, uri: 'native-memory/<path>', title, metadata: { source: 'native-memory', path,
+  sha256 }, auth, authorization }`, where `authorization` is `{ granted: true, operation:
+  'migrateBotMemory', caller: 'host-owner', providerId, botId, sourceDigest }`. Orca then calls
+  `recall` with a probe derived from the source; only a verified match is marked `migrated` with
+  `recallVerification: { verified, matchedCount }`. Original files are never modified or deleted,
+  and secrets and raw memory text are not echoed in responses or logs.
+- `memoryProviders.cancelMigration { providerId, botIds? }` cancels previewed or failed migration
+  state without calling the provider.
+
 ## Stability
 
 Plugins are in Alpha: the manifest v2 format and catalog format are stable contracts; items

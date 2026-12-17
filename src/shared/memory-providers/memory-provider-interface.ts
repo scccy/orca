@@ -95,6 +95,15 @@ export type MemoryProviderProvisionAuthorization = {
   selection?: 'previously_authorized' | 'explicitly_selected'
 }
 
+export type MemoryProviderMigrationAuthorization = {
+  granted: true
+  operation: 'migrateBotMemory'
+  caller: 'host-owner'
+  providerId: string
+  botId: string
+  sourceDigest: string
+}
+
 export type MemoryProviderProvisionBotKeyInput = {
   botId: string
   botName: string
@@ -161,9 +170,17 @@ export type MemoryProvider = {
     input: MemoryProviderProvisionBotKeyInput
   ): Promise<MemoryProviderProvisionBotKeyResult>
   recall(
-    input: MemoryRecallInput & { auth?: MemoryProviderResolvedAuth }
+    input: MemoryRecallInput & {
+      auth?: MemoryProviderResolvedAuth
+      authorization?: MemoryProviderMigrationAuthorization
+    }
   ): Promise<MemoryRecallResult>
-  write(input: MemoryWriteInput & { auth?: MemoryProviderResolvedAuth }): Promise<MemoryWriteResult>
+  write(
+    input: MemoryWriteInput & {
+      auth?: MemoryProviderResolvedAuth
+      authorization?: MemoryProviderMigrationAuthorization
+    }
+  ): Promise<MemoryWriteResult>
   forget(
     input: MemoryForgetInput & { auth?: MemoryProviderResolvedAuth }
   ): Promise<MemoryForgetResult>

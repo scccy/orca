@@ -9,6 +9,26 @@ import {
 } from '../../shared/memory-providers/memory-provider-schemas'
 import { lazyZodSchema } from '../../shared/schema/lazy-zod-schema'
 import { inCredentialFileOrder, stageCredentialFile } from '../credentials/credential-file-io'
+import {
+  cancelMigrationRecords,
+  claimMigrationRecord,
+  completeMigrationRecord,
+  failMigrationRecord,
+  MemoryProviderMigrationRecordSchema,
+  memoryProviderMigrationKey,
+  type MemoryProviderMigrationClaimResult,
+  type MemoryProviderMigrationMap,
+  type MemoryProviderMigrationRecord
+} from './memory-provider-migration-records'
+
+export {
+  MEMORY_PROVIDER_MIGRATION_STATUSES,
+  memoryProviderMigrationKey,
+  type MemoryProviderMigrationClaimRejection,
+  type MemoryProviderMigrationClaimResult,
+  type MemoryProviderMigrationRecord,
+  type MemoryProviderMigrationStatus
+} from './memory-provider-migration-records'
 
 const DEFAULT_DELEGATE_OPERATIONS = ['provisionBotKey', 'syncProjectKb', 'diagnose'] as const
 
@@ -31,7 +51,8 @@ const ConfigFileSchema = lazyZodSchema(() =>
   z.object({
     version: z.literal(1),
     providers: z.record(z.string().min(1), ProviderEntrySchema).optional(),
-    delegation: DelegationSchema.optional()
+    delegation: DelegationSchema.optional(),
+    migrations: z.record(z.string().min(1), MemoryProviderMigrationRecordSchema).optional()
   })
 )
 
@@ -48,6 +69,7 @@ type PersistedConfigFile = {
     { enabled?: boolean; adminConfig?: Record<string, MemoryProviderConfigValue> }
   >
   delegation?: MemoryProviderDelegation
+  migrations?: MemoryProviderMigrationMap
 }
 
 export function defaultMemoryProviderConfigPath(userDataPath: string): string {
@@ -135,6 +157,107 @@ export class MemoryProviderConfigStore {
     return delegation.delegateBotId === botId && delegation.allowedOperations.includes(operation)
   }
 
+  async getMigration(
+    providerId: string,
+    botId: string
+  ): Promise<MemoryProviderMigrationRecord | null> {
+    const file = await this.readFile()
+    return file.migrations?.[memoryProviderMigrationKey(providerId, botId)] ?? null
+  }
+
+  async listMigrations(providerId: string): Promise<Record<string, MemoryProviderMigrationRecord>> {
+    const file = await this.readFile()
+    const prefix = `${providerId}\u0000`
+    const matching: Record<string, MemoryProviderMigrationRecord> = {}
+    for (const [key, record] of Object.entries(file.migrations ?? {})) {
+      if (key.startsWith(prefix)) {
+        matching[key.slice(prefix.length)] = record
+      }
+    }
+    return matching
+  }
+
+  async setMigration(
+    providerId: string,
+    botId: string,
+    record: MemoryProviderMigrationRecord
+  ): Promise<void> {
+    await this.mutate((file) => {
+      file.migrations = {
+        ...file.migrations,
+        [memoryProviderMigrationKey(providerId, botId)]: record
+      }
+    })
+  }
+
+  async claimMigration(
+    providerId: string,
+    botId: string,
+    input: { previewTokenHash: string; claimToken: string; now: number }
+  ): Promise<MemoryProviderMigrationClaimResult> {
+    let result: MemoryProviderMigrationClaimResult = { status: 'rejected', reason: 'not_previewed' }
+    await this.mutate((file) => {
+      const next = claimMigrationRecord(file.migrations, providerId, botId, input)
+      result = next.result
+      if (next.migrations) {
+        file.migrations = next.migrations
+      }
+    })
+    return result
+  }
+
+  async completeMigration(
+    providerId: string,
+    botId: string,
+    input: {
+      claimToken: string
+      filesImported: number
+      charsImported: number
+      now: number
+    }
+  ): Promise<boolean> {
+    let completed = false
+    await this.mutate((file) => {
+      const next = completeMigrationRecord(file.migrations, providerId, botId, input)
+      completed = next.completed
+      if (next.migrations) {
+        file.migrations = next.migrations
+      }
+    })
+    return completed
+  }
+
+  async failMigration(
+    providerId: string,
+    botId: string,
+    input: {
+      claimToken: string
+      message: string
+      recallVerified?: boolean
+      now: number
+    }
+  ): Promise<boolean> {
+    let failed = false
+    await this.mutate((file) => {
+      const next = failMigrationRecord(file.migrations, providerId, botId, input)
+      failed = next.failed
+      if (next.migrations) {
+        file.migrations = next.migrations
+      }
+    })
+    return failed
+  }
+
+  async cancelMigrationPreviews(providerId: string, botIds?: readonly string[]): Promise<string[]> {
+    let cancelled: string[] = []
+    await this.mutate((file) => {
+      const next = cancelMigrationRecords(file.migrations, providerId, botIds, Date.now())
+      cancelled = next.cancelled
+      file.migrations = next.migrations
+    })
+    return cancelled
+  }
+
   private async mutate(fn: (file: PersistedConfigFile) => void): Promise<void> {
     await inCredentialFileOrder(`${this.filePath}.mutation`, async () => {
       const file = await this.readFile()
@@ -163,6 +286,13 @@ export class MemoryProviderConfigStore {
       return {
         version: 1,
         providers: { ...parsed.data.providers },
+        ...(parsed.data.migrations
+          ? {
+              migrations: Object.fromEntries(
+                Object.entries(parsed.data.migrations).map(([key, record]) => [key, { ...record }])
+              )
+            }
+          : {}),
         ...(parsed.data.delegation
           ? {
               delegation: {

@@ -99,7 +99,8 @@ export const MemoryProviderCapabilitiesSchema = lazyZodSchema(() =>
       deepReflect: z.boolean().optional(),
       managedPages: z.boolean().optional(),
       nativeAclIsolation: z.boolean().optional(),
-      degradedFallback: z.boolean().optional()
+      degradedFallback: z.boolean().optional(),
+      nativeMemoryMigration: z.boolean().optional()
     })
     .catchall(z.boolean())
 )
