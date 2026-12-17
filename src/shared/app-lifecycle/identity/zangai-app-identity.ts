@@ -4,7 +4,7 @@ export const ZANGAI_URL_SCHEME = 'orca-zangai'
 export const ZANGAI_USER_DATA_DIR_NAME = 'orca-zangai-local-profile'
 
 export function isZangaiBuild(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env.ORCA_ZANGAI_BUILD === '1'
+  return ORCA_ZANGAI_BUILD || env.ORCA_ZANGAI_BUILD === '1'
 }
 
 export function isZangaiAppName(name: string | null | undefined): boolean {

@@ -37,6 +37,8 @@ import { configureDevUserDataPath } from '../configure-process'
 import { resolvePackagedAppUserDataPath } from './zangai-user-data-path'
 import { isForkAutoUpdateDisabled } from '../../updater/zangai-updater-disabled'
 import { getDevInstanceIdentity } from './dev-instance-identity'
+import { profileStateRoot } from '../../bots/profile-state-root'
+import { botsRootFolder } from '../../bots/bot-home'
 
 describe('orca葬爱版 packaged identity and userData isolation', () => {
   beforeEach(() => {
@@ -84,6 +86,16 @@ describe('orca葬爱版 packaged identity and userData isolation', () => {
         hasUserDataDirSwitch: true
       })
     ).toBeNull()
+  })
+
+  it('keeps profile state and Bot data inside the isolated package profile', () => {
+    const paths = {
+      userData: join('/Users/tester/Library/Application Support', 'orca-zangai-local-profile'),
+      appData: '/Users/tester/Library/Application Support',
+      home: '/Users/tester'
+    }
+    expect(profileStateRoot(paths)).toBe(paths.userData)
+    expect(botsRootFolder(paths)).toBe(join(paths.userData, 'bots'))
   })
 
   it('retains orca葬爱版 appName and com.scccy.orca.zangai bundle identity when packaged', () => {

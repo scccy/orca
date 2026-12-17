@@ -61,6 +61,7 @@ const DARK_BUILD_DEFINES = darkBuildDefines()
 
 // Pin official skill installs to the bundled commit on every channel; main installs, renderer prints the command.
 const ORCA_BUILD_COMMIT_LITERAL = JSON.stringify(resolveBuildSourceCommit())
+const ORCA_ZANGAI_BUILD_LITERAL = process.env.ORCA_ZANGAI_BUILD === '1' ? 'true' : 'false'
 
 function createStartupDiagnosticsBanner(chunkName: string): string {
   return `
@@ -231,6 +232,7 @@ export const electronViteConfig: UserConfig = {
       ORCA_POSTHOG_WRITE_KEY: ORCA_POSTHOG_WRITE_KEY_LITERAL,
       ORCA_DIAGNOSTICS_TOKEN_URL: ORCA_DIAGNOSTICS_TOKEN_URL_LITERAL,
       ORCA_BUILD_COMMIT: ORCA_BUILD_COMMIT_LITERAL,
+      ORCA_ZANGAI_BUILD: ORCA_ZANGAI_BUILD_LITERAL,
       ...DARK_BUILD_DEFINES
     },
     resolve: {
