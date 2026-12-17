@@ -12,6 +12,7 @@ import {
   OrcaRuntimeWithExplicitCloseTabPtyStops
 } from './explicit-terminal-close-pty-stops'
 import { closePairedHostLeafFirst } from './paired-host-terminal-close'
+import { revokeClosedTerminalMemoryChannel } from './explicit-terminal-close-memory'
 
 export abstract class OrcaRuntimeWithStopExplicitlyClosedTabPtys extends OrcaRuntimeWithExplicitCloseTabPtyStops {
   protected abstract getResolvedWorktreeMap(): Promise<Map<string, ResolvedWorktree>>
@@ -57,6 +58,7 @@ export abstract class OrcaRuntimeWithStopExplicitlyClosedTabPtys extends OrcaRun
   }
 
   async closeTerminal(handle: string): Promise<RuntimeTerminalClose> {
+    revokeClosedTerminalMemoryChannel(this, handle)
     const mainClose = await closeMainOwnedPaneByHandle(
       {
         runtime: this,
@@ -256,6 +258,7 @@ export abstract class OrcaRuntimeWithStopExplicitlyClosedTabPtys extends OrcaRun
   }
 
   async closeTerminalTab(handle: string): Promise<RuntimeTerminalClose> {
+    revokeClosedTerminalMemoryChannel(this, handle)
     const mainClose = await closeMainOwnedPaneByHandle(
       {
         runtime: this,

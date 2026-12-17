@@ -25,6 +25,8 @@ export type MemoryScopeContextGrantInput = {
   normalizeForAntigravity?: boolean
   keepFor?: ToolRelayKeep
   validate?: () => Promise<MemoryScopeContext | null>
+  channelId?: string
+  validateChannel?: () => Promise<MemoryScopeContext | 'pending' | null>
   onExpired?: () => void
 }
 
@@ -75,6 +77,15 @@ export function revokeMemoryOwnerAccess(
     (call) => call.botId === botId && call.credentialKey.startsWith('memory:'),
     CREDENTIAL_ENDED
   )
+}
+
+export function revokeMemoryChannelAccess(
+  memoryScopes: MemoryScopeRelayStore,
+  admission: RelayAdmission,
+  channelId: string
+): void {
+  memoryScopes.revokeChannel(channelId)
+  admission.abortWhere((call) => call.channelId === channelId, CREDENTIAL_ENDED)
 }
 
 export function revokeMemoryProviderAccess(

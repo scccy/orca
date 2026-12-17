@@ -10,6 +10,10 @@ import type { SessionMcpTools } from '../mcp-servers/session-mcp-tools'
 import type { MemoryProviderRegistry } from './memory-provider-registry'
 import type { ScopeResolver } from './scope-resolver'
 import { hasAnyMemoryPermission, sameMcpUpstreamConfig } from './memory-upstream-config-match'
+import {
+  openTerminalChannelGrant,
+  type TerminalChannelOptions
+} from './memory-session-terminal-channel'
 
 export const ORCA_MEMORY_MCP_TOKEN_ENV = 'ORCA_MEMORY_MCP_TOKEN'
 const ENV_REFERENCING_AGENTS = new Set(['claude', 'pi'])
@@ -33,7 +37,8 @@ export async function resolveCoordinatorSessionMemoryTools(
   deps: {
     registry: MemoryProviderRegistry
     scopeResolver: ScopeResolver
-    relay: Pick<BotToolRelay, 'grantMemoryScope'>
+    relay: Pick<BotToolRelay, 'grantMemoryScope'> &
+      Partial<Pick<BotToolRelay, 'revokeMemoryChannel'>>
   },
   record: {
     sessionId: string
@@ -48,6 +53,7 @@ export async function resolveCoordinatorSessionMemoryTools(
     sessionRole?: MemorySessionRole
     useEnvToken?: boolean
     bindingInstanceId?: string
+    terminalChannel?: TerminalChannelOptions
   }
 ): Promise<SessionMcpTools> {
   const resolved = await deps.scopeResolver.resolve(
@@ -135,6 +141,17 @@ export async function resolveCoordinatorSessionMemoryTools(
         ? live.ctx
         : null
     }
+    const terminalChannelGrant = options?.terminalChannel
+      ? openTerminalChannelGrant({
+          deps,
+          terminalChannel: options.terminalChannel,
+          resolved: { botId: resolved.bot.id, ctx: resolved.ctx },
+          record,
+          providerId,
+          upstream,
+          launchDirectory
+        })
+      : undefined
     const grant = await deps.relay.grantMemoryScope({
       owner: resolved.bot.id,
       providerId,
@@ -142,6 +159,7 @@ export async function resolveCoordinatorSessionMemoryTools(
       upstream,
       normalizeForAntigravity: record.provider === 'antigravity',
       validate: validateScope,
+      ...terminalChannelGrant,
       ...(bindingInstanceId !== undefined ? { bindingInstanceId } : {}),
       ...(options?.keepFor ? { keepFor: options.keepFor } : {})
     })

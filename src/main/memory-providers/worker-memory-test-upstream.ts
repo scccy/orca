@@ -26,6 +26,7 @@ export async function startUpstream(options?: { slowWritePrefix?: string }) {
   const slowWritePrefix = options?.slowWritePrefix ?? null
   const banks = new Map<string, BankEntry[]>()
   const calls: UpstreamRequest[] = []
+  const waiters: { marker: string; resolve: () => void }[] = []
   const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
     try {
       const header = (name: string): string => {
@@ -46,9 +47,16 @@ export async function startUpstream(options?: { slowWritePrefix?: string }) {
         key,
         body
       })
+      for (let index = waiters.length - 1; index >= 0; index--) {
+        const waiter = waiters[index]!
+        if (JSON.stringify(body).includes(waiter.marker)) {
+          waiters.splice(index, 1)
+          waiter.resolve()
+        }
+      }
       if (
         !botId ||
-        bank !== `bank-${botId}` ||
+        (bank !== `bank-${botId}` && bank !== `kb-${botId}`) ||
         key !== `bot-key-${botId}-secret` ||
         header('x-orca-memory-provider') !== 'fake-mem'
       ) {
@@ -150,5 +158,17 @@ export async function startUpstream(options?: { slowWritePrefix?: string }) {
         server.close(() => resolve())
       })
   })
-  return { banks, calls, url: `http://127.0.0.1:${port}/mcp` }
+  return {
+    banks,
+    calls,
+    url: `http://127.0.0.1:${port}/mcp`,
+    waitForCall: (marker: string): Promise<void> => {
+      if (calls.some((call) => JSON.stringify(call.body).includes(marker))) {
+        return Promise.resolve()
+      }
+      return new Promise<void>((resolve) => {
+        waiters.push({ marker, resolve })
+      })
+    }
+  }
 }

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-export type WorkerMemoryBindingKind = 'structured'
+export type WorkerMemoryBindingKind = 'structured' | 'terminal'
 
 export type WorkerMemoryBinding = {
   instanceId: string
@@ -10,6 +10,7 @@ export type WorkerMemoryBinding = {
   kind: WorkerMemoryBindingKind
   agent?: string
   worktreeId?: string
+  terminalHandle?: string
   launchDirectory?: string
   active: boolean
   revokedReason?: string
@@ -90,6 +91,24 @@ export class WorkerMemoryBindingRegistry {
     current.active = false
     current.revokedReason = reason
     return true
+  }
+
+  revokeDispatch(dispatchId: string, reason: string): WorkerMemoryBinding[] {
+    return this.revokeWhere((binding) => binding.dispatchId === dispatchId, reason)
+  }
+
+  revokeTerminal(
+    terminalHandle: string,
+    reason: string,
+    options?: { exceptDispatchId?: string }
+  ): WorkerMemoryBinding[] {
+    return this.revokeWhere(
+      (binding) =>
+        binding.terminalHandle === terminalHandle &&
+        (options?.exceptDispatchId === undefined ||
+          binding.dispatchId !== options.exceptDispatchId),
+      reason
+    )
   }
 
   revokeBot(botId: string, reason: string): WorkerMemoryBinding[] {

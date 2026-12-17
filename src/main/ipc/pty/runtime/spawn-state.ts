@@ -39,6 +39,7 @@ import type { PaneResumeOutcome } from '../../../../shared/workspace-layout/publ
 import type { StartupCwdFallback } from '../../../../shared/shell/launch/startup-cwd-fallback'
 import type { SessionOptionValue } from '../../../../shared/native-chat/input/native-chat-session-options'
 import type { TerminalWorkspaceLaunchScope } from '../../../runtime/orchestration/terminal-authority/structured-sessions/runtime-legacy-worker-terminal-recovery-types'
+import type { SessionMcpTools } from '../../../mcp-servers/session-mcp-tools'
 
 export type RuntimePtySpawnState = {
   deps: PtyRuntimeControllerDeps
@@ -159,6 +160,8 @@ export type RuntimePtySpawnArgs = {
   tabId?: string
   leafId?: string
   sessionId?: string
+  /** Host-resolved external memory MCP tools for an Orca-dispatched worker terminal. */
+  workerMemoryTools?: SessionMcpTools
   shellOverride?: string
   /** Planned command quoting determines the PTY runtime shell. */
   launchRuntime?: AgentLaunchRuntime

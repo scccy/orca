@@ -11,13 +11,38 @@ import {
   type BindWorkerMemoryInput,
   type WorkerMemoryBinding
 } from './worker-memory-bindings'
-import { resolveWorkerMemoryTools, type ResolveWorkerMemoryToolsInput } from './worker-memory-tools'
+import {
+  WorkerTerminalMemoryChannelRegistry,
+  type WorkerTerminalMemoryChannel
+} from './worker-terminal-memory-channels'
+import {
+  activateTerminalChannel,
+  getActiveTerminalChannel,
+  revokeTerminalChannelByHandle,
+  revokeTerminalChannelBySession,
+  type TerminalChannelOpsHost
+} from './worker-terminal-memory-ops'
+import {
+  resolveWorkerTerminalMemoryTools,
+  type ResolveWorkerMemoryToolsInput
+} from './worker-memory-tools'
+import {
+  adoptWorkerTerminalMemoryForHost,
+  releaseWorkerMemoryTerminalForHost,
+  type WorkerTerminalMemoryHostAccess
+} from './worker-terminal-memory-host'
 
 export type MemoryProviderRelay = Pick<BotToolRelay, 'grantMemoryScope'> &
-  Partial<Pick<BotToolRelay, 'revokeMemorySession' | 'revokeMemoryOwner' | 'revokeMemoryProvider'>>
+  Partial<
+    Pick<
+      BotToolRelay,
+      'revokeMemorySession' | 'revokeMemoryOwner' | 'revokeMemoryProvider' | 'revokeMemoryChannel'
+    >
+  >
 
 export type WorkerMemoryHostInput = {
   bots: () => readonly Bot[]
+  getTerminalProcessIncarnation?: (terminalHandle: string) => string | null
   relay: MemoryProviderRelay
   coordinator: MemoryRuntimeCoordinator
   registry: MemoryProviderRegistry
@@ -27,6 +52,7 @@ export type WorkerMemoryHostInput = {
 
 export class WorkerMemoryHost {
   readonly bindings = new WorkerMemoryBindingRegistry()
+  readonly channels = new WorkerTerminalMemoryChannelRegistry()
 
   constructor(private readonly host: WorkerMemoryHostInput) {}
 
@@ -130,9 +156,19 @@ export class WorkerMemoryHost {
     }
   }
 
+  async releaseWorkerMemoryTerminal(
+    terminalHandle: string,
+    options?: { exceptDispatchId?: string; reason?: string }
+  ): Promise<void> {
+    await releaseWorkerMemoryTerminalForHost(this.terminalHostAccess(), terminalHandle, options)
+  }
+
   async revokeWorkerMemoryBot(botId: string, reason = 'bot_revoked'): Promise<void> {
     for (const binding of this.bindings.listActive().filter((entry) => entry.botId === botId)) {
       await this.endWorkerBinding(binding, reason)
+    }
+    for (const channel of this.channels.revokeBot(botId, reason)) {
+      this.host.relay.revokeMemoryChannel?.(channel.id)
     }
     this.host.relay.revokeMemoryOwner?.(botId)
   }
@@ -144,16 +180,62 @@ export class WorkerMemoryHost {
         await this.endWorkerBinding(binding, reason)
       }
     }
+    for (const channel of this.channels.revokeProvider(providerId, reason)) {
+      this.host.relay.revokeMemoryChannel?.(channel.id)
+    }
     this.host.relay.revokeMemoryProvider?.(providerId)
   }
 
+  getActiveWorkerTerminalMemoryChannel(
+    terminalHandle: string
+  ): WorkerTerminalMemoryChannel | undefined {
+    return getActiveTerminalChannel(this.terminalOps(), terminalHandle)
+  }
+
+  activateWorkerTerminalMemoryChannel(
+    terminalHandle: string,
+    processHandle = terminalHandle
+  ): void {
+    activateTerminalChannel(this.terminalOps(), terminalHandle, processHandle)
+  }
+
+  revokeWorkerTerminalMemoryChannelByHandle(
+    terminalHandle: string,
+    reason = 'terminal_closed'
+  ): void {
+    revokeTerminalChannelByHandle(this.terminalOps(), terminalHandle, reason)
+  }
+
+  revokeWorkerTerminalMemoryChannelBySession(sessionId: string, reason: string): void {
+    revokeTerminalChannelBySession(this.terminalOps(), sessionId, reason)
+  }
+
+  private terminalOps(): TerminalChannelOpsHost {
+    return {
+      bindings: this.bindings,
+      channels: this.channels,
+      relay: this.host.relay,
+      getTerminalProcessIncarnation: this.host.getTerminalProcessIncarnation
+    }
+  }
+
+  async adoptWorkerTerminalMemory(input: {
+    dispatchId: string
+    sessionId: string
+    botId: string | null
+    agent?: string
+    worktreeId?: string
+    terminalHandle: string
+  }): Promise<{ warning?: string; channelContinued: boolean; botId: string | null }> {
+    return adoptWorkerTerminalMemoryForHost(this.terminalHostAccess(), input)
+  }
+
   resolveWorkerMemoryTools(input: ResolveWorkerMemoryToolsInput): Promise<SessionMcpTools> {
-    return resolveWorkerMemoryTools(
+    return resolveWorkerTerminalMemoryTools(
       {
-        relay: this.host.relay,
-        coordinator: this.host.coordinator,
-        registry: this.host.registry,
-        scopeResolver: this.host.scopeResolver
+        ...this.host,
+        bindings: this.bindings,
+        channels: this.channels
       },
       input
     )
@@ -177,6 +259,21 @@ export class WorkerMemoryHost {
     this.host.relay.revokeMemorySession?.(binding.sessionId)
     if (bot) {
       await this.host.coordinator.notifySessionLifecycle('end', lifecycleInput, await snapshot)
+    }
+  }
+
+  private terminalHostAccess(): WorkerTerminalMemoryHostAccess {
+    return {
+      bindings: this.bindings,
+      channels: this.channels,
+      relay: this.host.relay,
+      getTerminalProcessIncarnation: this.host.getTerminalProcessIncarnation,
+      resolveDispatchBotId: this.host.resolveDispatchBotId,
+      bindWorkerMemory: (input) => this.bindWorkerMemory(input),
+      endWorkerBinding: (binding, reason) => this.endWorkerBinding(binding, reason),
+      workerMemoryExpected: (botId) => this.workerMemoryExpected(botId),
+      markWorkerMemoryToolsUnavailable: (sessionId, reason) =>
+        this.markWorkerMemoryToolsUnavailable(sessionId, reason)
     }
   }
 }

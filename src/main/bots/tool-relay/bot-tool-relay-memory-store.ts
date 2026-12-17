@@ -20,6 +20,8 @@ export type MemoryScopeRelayGrant = {
   expiresAt: number
   bindingInstanceId?: string
   validate?: () => Promise<MemoryScopeContext | null>
+  channelId?: string
+  validateChannel?: () => Promise<MemoryScopeContext | 'pending' | null>
   onExpired?: () => void
 }
 
@@ -34,6 +36,8 @@ export class MemoryScopeRelayStore {
     bindingInstanceId?: string
     ttlMs?: number
     validate?: () => Promise<MemoryScopeContext | null>
+    channelId?: string
+    validateChannel?: () => Promise<MemoryScopeContext | 'pending' | null>
     onExpired?: () => void
   }): { token: string; expiresAt: number } {
     const now = Date.now()
@@ -53,6 +57,8 @@ export class MemoryScopeRelayStore {
       expiresAt,
       ...(input.bindingInstanceId ? { bindingInstanceId: input.bindingInstanceId } : {}),
       ...(input.validate ? { validate: input.validate } : {}),
+      ...(input.channelId ? { channelId: input.channelId } : {}),
+      ...(input.validateChannel ? { validateChannel: input.validateChannel } : {}),
       ...(input.onExpired ? { onExpired: input.onExpired } : {})
     })
     return { token, expiresAt }
@@ -86,7 +92,15 @@ export class MemoryScopeRelayStore {
 
   revokeSession(sessionId: string): void {
     for (const [hash, grant] of this.grants) {
-      if (grant.scopeCtx.sessionId === sessionId) {
+      if (!grant.channelId && grant.scopeCtx.sessionId === sessionId) {
+        this.grants.delete(hash)
+      }
+    }
+  }
+
+  revokeChannel(channelId: string): void {
+    for (const [hash, grant] of this.grants) {
+      if (grant.channelId === channelId) {
         this.grants.delete(hash)
       }
     }

@@ -36,6 +36,7 @@ export type RuntimeMemoryProviderHost = {
     ) => Pick<FolderWorkspace, 'id' | 'botOwner' | 'folderPath'> | undefined
   } | null
   getExistingOrchestrationDb: () => OrchestrationDbConnection | null
+  getTerminalProcessIncarnation?: (terminalHandle: string) => string | null
 }
 
 export function createRuntimeMemoryProviderService(deps: {
@@ -55,6 +56,8 @@ export function createRuntimeMemoryProviderService(deps: {
     getFolderWorkspace: (workspaceId) => host.getStore()?.getFolderWorkspace?.(workspaceId),
     getSessionRecord: (sessionId) => readAgentSessionRecordStore()?.getRecord(sessionId) ?? null,
     getOrchestrationDb: () => host.getExistingOrchestrationDb(),
+    getTerminalProcessIncarnation: (terminalHandle) =>
+      host.getTerminalProcessIncarnation?.(terminalHandle) ?? null,
     defaultActorId: deps.defaultActorId
   })
   const pluginService = getPluginServiceForRpc()

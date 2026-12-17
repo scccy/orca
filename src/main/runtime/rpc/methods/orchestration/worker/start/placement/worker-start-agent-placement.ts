@@ -13,7 +13,11 @@ import { WORKER_START_VOCABULARY } from '../../../structured-workers/orchestrati
 import type { AgentLaunchModeReceipt as WorkerStartModeReceipt } from '../../../../../../../../shared/agent-launch/contracts/agent-launch-intent'
 import { tearDownFailedWorkerStart } from '../readiness/failed-worker-start-teardown'
 import type { WorkerStartInput } from '../worker-start-input'
-import type { WorkerEffect, WorkerSetupReceipt } from './worker-placement-topology'
+import {
+  adoptTerminalWorkerMemory,
+  type WorkerEffect,
+  type WorkerSetupReceipt
+} from './worker-placement-topology'
 import { createWorkerWorktree, type WorkerWorktreeCreationTarget } from './worker-worktree-creation'
 import { workerSurfaceFactory, type WorkerStructuredSession } from './worker-surface-factory'
 import type { ReopenedWorker, WorkerFollowUp } from '../../follow-up/worker-follow-up-placement'
@@ -89,11 +93,19 @@ export async function placeWorkerAgent(
 ): Promise<WorkerAgentPlacement> {
   const existing = args.creationTarget ? undefined : requirePlacement(args.resolvedWorktree)
   if (existing && args.params.terminal) {
+    const adoptedWarning = await adoptTerminalWorkerMemory({
+      runtime: args.runtime,
+      dispatchId: args.dispatchId,
+      worktreeId: existing.id,
+      terminalHandle: args.params.terminal,
+      agent: requireAgent(args.agent)
+    })
     args.effects.push({
       kind: 'terminal',
       role: 'agent',
       action: 'reused',
-      id: args.params.terminal
+      id: args.params.terminal,
+      ...(adoptedWarning ? { warning: adoptedWarning } : {})
     })
     return {
       mode: args.mode,
@@ -101,18 +113,29 @@ export async function placeWorkerAgent(
       worktree: existing,
       terminalHandle: args.params.terminal,
       structuredSession: null,
-      setupReceipt: EXISTING_WORKTREE_SETUP
+      setupReceipt: EXISTING_WORKTREE_SETUP,
+      ...(adoptedWarning ? { warning: adoptedWarning } : {})
     }
   }
   const reopened =
     existing && (await args.followUp?.reopen?.(args.dispatchId, args.launch.preferences))
   if (existing && reopened) {
+    const adoptedWarning = reopened.chat
+      ? undefined
+      : await adoptTerminalWorkerMemory({
+          runtime: args.runtime,
+          dispatchId: args.dispatchId,
+          worktreeId: existing.id,
+          terminalHandle: reopened.handle,
+          agent: requireAgent(args.agent)
+        })
     args.effects.push({
       kind: 'terminal',
       role: 'agent',
       // Only a resumed tab is Orca's to clean up; a chat keeps its conversation.
       action: reopened.chat ? 'reused' : 'created',
-      id: reopened.handle
+      id: reopened.handle,
+      ...(adoptedWarning ? { warning: adoptedWarning } : {})
     })
     return {
       mode: args.mode,
@@ -121,7 +144,8 @@ export async function placeWorkerAgent(
       terminalHandle: reopened.handle,
       structuredSession: null,
       setupReceipt: EXISTING_WORKTREE_SETUP,
-      reopened
+      reopened,
+      ...(adoptedWarning ? { warning: adoptedWarning } : {})
     }
   }
   const extraSpec = reopened === null ? args.followUp?.earlierWork : undefined

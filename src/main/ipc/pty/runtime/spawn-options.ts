@@ -73,6 +73,7 @@ export async function buildRuntimePtySpawnOptions(
     gitBashAvailable: ctx.gitBashAvailable,
     paneKey: ctx.spawnIdentityPaneKey,
     sessionId: ctx.sessionId,
+    workerMemoryTools: args.workerMemoryTools,
     spawnIntent: ctx.preAdoptedStablePane ? undefined : args.spawnIntent,
     historyIsolationEnabled,
     headlessHost: ctx.deps.runtime?.servesWithoutWindow?.() === true,

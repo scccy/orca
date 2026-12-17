@@ -47,7 +47,14 @@ export async function handleMemoryScopeRequest(deps: {
     throw new RelayRefusal(502, 'Memory MCP upstream transport is unavailable.')
   }
   const upstreamUrl = scopeGrant.upstream.url
-  const liveScopeCtx = scopeGrant.validate ? await scopeGrant.validate() : scopeGrant.scopeCtx
+  const liveScopeCtx = scopeGrant.validateChannel
+    ? await scopeGrant.validateChannel()
+    : scopeGrant.validate
+      ? await scopeGrant.validate()
+      : scopeGrant.scopeCtx
+  if (liveScopeCtx === 'pending') {
+    throw new RelayRefusal(403, 'Memory scope is waiting for an active worker dispatch.')
+  }
   if (!liveScopeCtx) {
     if (bearer) {
       store.revokeToken(bearer)
@@ -73,7 +80,8 @@ export async function handleMemoryScopeRequest(deps: {
     method,
     `memory:${liveGrant.providerId}\0${liveGrant.scopeCtx.sessionId}`,
     true,
-    false
+    false,
+    liveGrant.channelId
   )
   if (!call) {
     throw new RelayRefusal(429, 'Too many memory tool calls at once.')

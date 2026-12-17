@@ -929,7 +929,7 @@ stay intact, and bot authorization is not changed. External memory recall/retent
 use each bot's own provider bank; provider failures never fall back to native writes. Migration
 remains explicit and optional.
 
-### Structured worker memory binding
+### Worker memory binding and terminal instances
 
 Orca-dispatched structured Codex and DSH workers receive their bot identity only from trusted host
 dispatch records, never from the working directory, client-supplied headers or session ids implied
@@ -945,13 +945,40 @@ Worker memory tools are host-managed MCP servers issued by the relay at
 `/memory-mcp/<provider>/mcp` with a per-session bearer grant bound to the bot and resolved scope.
 The grant is valid only while the bot has external memory enabled for the active provider, the
 provider is installed and enabled, and the resolved scope still matches the live configuration,
-provider endpoint and authorization. Worker scopes never gain shared knowledge-base administration
-rights: for a worker bound to the bot's own project, permissions are `botPrivate: rw`,
-`botProject: rw`, `projectShared: ro` and `sessionScratch: rw`; a worker linked only through
-`externalMemory.linkedProjectKeys` gets `botPrivate: none`, `botProject: none`,
-`projectShared: ro` and `sessionScratch: rw`; a worker without a project binding gets
-`botPrivate: rw`, `sessionScratch: rw`; unrelated projects are denied. Session scratch remains
-isolated per worker session.
+provider endpoint, authorization and operation table. The workspace or working directory never
+grants memory identity or project access. A worker bound to the bot's own project gets
+`botPrivate: rw`, `sessionScratch: rw`, and—only while the active provider verifies the project
+link through `sharedKnowledge.listLinkedKBs`—`botProject: rw` and `projectShared: ro`. A worker
+linked to another project gets `projectShared: ro` and `sessionScratch: rw` only while that link is
+provider-verified (and no `botPrivate`); stale `externalMemory.linkedProjectKeys` entries fail
+closed. A worker without a project binding gets `botPrivate: rw` and `sessionScratch: rw` with no
+project scope. Shared project knowledge remains read-only; worker scopes never gain shared
+knowledge-base administration or PRBot management rights. Session scratch remains isolated per
+worker session.
+
+Orca-launched Codex and DSH terminal workers also receive memory tools through a host-issued
+terminal-instance channel. The channel is bound to the real terminal handle, its live process
+incarnation, the trusted dispatch bot and provider, the upstream MCP configuration, the original
+permission ceiling, the project key and an expiry (12 hours by default), and records
+`created`/`continued`/`revoked` audit events. A fresh terminal gets a per-dispatch `terminal`
+binding and channel; each binding carries its own session scratch, which ends when that dispatch is
+released or superseded, while the process channel persists only for the same live process and bot.
+Fresh Codex terminals receive an environment-variable bearer reference, never the token in argv or
+config files. Fresh DSH terminals receive a session-level `--patch` YAML overlay with an
+`@deepseek-ai/dsh-mcp-client` streamable-HTTP server and an environment-variable bearer expression;
+structured DSH sessions continue to use the ACP MCP path.
+
+Same-Bot continuation is permitted without restarting or spawning a terminal only when the
+existing Orca terminal handle, live process incarnation, bot, provider/bank config and project
+authorization still match an active, unexpired channel. The continuing process uses the current
+dispatch's binding session and isolated scratch, receives only the intersection of current live
+permissions and the original channel ceiling, and releases the old dispatch's temporary
+authorization; the channel audit records the continuation. Adoption while no active binding exists
+returns 403 pending without revoking the channel bearer. Cross-Bot takeover, a changed process,
+closed/revoked/expired channel, or changed provider configuration or project invalidates the
+channel permanently; old bearers fail closed and are never revived. An adopted process without a
+valid same-Bot channel reports a memory gap requiring a fresh worker terminal; Orca never injects
+memory tools into an unknown process or silently replaces it.
 
 The relay ignores any client-supplied `x-orca-memory-*` identity or scope headers and derives them
 from the live grant. For HTTP upstreams it accepts JSON-RPC MCP requests (single or array),
@@ -971,15 +998,23 @@ Session lifecycle hooks are forwarded once per active structured session. Ending
 redispatching or releasing/stopping/abandoning a worker, or changing a bot's project, credentials,
 memory configuration or permissions, deletes a bot, disables a provider or changes provider
 configuration—including `toolOperations`—revokes affected active worker grants and aborts matching
-in-flight memory calls immediately, before awaiting the provider's end hook; old tokens fail with
-401 or 404 `This tool’s session ended. Start a new one.`. A paused or late end-hook completion
-never revokes a newer dispatch grant. Closed or superseded grants never fall back to another bot
-or native memory. Whether automatic recall or retention runs is decided by the plugin's
+in-flight memory calls immediately, before awaiting the provider's end hook. Terminal ingress
+channel revocations happen on release, cross-Bot adoption, bot/provider revocation, explicit close,
+PTY exit, host loss and respawn; closing a terminal revokes its channel before the process
+disappears and old-session in-flight requests are aborted with 404. Pending terminal adoption and
+invalid/revoked/expired/identity-mismatched channel grants fail with 403 or 401 respectively; old
+tokens fail with 401 or 404 `This tool’s session ended. Start a new one.`. A paused or late
+end-hook completion never revokes a newer dispatch or terminal-channel grant. Closed or superseded
+grants never fall back to another bot or native memory. Whether automatic recall or retention runs
+is decided by the plugin's
 `capabilities.autoInject` / `autoRetain`, its implemented hooks and the bot's `autoInjectMode`
 (`manual` disables both automatic before-turn recall and after-turn retention); active recall/write
 tools remain available when automatic behavior is off, and Orca does not schedule memory reads or
-writes at fixed points in a task. This release covers structured Codex/DSH workers only; terminal
-worker memory channels and shared knowledge-base management tools are out of scope.
+writes at fixed points in a task. This batch covers structured and Orca-launched terminal
+Codex/DSH workers; shared knowledge-base management, PRBot management and management tool operations
+remain out of scope. Automated verification uses a fake provider and simulated Codex/DSH terminal
+launches; live Codex/DSH CLI and Electron interop is not verified here. DSH patch files are
+temporary and removed on terminal cleanup, and channel TTL defaults to 12 hours.
 
 Related host files: `src/main/memory-providers/worker-memory-bindings.ts`,
 `src/main/memory-providers/worker-memory-host.ts`,
@@ -988,6 +1023,10 @@ Related host files: `src/main/memory-providers/worker-memory-bindings.ts`,
 `src/main/memory-providers/memory-provider-service.ts`,
 `src/main/memory-providers/memory-session-mcp-tools.ts`,
 `src/main/memory-providers/memory-runtime-coordinator.ts`,
+`src/main/memory-providers/worker-terminal-memory-channels.ts`,
+`src/main/memory-providers/worker-terminal-memory-ops.ts`,
+`src/main/mcp-servers/terminal/terminal-mcp-dsh-adapter.ts`,
+`src/main/runtime/terminal/launch/worker-terminal-launch-memory.ts`,
 `src/main/bots/tool-relay/bot-tool-relay-memory.ts` and
 `src/main/bots/tool-relay/bot-tool-relay-memory-authorize.ts`.
 

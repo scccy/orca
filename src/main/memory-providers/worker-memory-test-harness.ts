@@ -25,6 +25,7 @@ type FakeMemoryState = {
   directWrite: number
   failBeforeTurn: boolean
   failAfterTurn: boolean
+  kbLinks: Set<string> | null
 }
 
 export async function setupHarness(options?: {
@@ -151,6 +152,7 @@ export async function setupHarness(options?: {
     options?.slowWritePrefix ? { slowWritePrefix: options.slowWritePrefix } : undefined
   )
   const relay = new BotToolRelay((url, init) => fetch(url, init))
+  const incarnations = new Map<string, string>()
   const service = new MemoryProviderService({
     userDataPath: dir,
     bots: () => bots,
@@ -159,7 +161,8 @@ export async function setupHarness(options?: {
     getOrchestrationDb: () => ({ db }),
     getSessionRecord: (sessionId) => records.get(sessionId) ?? null,
     getProjects: () => projects,
-    getRepo: (repoId) => repos.get(repoId)
+    getRepo: (repoId) => repos.get(repoId),
+    getTerminalProcessIncarnation: (handle) => incarnations.get(handle) ?? null
   })
 
   const state: FakeMemoryState = {
@@ -170,7 +173,8 @@ export async function setupHarness(options?: {
     directRecall: 0,
     directWrite: 0,
     failBeforeTurn: false,
-    failAfterTurn: false
+    failAfterTurn: false,
+    kbLinks: null
   }
   const provider: MemoryProvider = {
     descriptor: {
@@ -217,15 +221,47 @@ export async function setupHarness(options?: {
         messages: input.messages.length
       })
     },
-    getSessionMcpConfig: async (_ctx, auth) => ({
-      transport: 'http',
-      url: upstream.url,
-      headers: {
-        authorization: `Bearer ${auth?.botSecrets?.bot_key ?? ''}`,
-        'x-fake-bank': String(auth?.botConfig?.bank_id ?? ''),
-        'x-fake-key': auth?.botSecrets?.bot_key ?? ''
+    getSessionMcpConfig: async (ctx, auth) => {
+      const kbKey = ctx.projectKey ? `${ctx.botId}:${ctx.projectKey}` : ''
+      const kbLinked = kbKey !== '' && state.kbLinks?.has(kbKey) === true
+      return {
+        transport: 'http',
+        url: upstream.url,
+        headers: {
+          authorization: `Bearer ${auth?.botSecrets?.bot_key ?? ''}`,
+          'x-fake-bank': kbLinked ? `kb-${ctx.botId}` : String(auth?.botConfig?.bank_id ?? ''),
+          'x-fake-key': auth?.botSecrets?.bot_key ?? ''
+        }
       }
-    }),
+    },
+    sharedKnowledge: {
+      ensureProjectKB: async (input) => ({ ok: true, kbId: `kb-${input.projectKey}` }),
+      ingestProjectDocs: async () => ({ ingestedCount: 0, skippedCount: 0 }),
+      linkBotToProjectKB: async (input) => {
+        state.kbLinks?.add(`${input.botId}:${input.projectKey}`)
+        return { ok: true }
+      },
+      unlinkBotFromProjectKB: async (input) => {
+        state.kbLinks?.delete(`${input.botId}:${input.projectKey}`)
+        return { ok: true }
+      },
+      listLinkedKBs: async (input) => {
+        if (!input.projectKey || !input.botId) {
+          return []
+        }
+        if (state.kbLinks && !state.kbLinks.has(`${input.botId}:${input.projectKey}`)) {
+          return []
+        }
+        return [
+          {
+            projectKey: input.projectKey,
+            kbId: `kb-${input.projectKey}`,
+            name: 'Fake project KB',
+            linkedBotIds: [input.botId]
+          }
+        ]
+      }
+    },
     recall: async () => {
       state.directRecall++
       return { items: [] }
@@ -257,6 +293,10 @@ export async function setupHarness(options?: {
     service,
     provider,
     state,
+    incarnations,
+    setIncarnation: (handle: string, value = `pty-${handle}:inc-1`) => {
+      incarnations.set(handle, value)
+    },
     botHome,
     cleanup: async () => {
       relay.close()

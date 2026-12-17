@@ -25,6 +25,7 @@ import {
 } from './bot-tool-relay-memory'
 import {
   grantRelayMemoryScope,
+  revokeMemoryChannelAccess,
   revokeMemoryOwnerAccess,
   revokeMemoryProviderAccess,
   revokeMemorySessionAccess,
@@ -134,6 +135,11 @@ export class BotToolRelay {
   /** Drops every memory grant for one provider and cuts its in-flight memory calls. */
   revokeMemoryProvider(providerId: string): void {
     revokeMemoryProviderAccess(this.memoryScopes, this.admission, providerId)
+  }
+
+  /** Drops one terminal channel's grants and cuts its in-flight memory calls. */
+  revokeMemoryChannel(channelId: string): void {
+    revokeMemoryChannelAccess(this.memoryScopes, this.admission, channelId)
   }
 
   /** Drops host MCP reach from a bot's live tokens and cuts its in-flight host tool calls. */
