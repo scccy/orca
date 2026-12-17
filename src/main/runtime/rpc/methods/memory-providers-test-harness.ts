@@ -3,17 +3,6 @@ import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 import { expect } from 'vitest'
 import type { Bot } from '../../../../shared/bot-types'
-import type {
-  MemoryProvider,
-  MemoryProviderProvisionBotKeyInput,
-  MemoryProviderProvisionBotKeyResult,
-  MemoryProviderStatusInput
-} from '../../../../shared/memory-providers/memory-provider-interface'
-import type {
-  MemoryProviderCapabilities,
-  MemoryProviderStatus,
-  MemoryScopeContext
-} from '../../../../shared/memory-providers/memory-provider-schemas'
 import { setSecretStore } from '../../../../shared/secure-storage/secret-store'
 import { applyBotUpdates, type BotHostUpdates } from '../../../../shared/rpc-contract/bots-params'
 import { MemoryProviderService } from '../../../memory-providers/memory-provider-service'
@@ -22,6 +11,7 @@ import { RpcDispatcher } from '../dispatcher'
 import type { OrcaRuntimeService } from '../../orca-runtime'
 import type { RpcResponse, RpcSuccess } from '../core'
 import { MEMORY_PROVIDER_METHODS } from './memory-providers'
+import { BOT_MEMORY_METHODS } from './bots-memory'
 
 export const ADMIN_SECRET = 'rk_root_secret_value_123'
 
@@ -96,6 +86,7 @@ export function makeHarness(userDataPath: string, botsList: Bot[], botsRoot?: st
     return snapshot
   }
   let updateQueue = Promise.resolve()
+  const counters = { forget: 0, change: 0, undo: 0 }
   const memoryProviders = new MemoryProviderService({
     userDataPath,
     bots: snapshotBots,
@@ -105,7 +96,24 @@ export function makeHarness(userDataPath: string, botsList: Bot[], botsRoot?: st
     getRuntimeId: () => 'test-runtime',
     memoryProviders,
     bots: {
+      enabled: () => true,
+      assertEnabled: () => {},
       list: snapshotBots,
+      memory: {
+        forget: async () => {
+          counters.forget += 1
+          return true
+        },
+        change: async () => {
+          counters.change += 1
+          return null
+        },
+        undo: async () => {
+          counters.undo += 1
+          return null
+        },
+        history: async () => []
+      },
       update: (
         botId: string,
         updater: BotHostUpdates | ((current: Bot) => BotHostUpdates | null)
@@ -130,115 +138,20 @@ export function makeHarness(userDataPath: string, botsList: Bot[], botsRoot?: st
         )
         return run
       }
-    }
+    },
+    lookAround: { botOfLook: () => null }
   }
   const dispatcher = new RpcDispatcher({
     // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: harness mirrors the runtime subset used by MEMORY_PROVIDER_METHODS.
     runtime: runtime as unknown as OrcaRuntimeService,
-    methods: MEMORY_PROVIDER_METHODS
+    methods: [...MEMORY_PROVIDER_METHODS, ...BOT_MEMORY_METHODS]
   })
   const call = async (method: string, params: unknown, caller = DESKTOP_RPC_CALLER) =>
     dispatcher.dispatch({ id: `${method}-1`, authToken: 'test', method, params }, { caller })
-  return { memoryProviders, botsList, call }
+  return { memoryProviders, botsList, call, counters }
 }
 
-export function makeFakeProvider(options?: { capabilities?: Partial<MemoryProviderCapabilities> }) {
-  const banks = new Map<string, { id: string; content: string }[]>()
-  const provisionCalls: MemoryProviderProvisionBotKeyInput[] = []
-  const writeCalls: { botId: string; uri?: string; content: string }[] = []
-  const recallCalls: { botId: string; query: string }[] = []
-  let nextId = 0
-  let statusHandler = (
-    _input?: Partial<MemoryScopeContext> | MemoryProviderStatusInput
-  ): MemoryProviderStatus => ({ ok: true, state: 'connected', message: 'fake healthy' })
-  let provisionHandler = (
-    input: MemoryProviderProvisionBotKeyInput
-  ): MemoryProviderProvisionBotKeyResult => ({
-    botSecrets: { bot_key: `bot-key-${input.botId}-secret` },
-    botConfig: { bank_id: `bank-${input.botId}` }
-  })
-
-  const bankFor = (input: {
-    ctx?: { botId?: string }
-    auth?: { botConfig?: Record<string, unknown>; botSecrets?: Record<string, string> }
-  }): string => {
-    const botId = input.ctx?.botId ?? ''
-    if (input.auth?.botSecrets?.bot_key !== `bot-key-${botId}-secret`) {
-      throw new Error('401 unauthorized: invalid bot key')
-    }
-    const bankId = input.auth?.botConfig?.bank_id
-    if (typeof bankId !== 'string' || !bankId.includes(botId)) {
-      throw new Error(`403 forbidden: bank is not bound to bot ${botId}`)
-    }
-    return bankId
-  }
-
-  const provider: MemoryProvider = {
-    descriptor: {
-      id: 'fake-mem',
-      pluginId: 'fake.memory',
-      name: 'Fake Memory',
-      version: '1.0.0',
-      summary: 'Generic test memory provider',
-      capabilities: {
-        autoInject: true,
-        autoRetain: true,
-        sharedKnowledgeBase: false,
-        autoProvisionBotKey: true,
-        ...options?.capabilities
-      },
-      adminConfigSchema: [
-        { key: 'endpoint', label: 'Endpoint', type: 'url', required: true },
-        { key: 'root_key', label: 'Root Key', type: 'string', secret: true, required: true }
-      ],
-      botConfigSchema: [
-        { key: 'bank_id', label: 'Bank ID', type: 'string', uniquePerBot: true },
-        { key: 'bot_key', label: 'Bot Key', type: 'string', secret: true }
-      ]
-    },
-    getStatus: async (input) => statusHandler(input),
-    describeScopes: async () => [],
-    provisionBotKey: async (input) => {
-      provisionCalls.push(input)
-      return provisionHandler(input)
-    },
-    recall: async (input) => {
-      recallCalls.push({ botId: input.ctx.botId, query: input.query })
-      const bankId = bankFor(input)
-      const items = (banks.get(bankId) ?? [])
-        .filter((entry) => entry.content.includes(input.query))
-        .map((entry) => ({ id: entry.id, content: entry.content, score: 1 }))
-      return { items, formattedContext: items.map((item) => item.content).join('\n') }
-    },
-    write: async (input) => {
-      writeCalls.push({
-        botId: input.ctx.botId,
-        ...(input.uri ? { uri: input.uri } : {}),
-        content: input.content
-      })
-      const bankId = bankFor(input)
-      const id = `rec-${++nextId}`
-      const list = banks.get(bankId) ?? []
-      list.push({ id, content: input.content })
-      banks.set(bankId, list)
-      return { ok: true, id }
-    },
-    forget: async () => ({ ok: true, removedCount: 0 })
-  }
-  return {
-    provider,
-    banks,
-    provisionCalls,
-    writeCalls,
-    recallCalls,
-    setStatus: (handler: typeof statusHandler) => {
-      statusHandler = handler
-    },
-    setProvision: (handler: typeof provisionHandler) => {
-      provisionHandler = handler
-    }
-  }
-}
+export { makeFakeProvider } from './memory-providers-test-fake-provider'
 
 export async function seedAdminConfig(call: ReturnType<typeof makeHarness>['call']): Promise<void> {
   const res = await call('memoryProviders.updateAdminConfig', {

@@ -8,7 +8,8 @@ import type {
 import {
   MemoryProvidersCancelMigrationParams,
   MemoryProvidersConfirmMigrationParams,
-  MemoryProvidersPreviewMigrationParams
+  MemoryProvidersPreviewMigrationParams,
+  MemoryProvidersSetGlobalTakeoverParams
 } from '../../../../shared/rpc-contract/memory-providers-params'
 import {
   readNativeMemorySource,
@@ -27,6 +28,7 @@ import {
   PREVIEW_TTL_MS
 } from './memory-providers-migration-preview-state'
 import { migrateBotForProvider } from './memory-providers-migration-executor'
+import { computeGlobalTakeoverStatus } from './memory-providers-takeover-status'
 
 export const MEMORY_PROVIDER_MIGRATION_METHODS = [
   defineMethod({
@@ -131,7 +133,9 @@ export const MEMORY_PROVIDER_MIGRATION_METHODS = [
         }
         const token = randomUUID()
         const expiresAt = Date.now() + PREVIEW_TTL_MS
-        const keepConfirmed = existing?.confirmed === true && existing.status !== 'completed'
+        const keepConfirmed =
+          (existing?.confirmed === true || existing?.status === 'failed') &&
+          existing.status !== 'completed'
         await service.configStore.setMigration(params.providerId, bot.id, {
           status: 'previewed',
           previewTokenHash: previewTokenHash(token),
@@ -220,6 +224,48 @@ export const MEMORY_PROVIDER_MIGRATION_METHODS = [
         params.botIds
       )
       return { providerId: params.providerId, cancelledBotIds }
+    }
+  }),
+  defineMethod({
+    name: 'memoryProviders.getGlobalTakeover',
+    ...notShared('host-admin'),
+    params: null,
+    handler: async (_params, context) => {
+      ownerOnly(context, 'Only the host owner can view global memory takeover status')
+      return computeGlobalTakeoverStatus(context, context.runtime.memoryProviders)
+    }
+  }),
+  defineMethod({
+    name: 'memoryProviders.setGlobalTakeover',
+    ...notShared('host-admin'),
+    params: MemoryProvidersSetGlobalTakeoverParams,
+    handler: async (params, context) => {
+      ownerOnly(context, 'Only the host owner can change global memory takeover')
+      if (!params.confirm) {
+        throw new InvalidArgumentError(
+          'Explicit confirmation is required to change global memory takeover'
+        )
+      }
+      const service = context.runtime.memoryProviders
+      if (params.enabled) {
+        const readiness = await computeGlobalTakeoverStatus(context, service)
+        if (!readiness.canEnable || readiness.bots.some((bot) => !bot.ready)) {
+          const details = readiness.bots
+            .filter((bot) => !bot.ready)
+            .map((bot) => `${bot.botName} (${bot.blockers.join(', ')})`)
+            .join('; ')
+          throw new InvalidArgumentError(
+            `Global memory takeover requires every bot to be ready${details ? `: ${details}` : ''}`
+          )
+        }
+        const current = await service.configStore.getTakeover()
+        if (!current.active) {
+          await service.configStore.setTakeover({ active: true })
+        }
+      } else {
+        await service.configStore.setTakeover({ active: false })
+      }
+      return computeGlobalTakeoverStatus(context, service)
     }
   })
 ] as const

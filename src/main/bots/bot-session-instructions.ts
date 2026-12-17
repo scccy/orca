@@ -39,7 +39,8 @@ export async function botSessionInstructions(
   launchDirectory: string,
   /** How to use its linked projects' skills; a resumed agent gets it on its next turn. */
   linkedSkills: string | null = null,
-  fs: Pick<BotHomeFilesystem, 'readText'> = localBotHomeFilesystem
+  fs: Pick<BotHomeFilesystem, 'readText'> = localBotHomeFilesystem,
+  isNativeMemoryEnabled?: (bot: (typeof bots)[number]) => boolean
 ): Promise<string | null> {
   let neverLinked = false
   const preamble = await botSessionPreamble(
@@ -69,7 +70,8 @@ export async function botSessionInstructions(
         },
         record.providerHandleChain.length > 0
       )
-    }
+    },
+    isNativeMemoryEnabled
   )
   if (preamble === null) {
     return null

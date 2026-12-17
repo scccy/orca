@@ -246,6 +246,7 @@
 1 src/main/managed-server/activation/orcad-held-fence-tokens.ts
 1 src/main/managed-server/install/orcad-deployment-target.ts
 2 src/main/managed-server/install/remote-versioned-install.ts
+1 src/main/memory-providers/memory-provider-config-store.ts # one-shot cached read: global takeover flag is required synchronously before bot turns; refreshed by async config store operations
 13 src/main/mimo/hook-service.ts
 1 src/main/muse/hook-config-json.ts
 4 src/main/muse/hook-service.ts

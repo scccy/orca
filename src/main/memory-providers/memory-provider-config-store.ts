@@ -1,25 +1,33 @@
+import { readFileSync } from 'node:fs'
 import { chmod, mkdir, readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import * as z from 'zod'
 import {
-  MemoryProviderConfigValueSchema,
   stripSecretConfigFields,
   type MemoryProviderConfigField,
   type MemoryProviderConfigValue
 } from '../../shared/memory-providers/memory-provider-schemas'
-import { lazyZodSchema } from '../../shared/schema/lazy-zod-schema'
 import { inCredentialFileOrder, stageCredentialFile } from '../credentials/credential-file-io'
+import {
+  ConfigFileSchema,
+  DEFAULT_DELEGATE_OPERATIONS,
+  type MemoryProviderDelegation,
+  type PersistedConfigFile
+} from './memory-provider-config-schema'
 import {
   cancelMigrationRecords,
   claimMigrationRecord,
   completeMigrationRecord,
   failMigrationRecord,
-  MemoryProviderMigrationRecordSchema,
   memoryProviderMigrationKey,
   type MemoryProviderMigrationClaimResult,
-  type MemoryProviderMigrationMap,
   type MemoryProviderMigrationRecord
 } from './memory-provider-migration-records'
+import {
+  MemoryProviderTakeoverSchema,
+  nextTakeover,
+  normalizeTakeover,
+  type MemoryProviderGlobalTakeover
+} from './memory-provider-takeover'
 
 export {
   MEMORY_PROVIDER_MIGRATION_STATUSES,
@@ -30,54 +38,13 @@ export {
   type MemoryProviderMigrationStatus
 } from './memory-provider-migration-records'
 
-const DEFAULT_DELEGATE_OPERATIONS = ['provisionBotKey', 'syncProjectKb', 'diagnose'] as const
-
-const ProviderEntrySchema = lazyZodSchema(() =>
-  z.object({
-    enabled: z.boolean().optional(),
-    adminConfig: z.record(z.string().min(1), MemoryProviderConfigValueSchema).optional()
-  })
-)
-
-const DelegationSchema = lazyZodSchema(() =>
-  z.object({
-    delegateBotId: z.string().min(1).nullable(),
-    allowedOperations: z.array(z.string().min(1)).optional(),
-    updatedAt: z.number().optional()
-  })
-)
-
-const ConfigFileSchema = lazyZodSchema(() =>
-  z.object({
-    version: z.literal(1),
-    providers: z.record(z.string().min(1), ProviderEntrySchema).optional(),
-    delegation: DelegationSchema.optional(),
-    migrations: z.record(z.string().min(1), MemoryProviderMigrationRecordSchema).optional()
-  })
-)
-
-export type MemoryProviderDelegation = {
-  delegateBotId: string | null
-  allowedOperations: string[]
-  updatedAt?: number
-}
-
-type PersistedConfigFile = {
-  version: 1
-  providers: Record<
-    string,
-    { enabled?: boolean; adminConfig?: Record<string, MemoryProviderConfigValue> }
-  >
-  delegation?: MemoryProviderDelegation
-  migrations?: MemoryProviderMigrationMap
-}
-
 export function defaultMemoryProviderConfigPath(userDataPath: string): string {
   return join(userDataPath, 'memory-providers', 'config.json')
 }
 
 export class MemoryProviderConfigStore {
   private readonly filePath: string
+  private takeoverActiveCache: boolean | null = null
 
   constructor(filePath: string) {
     this.filePath = filePath
@@ -155,6 +122,33 @@ export class MemoryProviderConfigStore {
     }
     const delegation = await this.getDelegation()
     return delegation.delegateBotId === botId && delegation.allowedOperations.includes(operation)
+  }
+
+  isTakeoverActiveSync(): boolean {
+    if (this.takeoverActiveCache === null) {
+      try {
+        const parsed = MemoryProviderTakeoverSchema.safeParse(
+          JSON.parse(readFileSync(this.filePath, 'utf8')).takeover
+        )
+        this.takeoverActiveCache = parsed.success && parsed.data.active
+      } catch {
+        this.takeoverActiveCache = false
+      }
+    }
+    return this.takeoverActiveCache
+  }
+
+  async getTakeover(): Promise<MemoryProviderGlobalTakeover> {
+    return normalizeTakeover((await this.readFile()).takeover)
+  }
+
+  async setTakeover(input: { active: boolean }): Promise<MemoryProviderGlobalTakeover> {
+    const next = nextTakeover(input.active, Date.now())
+    await this.mutate((file) => {
+      file.takeover = next
+    })
+    this.takeoverActiveCache = next.active
+    return next
   }
 
   async getMigration(
@@ -262,6 +256,7 @@ export class MemoryProviderConfigStore {
     await inCredentialFileOrder(`${this.filePath}.mutation`, async () => {
       const file = await this.readFile()
       fn(file)
+      this.takeoverActiveCache = file.takeover?.active ?? false
       const dir = dirname(this.filePath)
       await mkdir(dir, { recursive: true, mode: 0o700 })
       try {
@@ -283,9 +278,11 @@ export class MemoryProviderConfigStore {
       if (!parsed.success) {
         return { version: 1, providers: {} }
       }
+      this.takeoverActiveCache = parsed.data.takeover?.active === true
       return {
         version: 1,
         providers: { ...parsed.data.providers },
+        ...(parsed.data.takeover ? { takeover: { ...parsed.data.takeover } } : {}),
         ...(parsed.data.migrations
           ? {
               migrations: Object.fromEntries(
@@ -308,6 +305,7 @@ export class MemoryProviderConfigStore {
           : {})
       }
     } catch {
+      this.takeoverActiveCache = false
       return { version: 1, providers: {} }
     }
   }

@@ -1,6 +1,7 @@
 import { realpath } from 'node:fs/promises'
 import { sep } from 'node:path'
 import type { Bot } from '../../shared/bot-types'
+import { botNativeMemoryOn } from '../../shared/memory-providers/memory-provider-schemas'
 import type {
   MemoryScopeContext,
   MemorySessionRole
@@ -72,6 +73,22 @@ export class MemoryProviderService {
 
   getBot(botId: string): Bot | undefined {
     return this.deps.bots().find((bot) => bot.id === botId)
+  }
+
+  isGlobalTakeoverActiveSync(): boolean {
+    return this.configStore.isTakeoverActiveSync()
+  }
+
+  isNativeMemoryEnabledForBot(bot: Bot): boolean {
+    return botNativeMemoryOn(bot) && !this.isGlobalTakeoverActiveSync()
+  }
+
+  isNativeMemoryEnabledById(botId: string): boolean {
+    if (this.isGlobalTakeoverActiveSync()) {
+      return false
+    }
+    const bot = this.getBot(botId)
+    return bot ? botNativeMemoryOn(bot) : true
   }
 
   async isBotFolderContained(bot: Pick<Bot, 'folder'>): Promise<boolean> {

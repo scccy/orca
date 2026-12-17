@@ -89,6 +89,7 @@ export function botStructuredSessionWiring(
     /** Moves saved values an older Orca left behind out of reach; a launch waits for it. */
     memoryCoordinator?: MemoryRuntimeCoordinator
     scrubToolSecrets?: (bot: Bot, agent?: BotAgent) => Promise<void>
+    isNativeMemoryEnabled?: (botId: string) => boolean
   }
 ): Required<
   Pick<
@@ -115,6 +116,8 @@ export function botStructuredSessionWiring(
   const memoryHooks = buildMemoryCoordinatorWiringHooks(deps.memoryCoordinator, sessionRoleOf)
   const lookup = createBotLookupIndex(() => deps.store().getBots?.() ?? [])
   const botById = (botId: string): Bot | undefined => lookup.byId(botId)
+  const nativeMemoryEnabled = (botId: string): boolean =>
+    botNativeMemoryOn(botById(botId)) && (deps.isNativeMemoryEnabled?.(botId) ?? true)
   /** The projects & disabled skills each session's launch scanned, so a later change is detected. */
   const launchScans = new Map<
     string,
@@ -147,7 +150,7 @@ export function botStructuredSessionWiring(
     deps.unansweredQuestionNote,
     (botId) => botById(botId)?.name ?? null,
     undefined,
-    (botId) => botNativeMemoryOn(botById(botId))
+    nativeMemoryEnabled
   )
   // The host's bots at install move their saved values out now, not when each next launches.
   deps.botsAtInstall?.forEach((bot) => {
@@ -171,7 +174,9 @@ export function botStructuredSessionWiring(
         bot ? [bot] : [],
         { ...record, instructionsEachStart: eachStart },
         launchDirectory,
-        linkedSkills
+        linkedSkills,
+        undefined,
+        (entry) => nativeMemoryEnabled(entry.id)
       )
       return appendBotBoundProjectInstructions(base, bot, deps.store())
     },

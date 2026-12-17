@@ -8,7 +8,7 @@ export function assertBotSessionSearchAllowed(
   pairedDeviceId: string | undefined
 ): void {
   const bot = botOfCaller(runtime, callerSessionId, pairedDeviceId)
-  if (bot && !botNativeMemoryOn(bot)) {
+  if (bot && (!botNativeMemoryOn(bot) || runtime.memoryProviders?.isGlobalTakeoverActiveSync())) {
     throw Object.assign(
       new Error('Session search is disabled for this bot because native memory is off.'),
       { code: 'forbidden' }

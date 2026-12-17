@@ -896,6 +896,24 @@ Migration is owner-only, explicit, preview-first and per bot:
 - `memoryProviders.cancelMigration { providerId, botIds? }` cancels previewed or failed migration
   state without calling the provider.
 
+### Global external memory takeover
+
+`memoryProviders.getGlobalTakeover` reports global takeover state and per-bot readiness. Every
+configured bot must be authorized for an installed, enabled provider that supports the session
+callbacks without exposing secrets, has a usable session MCP configuration, has all required
+admin and bot config/secret fields, and has no failed, or previously confirmed and still
+previewed, migration record. Providers with `autoInject: false` / `autoRetain: false` are still
+ready. A bot list with no bots blocks takeover with `no_bots`.
+
+`memoryProviders.setGlobalTakeover { enabled, confirm }` is host-owner only and requires
+`confirm: true`. Enabling re-checks readiness and rejects when any bot is not ready; disabling is
+always allowed. While takeover is active, new sessions skip native `MEMORY.md` / `memory/`
+injection, native memory updates, and native memory tidy-up, and native memory edit/forget/undo
+RPCs and session search are rejected. Existing native files, SOUL, history and non-memory tools
+stay intact, and bot authorization is not changed. External memory recall/retention continues to
+use each bot's own provider bank; provider failures never fall back to native writes. Migration
+remains explicit and optional.
+
 ## Stability
 
 Plugins are in Alpha: the manifest v2 format and catalog format are stable contracts; items

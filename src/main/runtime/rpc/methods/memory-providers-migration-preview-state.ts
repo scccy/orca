@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { withTimeout } from '../../../../shared/concurrency/promise-timeout-fallback'
 import { classifyMemoryProviderStatus } from '../../../../shared/memory-providers/memory-provider-diagnostics'
 import type { Bot } from '../../../../shared/bot-types'
 import type { MemoryProviderMigrationAuthorization } from '../../../../shared/memory-providers/memory-provider-interface'
@@ -34,6 +35,47 @@ export function stableJson(value: unknown): string {
 
 export function isBotAuthorizedForProvider(bot: Bot, providerId: string): boolean {
   return bot.externalMemory?.on === true && bot.externalMemory?.providerId === providerId
+}
+
+export function hasUsableSessionMcpConfig(config: unknown): boolean {
+  if (!isRecord(config)) {
+    return false
+  }
+  if (config.transport === 'http') {
+    return typeof config.url === 'string' && config.url.length > 0
+  }
+  if (config.transport === 'stdio') {
+    return typeof config.command === 'string' && config.command.length > 0
+  }
+  return false
+}
+
+export async function hasActiveSessionMcpPath(
+  service: MemoryProviderService,
+  entry: RegisteredMemoryProviderEntry,
+  providerId: string,
+  bot: Bot
+): Promise<boolean> {
+  if (typeof entry.provider.getSessionMcpConfig !== 'function') {
+    return false
+  }
+  try {
+    const scope = await service.resolveBotScope({ botId: bot.id })
+    const auth = await service.registry.resolveAuthFor(providerId, bot.id)
+    const config = await withTimeout(
+      Promise.resolve(
+        entry.provider.getSessionMcpConfig(scope.ctx, {
+          ...auth,
+          botConfig: bot.externalMemory?.botConfig ?? {}
+        })
+      ).catch(() => null),
+      entry.recallTimeoutMs,
+      null
+    )
+    return hasUsableSessionMcpConfig(config)
+  } catch {
+    return false
+  }
 }
 
 export async function computeTargetFingerprint(

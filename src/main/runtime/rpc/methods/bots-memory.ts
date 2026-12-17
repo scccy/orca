@@ -28,6 +28,20 @@ const historyViews = new WeakMap<
   Promise<BotMemoryHistoryView[]>
 >()
 
+function assertNativeMemoryWritable(
+  runtime: { memoryProviders?: { isGlobalTakeoverActiveSync(): boolean } },
+  bot: { name: string }
+): void {
+  if (runtime.memoryProviders?.isGlobalTakeoverActiveSync()) {
+    throw Object.assign(
+      new Error(
+        `Native memory is disabled for "${bot.name}" while global memory takeover is active.`
+      ),
+      { code: 'forbidden' }
+    )
+  }
+}
+
 async function historyView(
   runtime: Parameters<typeof readBotChats>[0],
   bot: Parameters<typeof readBotChats>[1],
@@ -53,6 +67,7 @@ export const BOT_MEMORY_METHODS = [
     handler: async (params, context) => {
       context.runtime.bots.assertEnabled()
       const { bot, caller } = namedOrCallerBot(params, context)
+      assertNativeMemoryWritable(context.runtime, bot)
       return {
         forgot: await context.runtime.bots.memory.forget(
           bot.id,
@@ -71,6 +86,7 @@ export const BOT_MEMORY_METHODS = [
     handler: async (params, context) => {
       context.runtime.bots.assertEnabled()
       const { bot } = namedOrCallerBot(params, context)
+      assertNativeMemoryWritable(context.runtime, bot)
       if (params.fact === undefined && params.text.trim() === '') {
         throw new InvalidArgumentError('Missing text')
       }
@@ -124,6 +140,7 @@ export const BOT_MEMORY_METHODS = [
     handler: async (params, context) => {
       context.runtime.bots.assertEnabled()
       const { bot } = namedOrCallerBot(params, context)
+      assertNativeMemoryWritable(context.runtime, bot)
       return {
         undone: await context.runtime.bots.memory.undo(bot.id, botHomeFolder(bot), params.id)
       }
