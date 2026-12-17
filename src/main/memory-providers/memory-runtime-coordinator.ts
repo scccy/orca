@@ -151,7 +151,7 @@ export class MemoryRuntimeCoordinator {
       return
     }
     const ext = resolved.bot.externalMemory
-    if (!ext?.on || !ext.providerId) {
+    if (!ext?.on || !ext.providerId || ext.autoInjectMode === 'manual') {
       return
     }
     const entry = await this.registry.getActiveProvider(ext.providerId)
@@ -206,6 +206,7 @@ export class MemoryRuntimeCoordinator {
       keepFor?: ToolRelayKeep
       sessionRole?: MemorySessionRole
       useEnvToken?: boolean
+      bindingInstanceId?: string
     }
   ): Promise<SessionMcpTools> {
     return resolveCoordinatorSessionMemoryTools(
@@ -264,7 +265,8 @@ export class MemoryRuntimeCoordinator {
       workspaceId: string
       launchDirectory?: string
       sessionRole?: MemorySessionRole
-    }
+    },
+    preResolved?: ResolvedBotScope | null
   ): Promise<void> {
     if (kind === 'start') {
       if (this.lifecycleActive.get(input.sessionId)) {
@@ -278,7 +280,8 @@ export class MemoryRuntimeCoordinator {
       this.lifecycleActive.delete(input.sessionId)
     }
     try {
-      const resolved = await this.scopeResolver.resolve(input, 'runtime')
+      const resolved =
+        preResolved !== undefined ? preResolved : await this.scopeResolver.resolve(input, 'runtime')
       if (!resolved) {
         return
       }

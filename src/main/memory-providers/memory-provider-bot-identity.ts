@@ -14,21 +14,30 @@ export function resolveDispatchBotIdFor(
   if (!db) {
     return null
   }
-  let raw: unknown
+  let creator: string | null = null
   try {
-    raw = db.db
-      .prepare(`SELECT creator_orca_session_id FROM dispatch_contexts WHERE id = ?`)
-      .get(dispatchId)
+    let raw: unknown
+    try {
+      raw = db.db
+        .prepare(`SELECT creator_orca_session_id, status FROM dispatch_contexts WHERE id = ?`)
+        .get(dispatchId)
+    } catch {
+      raw = db.db
+        .prepare(`SELECT creator_orca_session_id FROM dispatch_contexts WHERE id = ?`)
+        .get(dispatchId)
+    }
+    if (!raw || typeof raw !== 'object') {
+      return null
+    }
+    if ('status' in raw && raw.status !== 'pending' && raw.status !== 'dispatched') {
+      return null
+    }
+    if ('creator_orca_session_id' in raw && typeof raw.creator_orca_session_id === 'string') {
+      creator = raw.creator_orca_session_id
+    }
   } catch {
     return null
   }
-  const creator =
-    raw &&
-    typeof raw === 'object' &&
-    'creator_orca_session_id' in raw &&
-    typeof raw.creator_orca_session_id === 'string'
-      ? raw.creator_orca_session_id
-      : null
   if (!creator || !isOrcaSessionId(creator)) {
     return null
   }
@@ -42,21 +51,27 @@ export function resolveDispatchBotIdFor(
   } catch {
     return null
   }
+  const bots = deps.bots()
+  const botChat = bots.find((candidate) => candidate.chatSessionId === creator)
+  if (botChat) {
+    return botChat.id
+  }
   const record = deps.getSessionRecord?.(creator)
   if (!record) {
     return null
   }
-  const bot = botOfHomeWorkspace(deps.bots(), record.location.workspaceId)
+  const bot = botOfHomeWorkspace(bots, record.location.workspaceId)
   if (!bot) {
     return null
   }
-  if (bot.chatSessionId !== creator) {
-    const store = readAgentSessionRecordStore()
-    const full = store?.getRecord(creator)
-    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: OrchestrationDbConnection exposes the session-party query surface isBotOwnChat reads.
-    if (!full || !store || !isBotOwnChat(full, db as unknown as SessionPartyReader, store)) {
-      return null
-    }
+  if (bot.chatSessionId === creator) {
+    return bot.id
+  }
+  const store = readAgentSessionRecordStore()
+  const full = store?.getRecord(creator)
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: OrchestrationDbConnection exposes the session-party query surface isBotOwnChat reads.
+  if (!full || !store || !isBotOwnChat(full, db as unknown as SessionPartyReader, store)) {
+    return null
   }
   return bot.id
 }

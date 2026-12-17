@@ -20,6 +20,7 @@ export type MemoryScopeContextGrantInput = {
   providerId: string
   scopeCtx: MemoryScopeContext
   upstream: MemorySessionMcpConfig
+  bindingInstanceId?: string
   ttlMs?: number
   normalizeForAntigravity?: boolean
   keepFor?: ToolRelayKeep

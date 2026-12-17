@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import type { Bot } from '../../shared/bot-types'
-import type { createBotLookupIndex } from '../../shared/bots/bot-lookup-index'
 import type { FolderWorkspace } from '../../shared/folder-workspaces/folder-workspace-types'
 import type {
   MemoryScopeContext,
@@ -12,11 +11,8 @@ import type { Project } from '../../shared/project/project-types'
 import type { Repo } from '../../shared/repository/repo-types'
 import type { WorktreeMeta } from '../../shared/worktree/meta-types'
 import type { OrchestrationDbConnection } from '../runtime/orchestration/db/orchestration-db'
-import {
-  activeBotOwner,
-  defaultResolveGitCommonDir,
-  lookupBotInOrchestrationDb
-} from './scope-project-identity'
+import { resolveDispatchBotIdFor } from './memory-provider-bot-identity'
+import { activeBotOwner, defaultResolveGitCommonDir } from './scope-project-identity'
 import type { WorkerMemoryBinding } from './worker-memory-bindings'
 
 export const MEMORY_ROLE_PERMISSIONS: Record<MemorySessionRole, MemoryScopePermissions> = {
@@ -87,6 +83,7 @@ export type ScopeResolverDeps = {
 export type ResolvedBotScope = {
   bot: Bot
   ctx: MemoryScopeContext
+  bindingInstanceId?: string
 }
 
 export async function safeRealpath(
@@ -193,16 +190,45 @@ export async function workerDispatchPermissions(
 export function lookupTrustedWorkerBot(
   deps: ScopeResolverDeps,
   input: ResolvedScopeInput,
-  bots: readonly Bot[],
-  lookup: ReturnType<typeof createBotLookupIndex>
+  bots: readonly Bot[]
 ): Bot | null {
   const db = deps.getOrchestrationDb?.() ?? null
   if (!db) {
     return null
   }
-  return lookupBotInOrchestrationDb(db, input, bots, lookup, deps.getSessionRecord, {
-    trustedOnly: true
-  })
+  const candidateSessions = [input.sessionId, input.lineageRootId].filter(
+    (value): value is string => Boolean(value)
+  )
+  if (candidateSessions.length === 0) {
+    return null
+  }
+  let dispatchIds: string[] = []
+  try {
+    dispatchIds = db.db
+      .prepare(
+        `SELECT id FROM dispatch_contexts
+            WHERE assignee_orca_session_id IN (SELECT value FROM json_each(?))
+            ORDER BY created_at DESC
+            LIMIT 5`
+      )
+      .all(JSON.stringify(candidateSessions))
+      .map((row) =>
+        row !== null && typeof row === 'object' && 'id' in row && typeof row.id === 'string'
+          ? row.id
+          : null
+      )
+      .filter((id): id is string => id !== null)
+  } catch {
+    return null
+  }
+  for (const dispatchId of dispatchIds) {
+    const botId = resolveDispatchBotIdFor(deps, dispatchId)
+    const bot = botId ? bots.find((candidate) => candidate.id === botId) : null
+    if (bot) {
+      return bot
+    }
+  }
+  return null
 }
 
 export function workspaceOwnerBot(
@@ -223,17 +249,11 @@ export function resolveWorkerInitiatingBot(
   deps: ScopeResolverDeps,
   input: ResolvedScopeInput,
   bots: readonly Bot[],
-  lookup: ReturnType<typeof createBotLookupIndex>,
-  options?: { allowWorkspaceFallback?: boolean; trustedOnly?: boolean }
+  options?: { allowWorkspaceFallback?: boolean }
 ): Bot | null {
-  const db = deps.getOrchestrationDb?.() ?? null
-  if (db) {
-    const botFromDb = lookupBotInOrchestrationDb(db, input, bots, lookup, deps.getSessionRecord, {
-      trustedOnly: options?.trustedOnly === true
-    })
-    if (botFromDb) {
-      return botFromDb
-    }
+  const trusted = lookupTrustedWorkerBot(deps, input, bots)
+  if (trusted) {
+    return trusted
   }
   if (options?.allowWorkspaceFallback === false) {
     return null

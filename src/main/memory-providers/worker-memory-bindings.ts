@@ -1,6 +1,9 @@
+import { randomUUID } from 'node:crypto'
+
 export type WorkerMemoryBindingKind = 'structured'
 
 export type WorkerMemoryBinding = {
+  instanceId: string
   sessionId: string
   dispatchId: string
   botId: string | null
@@ -16,7 +19,7 @@ export type WorkerMemoryBinding = {
 
 export type BindWorkerMemoryInput = Omit<
   WorkerMemoryBinding,
-  'active' | 'createdAt' | 'revokedReason' | 'toolsUnavailableReason'
+  'instanceId' | 'active' | 'createdAt' | 'revokedReason' | 'toolsUnavailableReason'
 >
 
 /** Trusted host ledger: a worker session's bot comes from its dispatch, never from cwd. */
@@ -32,7 +35,12 @@ export class WorkerMemoryBindingRegistry {
       existing.active = false
       existing.revokedReason = 'superseded'
     }
-    const binding: WorkerMemoryBinding = { ...input, active: true, createdAt: Date.now() }
+    const binding: WorkerMemoryBinding = {
+      ...input,
+      instanceId: randomUUID(),
+      active: true,
+      createdAt: Date.now()
+    }
     this.bindings.set(binding.sessionId, binding)
     return binding
   }
@@ -72,6 +80,16 @@ export class WorkerMemoryBindingRegistry {
       binding.revokedReason = reason
     }
     return binding
+  }
+
+  revokeBinding(binding: WorkerMemoryBinding, reason: string): boolean {
+    const current = this.bindings.get(binding.sessionId)
+    if (!current?.active || current.instanceId !== binding.instanceId) {
+      return false
+    }
+    current.active = false
+    current.revokedReason = reason
+    return true
   }
 
   revokeBot(botId: string, reason: string): WorkerMemoryBinding[] {

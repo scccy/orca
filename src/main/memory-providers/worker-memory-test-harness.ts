@@ -29,6 +29,7 @@ type FakeMemoryState = {
 
 export async function setupHarness(options?: {
   capabilities?: Partial<MemoryProviderCapabilities>
+  slowWritePrefix?: string
 }) {
   const dir = await mkdtemp(join(tmpdir(), 'orca-worker-memory-'))
   const botsRoot = join(dir, 'bots')
@@ -99,7 +100,8 @@ export async function setupHarness(options?: {
       run_id TEXT,
       creator_orca_session_id TEXT,
       assignee_orca_session_id TEXT,
-      created_at INTEGER
+      created_at INTEGER,
+      status TEXT NOT NULL DEFAULT 'dispatched'
     );
     CREATE TABLE worker_dispatches (dispatch_id TEXT, worktree_id TEXT, created_at INTEGER);
     CREATE TABLE remote_dispatch_attachments (dispatch_id TEXT, worktree_id TEXT, created_at INTEGER);
@@ -107,12 +109,13 @@ export async function setupHarness(options?: {
   db.exec(`
     INSERT INTO runs VALUES ('run-a', 'chat-bot-a'), ('run-b', 'chat-bot-b');
     INSERT INTO dispatch_contexts VALUES
-      ('dispatch-a', 'run-a', 'chat-bot-a', 'worker-a', 1),
-      ('dispatch-b', 'run-b', 'chat-bot-b', 'worker-b', 2),
-      ('dispatch-a2', 'run-a', 'chat-bot-a', 'worker-a2', 5),
-      ('dispatch-b2', 'run-b', 'chat-bot-b', 'worker-b2', 6),
-      ('dispatch-worker-creator', 'run-a', 'worker-a', 'worker-child', 3),
-      ('dispatch-user-creator', 'run-a', 'user-session-in-alpha-home', 'worker-u', 4);
+      ('dispatch-a', 'run-a', 'chat-bot-a', 'worker-a', 1, 'dispatched'),
+      ('dispatch-b', 'run-b', 'chat-bot-b', 'worker-b', 2, 'dispatched'),
+      ('dispatch-a2', 'run-a', 'chat-bot-a', 'worker-a2', 5, 'dispatched'),
+      ('dispatch-b2', 'run-b', 'chat-bot-b', 'worker-b2', 6, 'dispatched'),
+      ('dispatch-worker-creator', 'run-a', 'worker-a', 'worker-child', 3, 'dispatched'),
+      ('dispatch-user-creator', 'run-a', 'user-session-in-alpha-home', 'worker-u', 4, 'dispatched'),
+      ('dispatch-old', 'run-a', 'chat-bot-a', 'worker-old', 7, 'completed');
   `)
   const records = new Map<
     string,
@@ -144,7 +147,9 @@ export async function setupHarness(options?: {
     ]
   ])
 
-  const upstream = await startUpstream()
+  const upstream = await startUpstream(
+    options?.slowWritePrefix ? { slowWritePrefix: options.slowWritePrefix } : undefined
+  )
   const relay = new BotToolRelay((url, init) => fetch(url, init))
   const service = new MemoryProviderService({
     userDataPath: dir,

@@ -18,6 +18,7 @@ export type MemoryScopeRelayGrant = {
   scopeCtx: MemoryScopeContext
   upstream: MemorySessionMcpConfig
   expiresAt: number
+  bindingInstanceId?: string
   validate?: () => Promise<MemoryScopeContext | null>
   onExpired?: () => void
 }
@@ -30,6 +31,7 @@ export class MemoryScopeRelayStore {
     providerId: string
     scopeCtx: MemoryScopeContext
     upstream: MemorySessionMcpConfig
+    bindingInstanceId?: string
     ttlMs?: number
     validate?: () => Promise<MemoryScopeContext | null>
     onExpired?: () => void
@@ -49,6 +51,7 @@ export class MemoryScopeRelayStore {
       scopeCtx: input.scopeCtx,
       upstream: input.upstream,
       expiresAt,
+      ...(input.bindingInstanceId ? { bindingInstanceId: input.bindingInstanceId } : {}),
       ...(input.validate ? { validate: input.validate } : {}),
       ...(input.onExpired ? { onExpired: input.onExpired } : {})
     })

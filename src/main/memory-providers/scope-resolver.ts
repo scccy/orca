@@ -5,6 +5,7 @@ import type {
   MemorySessionRole
 } from '../../shared/memory-providers/memory-provider-schemas'
 import { folderWorkspaceKey } from '../../shared/workspace/identity/workspace-scope'
+import { resolveDispatchBotIdFor } from './memory-provider-bot-identity'
 import {
   hasOrchestratedWorkerSession,
   resolveProjectIdentityForScope
@@ -15,12 +16,12 @@ import {
   MEMORY_ROLE_PERMISSIONS,
   memoryLineageRoot,
   resolveProjectKeyForDirectory,
-  resolveWorkerInitiatingBot,
   type ResolvedBotScope,
   type ResolvedScopeInput,
   type ScopeResolverDeps,
   type ScopeResolverSessionInput,
-  workerDispatchPermissions
+  workerDispatchPermissions,
+  workspaceOwnerBot
 } from './memory-scope-resolution'
 
 export {
@@ -82,6 +83,9 @@ export class ScopeResolver {
     if (!binding.active) {
       return null
     }
+    if (resolveDispatchBotIdFor(this.deps, binding.dispatchId) !== binding.botId) {
+      return null
+    }
     const boundBot = bots.find((candidate) => candidate.id === binding.botId) ?? null
     if (!boundBot || (purpose !== 'inspect' && !configured(boundBot))) {
       return null
@@ -115,6 +119,7 @@ export class ScopeResolver {
     }
     return {
       bot: boundBot,
+      bindingInstanceId: binding.instanceId,
       ctx: this.buildScope(
         boundBot,
         resolvedInput,
@@ -155,34 +160,27 @@ export class ScopeResolver {
     }
     const lookup = createBotLookupIndex(() => bots)
     const directBot = lookup.byHome(workspaceId)
-    let bot: Bot | null = null
-    let sessionRole: MemorySessionRole = resolvedInput.sessionRole ?? 'bot-chat'
-
-    if (purpose !== 'inspect') {
-      const trustedWorkerBot = lookupTrustedWorkerBot(this.deps, resolvedInput, bots, lookup)
-      if (trustedWorkerBot) {
-        bot = trustedWorkerBot
-        sessionRole = resolvedInput.sessionRole ?? 'worker-dispatch'
-      }
-      const db = this.deps.getOrchestrationDb?.() ?? null
-      if (!bot && db && hasOrchestratedWorkerSession(db, resolvedInput)) {
-        return null
-      }
+    const trustedWorkerBot = lookupTrustedWorkerBot(this.deps, resolvedInput, bots)
+    const db = this.deps.getOrchestrationDb?.() ?? null
+    if (!trustedWorkerBot && db && hasOrchestratedWorkerSession(db, resolvedInput)) {
+      return null
     }
+    let bot: Bot | null = trustedWorkerBot
+    let sessionRole: MemorySessionRole = trustedWorkerBot
+      ? 'worker-dispatch'
+      : (resolvedInput.sessionRole ?? 'bot-chat')
     if (!bot && directBot) {
       bot = directBot
       sessionRole = resolvedInput.sessionRole ?? 'bot-chat'
     }
     if (!bot) {
-      const workerBot = resolveWorkerInitiatingBot(this.deps, resolvedInput, bots, lookup, {
-        allowWorkspaceFallback: purpose === 'inspect',
-        trustedOnly: purpose !== 'inspect'
-      })
-      if (!workerBot) {
-        return null
+      bot = workspaceOwnerBot(this.deps, resolvedInput, bots)
+      if (bot) {
+        sessionRole = resolvedInput.sessionRole ?? 'worker-dispatch'
       }
-      bot = workerBot
-      sessionRole = resolvedInput.sessionRole ?? 'worker-dispatch'
+    }
+    if (!bot) {
+      return null
     }
     if (purpose !== 'inspect' && !configured(bot)) {
       return null

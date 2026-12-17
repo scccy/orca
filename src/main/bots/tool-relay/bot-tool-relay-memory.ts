@@ -60,6 +60,13 @@ export async function handleMemoryScopeRequest(deps: {
     }
     throw new RelayRefusal(403, 'Memory scope identity is no longer valid.')
   }
+  const currentGrant = bearer ? store.resolve(bearer) : null
+  if (!currentGrant || currentGrant !== scopeGrant) {
+    if (bearer) {
+      store.revokeToken(bearer)
+    }
+    throw new RelayRefusal(401, 'Memory scope authorization is no longer valid.')
+  }
   const liveGrant: MemoryScopeRelayGrant = { ...scopeGrant, scopeCtx: liveScopeCtx }
   const call: RelayCall | null = admission.admit(
     liveGrant.owner,
@@ -78,6 +85,9 @@ export async function handleMemoryScopeRequest(deps: {
   })
   try {
     const body = method === 'POST' ? await readBody(req) : undefined
+    if (call.abort.signal.aborted) {
+      throw new Error('Memory tool call aborted.')
+    }
     if (body) {
       authorizeMcpBody(body, liveGrant.scopeCtx, liveGrant.upstream.toolOperations)
     }

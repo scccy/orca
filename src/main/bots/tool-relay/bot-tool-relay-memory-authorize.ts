@@ -4,45 +4,10 @@ import type {
 } from '../../../shared/memory-providers/memory-provider-schemas'
 import { RelayRefusal } from './bot-tool-relay-requests'
 
-const WRITE_TOOL_WORDS = new Set([
-  'write',
-  'remember',
-  'retain',
-  'store',
-  'add',
-  'create',
-  'update',
-  'edit',
-  'delete',
-  'remove',
-  'forget',
-  'ingest',
-  'import',
-  'sync',
-  'link',
-  'unlink',
-  'move',
-  'merge',
-  'reset',
-  'clear',
-  'provision',
-  'mint'
-])
-const READ_TOOL_WORDS = new Set([
-  'recall',
-  'search',
-  'query',
-  'get',
-  'list',
-  'browse',
-  'read',
-  'fetch',
-  'find',
-  'lookup',
-  'show',
-  'describe',
-  'status'
-])
+const BASE_TOOL_OPERATIONS: Record<string, MemoryMcpToolOperation['access']> = {
+  recall: 'read',
+  write: 'write'
+}
 const FORBIDDEN_ARGUMENT_KEYS = new Set([
   'botid',
   'bank',
@@ -78,35 +43,12 @@ const SAFE_PROTOCOL_METHODS = new Set([
   'notifications/cancelled'
 ])
 
-function normalizeToolWords(name: string): string[] {
-  return name
-    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter(Boolean)
-}
-
 function inferToolOperation(name: string): MemoryMcpToolOperation | null {
-  const words = normalizeToolWords(name)
-  const write = words.some((word) => WRITE_TOOL_WORDS.has(word))
-  const read = words.some((word) => READ_TOOL_WORDS.has(word))
-  if (write === read) {
+  const access = BASE_TOOL_OPERATIONS[name]
+  if (!access) {
     return null
   }
-  const scope = words.some((word) => ['shared', 'kb', 'knowledge'].includes(word))
-    ? 'projectShared'
-    : words.some((word) => word === 'project')
-      ? 'botProject'
-      : words.some((word) => ['private', 'personal', 'bank'].includes(word))
-        ? 'botPrivate'
-        : words.some((word) => ['scratch', 'session'].includes(word))
-          ? 'sessionScratch'
-          : undefined
-  return {
-    name,
-    access: write ? 'write' : 'read',
-    ...(scope ? { scope } : {})
-  }
+  return { name, access }
 }
 
 function scopeAllows(
@@ -129,19 +71,34 @@ function scopeAllows(
   )
 }
 
-function hasForbiddenArgument(value: unknown, depth = 0): boolean {
-  if (depth > 4 || value === null || typeof value !== 'object') {
+const MAX_ARGUMENT_DEPTH = 64
+
+function hasForbiddenArgument(value: unknown): boolean {
+  if (value === null || typeof value !== 'object') {
     return false
   }
-  if (Array.isArray(value)) {
-    return value.some((entry) => hasForbiddenArgument(entry, depth + 1))
-  }
-  for (const [key, entry] of Object.entries(value)) {
-    if (FORBIDDEN_ARGUMENT_KEYS.has(key.toLowerCase().replace(/[^a-z0-9]/g, ''))) {
+  const stack: { value: unknown; depth: number }[] = [{ value, depth: 0 }]
+  while (stack.length > 0) {
+    const current = stack.pop()!
+    if (current.depth > MAX_ARGUMENT_DEPTH) {
       return true
     }
-    if (hasForbiddenArgument(entry, depth + 1)) {
-      return true
+    if (Array.isArray(current.value)) {
+      for (const entry of current.value) {
+        stack.push({ value: entry, depth: current.depth + 1 })
+      }
+      continue
+    }
+    if (!isRecord(current.value)) {
+      continue
+    }
+    for (const [key, entry] of Object.entries(current.value)) {
+      if (FORBIDDEN_ARGUMENT_KEYS.has(key.toLowerCase().replace(/[^a-z0-9]/g, ''))) {
+        return true
+      }
+      if (entry !== null && typeof entry === 'object') {
+        stack.push({ value: entry, depth: current.depth + 1 })
+      }
     }
   }
   return false
@@ -186,7 +143,9 @@ function authorizeMcpMessage(
     )
   }
   const operation =
-    toolOperations?.find((entry) => entry.name === toolName) ?? inferToolOperation(toolName)
+    toolOperations !== undefined
+      ? toolOperations.find((entry) => entry.name === toolName)
+      : inferToolOperation(toolName)
   if (!operation) {
     throw new RelayRefusal(403, 'Memory tool operation is not allowed.')
   }

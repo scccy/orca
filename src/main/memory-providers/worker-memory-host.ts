@@ -92,6 +92,7 @@ export class WorkerMemoryHost {
     const binding = this.bindings.findForSession(sessionId, options?.lineageRootId)
     if (binding?.active) {
       await this.endWorkerBinding(binding, options?.reason ?? 'released')
+      return
     }
     this.host.relay.revokeMemorySession?.(sessionId)
   }
@@ -160,15 +161,22 @@ export class WorkerMemoryHost {
 
   private async endWorkerBinding(binding: WorkerMemoryBinding, reason: string): Promise<void> {
     const bot = this.host.bots().find((entry) => entry.id === binding.botId)
-    if (bot) {
-      await this.host.coordinator.notifySessionLifecycle('end', {
-        sessionId: binding.sessionId,
-        workspaceId: binding.worktreeId ?? folderWorkspaceKey(bot.folderWorkspaceId),
-        launchDirectory: binding.launchDirectory,
-        sessionRole: 'worker-dispatch'
-      })
+    const lifecycleInput = {
+      sessionId: binding.sessionId,
+      workspaceId: binding.worktreeId ?? (bot ? folderWorkspaceKey(bot.folderWorkspaceId) : ''),
+      launchDirectory: binding.launchDirectory,
+      sessionRole: 'worker-dispatch' as const
     }
-    this.bindings.revokeSession(binding.sessionId, reason)
+    const snapshot = bot
+      ? this.host.scopeResolver.resolve(lifecycleInput, 'runtime').catch(() => null)
+      : Promise.resolve(null)
+    const revoked = this.bindings.revokeBinding(binding, reason)
+    if (!revoked) {
+      return
+    }
     this.host.relay.revokeMemorySession?.(binding.sessionId)
+    if (bot) {
+      await this.host.coordinator.notifySessionLifecycle('end', lifecycleInput, await snapshot)
+    }
   }
 }

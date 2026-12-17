@@ -7,7 +7,10 @@ import type { WorkerMemoryBinding } from './worker-memory-bindings'
 import type { MemoryProviderRelay } from './worker-memory-host'
 
 export type ResolveWorkerMemoryToolsInput = {
-  binding: Pick<WorkerMemoryBinding, 'sessionId' | 'dispatchId' | 'worktreeId' | 'launchDirectory'>
+  binding: Pick<
+    WorkerMemoryBinding,
+    'sessionId' | 'dispatchId' | 'worktreeId' | 'launchDirectory' | 'instanceId'
+  >
   provider: string
   workspaceId: string
   launchDirectory: string
@@ -34,6 +37,10 @@ export function resolveWorkerMemoryTools(
     },
     input.launchDirectory,
     SessionMcpTools.none,
-    { useEnvToken: true, sessionRole: 'worker-dispatch' }
+    {
+      useEnvToken: true,
+      sessionRole: 'worker-dispatch',
+      bindingInstanceId: input.binding.instanceId
+    }
   )
 }

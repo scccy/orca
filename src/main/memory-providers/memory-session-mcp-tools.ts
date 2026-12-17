@@ -14,6 +14,21 @@ import { hasAnyMemoryPermission, sameMcpUpstreamConfig } from './memory-upstream
 export const ORCA_MEMORY_MCP_TOKEN_ENV = 'ORCA_MEMORY_MCP_TOKEN'
 const ENV_REFERENCING_AGENTS = new Set(['claude', 'pi'])
 
+function sameScopeContext(live: MemoryScopeContext, granted: MemoryScopeContext): boolean {
+  return (
+    live.botId === granted.botId &&
+    live.sessionId === granted.sessionId &&
+    live.lineageRootId === granted.lineageRootId &&
+    live.sessionRole === granted.sessionRole &&
+    live.projectKey === granted.projectKey &&
+    live.repoRoot === granted.repoRoot &&
+    live.permissions.botPrivate === granted.permissions.botPrivate &&
+    live.permissions.botProject === granted.permissions.botProject &&
+    live.permissions.projectShared === granted.permissions.projectShared &&
+    live.permissions.sessionScratch === granted.permissions.sessionScratch
+  )
+}
+
 export async function resolveCoordinatorSessionMemoryTools(
   deps: {
     registry: MemoryProviderRegistry
@@ -32,6 +47,7 @@ export async function resolveCoordinatorSessionMemoryTools(
     keepFor?: ToolRelayKeep
     sessionRole?: MemorySessionRole
     useEnvToken?: boolean
+    bindingInstanceId?: string
   }
 ): Promise<SessionMcpTools> {
   const resolved = await deps.scopeResolver.resolve(
@@ -88,6 +104,9 @@ export async function resolveCoordinatorSessionMemoryTools(
       if (!live || live.bot.id !== resolved.bot.id) {
         return null
       }
+      if (live.bindingInstanceId !== options?.bindingInstanceId) {
+        return null
+      }
       const liveExt = live.bot.externalMemory
       if (!liveExt?.on || liveExt.providerId !== providerId) {
         return null
@@ -107,7 +126,10 @@ export async function resolveCoordinatorSessionMemoryTools(
       if (!liveConfig || !sameMcpUpstreamConfig(liveConfig, upstream)) {
         return null
       }
-      return hasAnyMemoryPermission(live.ctx.permissions) ? live.ctx : null
+      return hasAnyMemoryPermission(live.ctx.permissions) &&
+        sameScopeContext(live.ctx, resolved.ctx)
+        ? live.ctx
+        : null
     }
     const grant = await deps.relay.grantMemoryScope({
       owner: resolved.bot.id,
@@ -116,6 +138,7 @@ export async function resolveCoordinatorSessionMemoryTools(
       upstream,
       normalizeForAntigravity: record.provider === 'antigravity',
       validate: validateScope,
+      ...(options?.bindingInstanceId ? { bindingInstanceId: options.bindingInstanceId } : {}),
       ...(options?.keepFor ? { keepFor: options.keepFor } : {})
     })
     const usesEnvRef = options?.useEnvToken === true || ENV_REFERENCING_AGENTS.has(record.provider)

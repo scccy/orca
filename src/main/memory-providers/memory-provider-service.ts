@@ -219,7 +219,7 @@ export class MemoryProviderService {
   resolveWorkerMemoryTools(input: {
     binding: Pick<
       WorkerMemoryBinding,
-      'sessionId' | 'dispatchId' | 'worktreeId' | 'launchDirectory'
+      'sessionId' | 'dispatchId' | 'worktreeId' | 'launchDirectory' | 'instanceId'
     >
     provider: string
     workspaceId: string
