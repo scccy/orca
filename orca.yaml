@@ -1,4 +1,5 @@
 scripts:
   setup: |
     node config/scripts/development/setup/run-internal-dev-setup.mjs
-    pnpm install
+    node .husky/post-merge setup
+    node .husky/post-merge pnpm-install

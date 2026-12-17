@@ -1,0 +1,1068 @@
+#!/usr/bin/env sh
+':' //; command -v node >/dev/null 2>&1 || { echo "[codegraph] post-merge sync skipped: node not found; merge completed." >&2; exit 0; }; node "$0" "$@" || { echo "[codegraph] post-merge launcher failed; merge completed." >&2; }; exit 0
+'use strict'
+
+const { spawn, spawnSync } = require('node:child_process')
+const {
+  accessSync,
+  chmodSync,
+  closeSync,
+  constants: fsConstants,
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  writeFileSync
+} = require('node:fs')
+const { homedir } = require('node:os')
+const { delimiter, isAbsolute, join, resolve } = require('node:path')
+const { performance } = require('node:perf_hooks')
+const { setTimeout: delay } = require('node:timers/promises')
+const { pathToFileURL } = require('node:url')
+
+const ZANGAI_MARKER_COMMIT = 'ff65dbcede034763121aca0619cc4db3a9cf1ef5'
+const ZANGAI_MARKER_PATHS = [
+  'src/shared/app-lifecycle/identity/zangai-app-identity.ts',
+  'src/main/startup/profile-startup/zangai-user-data-path.ts',
+  'config/scripts/desktop-distribution/macos/zangai-product-name.cjs',
+  'config/scripts/build-mac-zangai-local.mjs',
+  'docs/zangai-macos-profile.md'
+]
+const CODEGRAPH_HOOK_PATH = '.husky/post-merge'
+const CODEGRAPH_SETUP_COMMAND = 'node .husky/post-merge setup'
+const SYNC_LOG_NAME = 'codegraph-sync.log'
+const LOCK_NAME = 'codegraph-setup.lock'
+const DEFAULT_SYNC_TIMEOUT_MS = 1_800_000
+const DEFAULT_POST_MERGE_GRACE_MS = 1_500
+const MANUAL_SYNC_HINT = 'node .husky/post-merge sync'
+const LOCAL_IGNORE = '# CodeGraph local index - machine-local, never committed.\n*\n'
+const CODEGRAPH_ENV = {
+  ...process.env,
+  CODEGRAPH_TELEMETRY: '0',
+  DO_NOT_TRACK: '1',
+  CODEGRAPH_NO_UPDATE_CHECK: '1'
+}
+
+class LockHeldError extends Error {}
+
+function log(message) {
+  console.log(`[codegraph] ${message}`)
+}
+
+function warn(message) {
+  console.warn(`[codegraph] ${message}`)
+}
+
+function canonical(filePath) {
+  try {
+    return realpathSync.native(filePath)
+  } catch {
+    return resolve(filePath)
+  }
+}
+
+function runGit(cwd, args, { allowFailure = false } = {}) {
+  const result = spawnSync('git', ['-C', cwd, ...args], {
+    encoding: 'utf8',
+    env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
+    maxBuffer: 16 * 1024 * 1024
+  })
+  if (result.error) {
+    if (allowFailure) {
+      return result
+    }
+    throw result.error
+  }
+  if (result.status !== 0 && !allowFailure) {
+    throw new Error(
+      `git ${args.join(' ')} failed: ${(result.stderr || result.stdout || '').trim() || `exit ${result.status}`}`
+    )
+  }
+  return result
+}
+
+function resolveTargetRoot(cliRoot) {
+  const requested = cliRoot || process.env.ORCA_WORKTREE_PATH?.trim() || process.cwd()
+  const topLevel = runGit(requested, ['rev-parse', '--show-toplevel']).stdout.trim()
+  if (!topLevel) {
+    throw new Error(`cannot determine Git worktree root for ${requested}`)
+  }
+  const root = canonical(topLevel)
+  if (!statSync(root).isDirectory()) {
+    throw new Error(`target root is not a directory: ${root}`)
+  }
+  return root
+}
+
+function presentInHeadOrIndex(root, filePath) {
+  const inHead = runGit(root, ['cat-file', '-e', `HEAD:${filePath}`], { allowFailure: true })
+  if (inHead.status === 0) {
+    return true
+  }
+  const inIndex = runGit(root, ['ls-files', '--error-unmatch', '--', filePath], {
+    allowFailure: true
+  })
+  return inIndex.status === 0
+}
+
+function hasCodegraphSetupHook(root) {
+  if (!presentInHeadOrIndex(root, CODEGRAPH_HOOK_PATH)) {
+    return false
+  }
+  for (const ref of ['HEAD:orca.yaml', ':orca.yaml']) {
+    const shown = runGit(root, ['show', ref], { allowFailure: true })
+    if (shown.status === 0 && shown.stdout.includes(CODEGRAPH_SETUP_COMMAND)) {
+      return true
+    }
+  }
+  try {
+    return readFileSync(join(root, 'orca.yaml'), 'utf8').includes(CODEGRAPH_SETUP_COMMAND)
+  } catch {
+    return false
+  }
+}
+
+function hasZangaiMarkerPaths(root) {
+  return ZANGAI_MARKER_PATHS.some((markerPath) => presentInHeadOrIndex(root, markerPath))
+}
+
+function isZangaiLine(root) {
+  const result = runGit(root, ['merge-base', '--is-ancestor', ZANGAI_MARKER_COMMIT, 'HEAD'], {
+    allowFailure: true
+  })
+  if (result.status === 0) {
+    return true
+  }
+  return hasCodegraphSetupHook(root) || hasZangaiMarkerPaths(root)
+}
+
+function findMainCheckout(root) {
+  const output = runGit(root, ['worktree', 'list', '--porcelain', '-z']).stdout
+  const first = output.split('\0').find((field) => field.startsWith('worktree '))
+  if (!first) {
+    throw new Error('git worktree list returned no worktrees')
+  }
+  const mainRoot = canonical(first.slice('worktree '.length))
+  if (!existsSync(mainRoot) || !statSync(mainRoot).isDirectory()) {
+    throw new Error(`main checkout is missing: ${mainRoot}`)
+  }
+  const rootCommon = canonical(
+    resolve(root, runGit(root, ['rev-parse', '--git-common-dir']).stdout.trim())
+  )
+  const mainCommon = canonical(
+    resolve(mainRoot, runGit(mainRoot, ['rev-parse', '--git-common-dir']).stdout.trim())
+  )
+  if (rootCommon !== mainCommon) {
+    throw new Error(`main checkout ${mainRoot} is not in the same repository`)
+  }
+  return mainRoot
+}
+
+function findCodegraphBinary() {
+  const candidates = []
+  const explicit = process.env.CODEGRAPH_BIN?.trim()
+  if (explicit) {
+    candidates.push(explicit)
+  }
+  const names =
+    process.platform === 'win32' ? ['codegraph.cmd', 'codegraph.exe', 'codegraph'] : ['codegraph']
+  for (const dir of (process.env.PATH || '').split(delimiter)) {
+    if (!dir) {
+      continue
+    }
+    for (const name of names) {
+      candidates.push(join(dir, name))
+    }
+  }
+  for (const name of names) {
+    candidates.push(join(homedir(), '.local', 'bin', name))
+  }
+  for (const candidate of candidates) {
+    try {
+      const stat = statSync(candidate)
+      if (!stat.isFile()) {
+        continue
+      }
+      accessSync(candidate, fsConstants.X_OK)
+      return candidate
+    } catch {
+      // Try the next candidate.
+    }
+  }
+  return null
+}
+
+function checkCodegraphVersion(binary) {
+  const result = spawnSync(binary, ['--version'], {
+    encoding: 'utf8',
+    env: CODEGRAPH_ENV,
+    timeout: 15_000
+  })
+  const version = (result.stdout || '').trim().split(/\r?\n/)[0]
+  if (result.error || result.status !== 0 || !version) {
+    const detail = (result.stderr || result.stdout || result.error?.message || '').trim()
+    throw new Error(`CodeGraph CLI check failed (${binary}): ${detail || `exit ${result.status}`}`)
+  }
+  return version
+}
+
+function supportsSyncQuiet(binary) {
+  const result = spawnSync(binary, ['sync', '--help'], {
+    encoding: 'utf8',
+    env: CODEGRAPH_ENV,
+    timeout: 15_000
+  })
+  return result.status === 0 && /(?:^|\s)(?:-q|--quiet)(?:\s|,)/m.test(result.stdout || '')
+}
+
+function inspectSource(mainRoot) {
+  const sourceDir = join(mainRoot, '.codegraph')
+  let dirStat
+  try {
+    dirStat = lstatSync(sourceDir)
+  } catch (error) {
+    if (error.code === 'ENOENT') {
+      return { kind: 'missing', sourceDir }
+    }
+    throw error
+  }
+  if (dirStat.isSymbolicLink()) {
+    return { kind: 'unsafe', sourceDir, reason: `${sourceDir} is a symlink` }
+  }
+  if (!dirStat.isDirectory()) {
+    return { kind: 'unsafe', sourceDir, reason: `${sourceDir} is not a directory` }
+  }
+
+  const databasePath = join(sourceDir, 'codegraph.db')
+  let databaseStat
+  try {
+    databaseStat = lstatSync(databasePath)
+  } catch (error) {
+    if (error.code === 'ENOENT') {
+      return { kind: 'missing', sourceDir, reason: `${databasePath} is missing` }
+    }
+    throw error
+  }
+  if (databaseStat.isSymbolicLink() || !databaseStat.isFile()) {
+    return { kind: 'unsafe', sourceDir, reason: `${databasePath} is not a regular file` }
+  }
+  if (databaseStat.size <= 0) {
+    return { kind: 'unsafe', sourceDir, reason: `${databasePath} is empty` }
+  }
+
+  const ignorePath = join(sourceDir, '.gitignore')
+  try {
+    const ignoreStat = lstatSync(ignorePath)
+    if (ignoreStat.isSymbolicLink() || !ignoreStat.isFile()) {
+      return { kind: 'unsafe', sourceDir, reason: `${ignorePath} is not a regular file` }
+    }
+  } catch (error) {
+    if (error.code !== 'ENOENT') {
+      throw error
+    }
+  }
+  return { kind: 'ok', sourceDir, databasePath, ignorePath, size: databaseStat.size }
+}
+
+function inspectTarget(root, mainRoot) {
+  if (canonical(root) === canonical(mainRoot)) {
+    return { kind: 'skip', reason: 'target is the main checkout; no snapshot copy needed' }
+  }
+  const targetDir = join(root, '.codegraph')
+  try {
+    const stat = lstatSync(targetDir)
+    if (stat.isSymbolicLink()) {
+      return { kind: 'skip', reason: `${targetDir} is a symlink; leaving it untouched` }
+    }
+    return { kind: 'skip', reason: `${targetDir} already exists; leaving it untouched` }
+  } catch (error) {
+    if (error.code === 'ENOENT') {
+      return { kind: 'ok', targetDir }
+    }
+    throw error
+  }
+}
+
+function lstatExists(filePath) {
+  try {
+    lstatSync(filePath)
+    return true
+  } catch (error) {
+    if (error.code === 'ENOENT') {
+      return false
+    }
+    throw error
+  }
+}
+
+function readPidFile(filePath) {
+  try {
+    const parsed = JSON.parse(readFileSync(filePath, 'utf8'))
+    return Number.isInteger(parsed?.pid) ? parsed.pid : null
+  } catch {
+    return null
+  }
+}
+
+function isProcessAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return false
+  }
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return error.code === 'EPERM'
+  }
+}
+
+async function acquireLock(root, { waitMs = 0 } = {}) {
+  const gitDir = canonical(runGit(root, ['rev-parse', '--absolute-git-dir']).stdout.trim())
+  const lockDir = join(gitDir, 'orca')
+  mkdirSync(lockDir, { recursive: true })
+  const lockPath = join(lockDir, LOCK_NAME)
+  const deadline = Date.now() + Math.max(0, waitMs)
+  let staleCleanups = 0
+  let waitingForPid = null
+
+  while (true) {
+    try {
+      const fd = openSync(lockPath, 'wx', 0o600)
+      try {
+        writeFileSync(
+          fd,
+          `${JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString(), root })}\n`
+        )
+      } finally {
+        closeSync(fd)
+      }
+      return {
+        release() {
+          try {
+            unlinkSync(lockPath)
+          } catch {
+            // Lock already removed.
+          }
+        }
+      }
+    } catch (error) {
+      if (error.code !== 'EEXIST') {
+        throw error
+      }
+      const holderPid = readPidFile(lockPath)
+      if (holderPid && isProcessAlive(holderPid)) {
+        if (waitMs <= 0 || Date.now() >= deadline) {
+          throw new LockHeldError(`another codegraph process is running (pid ${holderPid})`)
+        }
+        if (waitingForPid !== holderPid) {
+          log(`waiting for another CodeGraph process (pid ${holderPid})`)
+          waitingForPid = holderPid
+        }
+        await delay(Math.min(500, Math.max(50, deadline - Date.now())))
+        continue
+      }
+      if (waitMs <= 0 && staleCleanups >= 2) {
+        throw new LockHeldError('could not acquire codegraph setup lock')
+      }
+      if (waitMs > 0 && Date.now() >= deadline) {
+        throw new LockHeldError('could not acquire codegraph setup lock')
+      }
+      staleCleanups++
+      try {
+        unlinkSync(lockPath)
+      } catch {
+        // Another process may have removed the stale lock.
+      }
+      if (waitMs > 0) {
+        await delay(50)
+      }
+    }
+  }
+}
+
+function activeSourceReasons(sourceDir) {
+  const reasons = []
+  for (const name of ['writer.pid', 'daemon.pid']) {
+    const pid = readPidFile(join(sourceDir, name))
+    if (pid && isProcessAlive(pid)) {
+      reasons.push(`${name} pid ${pid}`)
+    }
+  }
+  for (const name of ['codegraph.db-wal', 'codegraph.db-shm']) {
+    try {
+      if (statSync(join(sourceDir, name)).size > 0) {
+        reasons.push(name)
+      }
+    } catch {
+      // Transient file is absent.
+    }
+  }
+  try {
+    lstatSync(join(sourceDir, 'codegraph.lock'))
+    reasons.push('codegraph.lock')
+  } catch {
+    // No CodeGraph lock file.
+  }
+  return reasons
+}
+
+function sourceFingerprint(sourceDir) {
+  return ['codegraph.db', 'codegraph.db-wal', 'codegraph.db-shm']
+    .map((name) => {
+      try {
+        const stat = statSync(join(sourceDir, name))
+        return `${name}:${stat.ino}:${stat.size}:${stat.mtimeMs}`
+      } catch {
+        return `${name}:missing`
+      }
+    })
+    .join('|')
+}
+
+function loadSqlite() {
+  try {
+    return require('node:sqlite')
+  } catch {
+    return null
+  }
+}
+
+async function snapshotWithBackup(sourceDatabasePath, destinationPath) {
+  const sqlite = loadSqlite()
+  if (!sqlite) {
+    throw new Error('node:sqlite is unavailable; cannot safely snapshot an active index')
+  }
+  const source = new sqlite.DatabaseSync(sourceDatabasePath, { readOnly: true, timeout: 5_000 })
+  try {
+    return await sqlite.backup(source, destinationPath)
+  } finally {
+    source.close()
+  }
+}
+
+function cloneOrCopy(sourceDatabasePath, destinationPath) {
+  try {
+    copyFileSync(sourceDatabasePath, destinationPath, fsConstants.COPYFILE_FICLONE)
+  } catch (error) {
+    if (!['EINVAL', 'ENOSYS', 'EXDEV', 'ENOTSUP', 'EOPNOTSUPP'].includes(error.code)) {
+      throw error
+    }
+    copyFileSync(sourceDatabasePath, destinationPath)
+  }
+}
+
+function localIgnoreContent(sourceIgnorePath) {
+  try {
+    const stat = lstatSync(sourceIgnorePath)
+    if (!stat.isSymbolicLink() && stat.isFile()) {
+      const content = readFileSync(sourceIgnorePath, 'utf8')
+      const lines = content.split(/\r?\n/).map((line) => line.trim())
+      if (lines.includes('*') && !lines.includes('!.gitignore')) {
+        return content.endsWith('\n') ? content : `${content}\n`
+      }
+    }
+  } catch {
+    // Fall back to the local-only ignore file.
+  }
+  return LOCAL_IGNORE
+}
+
+function verifySnapshot(databasePath) {
+  const sqlite = loadSqlite()
+  if (!sqlite) {
+    throw new Error('node:sqlite is unavailable; cannot verify staged index')
+  }
+  const database = new sqlite.DatabaseSync(databasePath, { readOnly: true, timeout: 5_000 })
+  try {
+    const check = database.prepare('PRAGMA quick_check').all()
+    const value = check?.[0] ? Object.values(check[0])[0] : undefined
+    if (value !== 'ok') {
+      throw new Error(`SQLite quick_check failed: ${String(value)}`)
+    }
+    const fileCount = database.prepare('SELECT count(*) AS count FROM files').get()?.count
+    if (typeof fileCount !== 'number') {
+      throw new Error('SQLite schema check failed: files table missing')
+    }
+    return { fileCount }
+  } finally {
+    database.close()
+  }
+}
+
+function removeSqliteSideFiles(databasePath) {
+  for (const suffix of ['-wal', '-shm', '-journal']) {
+    rmSync(`${databasePath}${suffix}`, { force: true })
+  }
+}
+
+async function copyIndex(root, { version }) {
+  const startedAt = performance.now()
+  const mainRoot = findMainCheckout(root)
+  const target = inspectTarget(root, mainRoot)
+  if (target.kind === 'skip') {
+    log(`skipped: ${target.reason}`)
+    return
+  }
+
+  const source = inspectSource(mainRoot)
+  if (source.kind === 'missing') {
+    log(
+      `skipped: no main-checkout CodeGraph index at ${source.sourceDir}` +
+        `${source.reason ? ` (${source.reason})` : ''}; build it in ${mainRoot} first`
+    )
+    return
+  }
+  if (source.kind === 'unsafe') {
+    warn(`skipped: unsafe source index: ${source.reason}`)
+    return
+  }
+
+  const lock = await acquireLock(root)
+  let stagingDir
+  let published = false
+  try {
+    const recheckTarget = inspectTarget(root, mainRoot)
+    if (recheckTarget.kind === 'skip') {
+      log(`skipped: ${recheckTarget.reason}`)
+      return
+    }
+
+    stagingDir = mkdtempSync(join(root, '.codegraph-staging-'))
+    const stagedDatabase = join(stagingDir, 'codegraph.db')
+    const stagedIgnore = join(stagingDir, '.gitignore')
+    const activeReasons = activeSourceReasons(source.sourceDir)
+    const sizeText = `${(source.size / (1024 * 1024 * 1024)).toFixed(2)} GiB`
+    let method
+
+    if (activeReasons.length > 0) {
+      log(
+        `copying main-checkout index (${sizeText}) via SQLite online backup ` +
+          `(source active: ${activeReasons.join(', ')})`
+      )
+      await snapshotWithBackup(source.databasePath, stagedDatabase)
+      method = 'sqlite-online-backup'
+    } else {
+      log(`copying main-checkout index (${sizeText}) via clone/copy (source quiescent)`)
+      const before = sourceFingerprint(source.sourceDir)
+      cloneOrCopy(source.databasePath, stagedDatabase)
+      const afterReasons = activeSourceReasons(source.sourceDir)
+      const after = sourceFingerprint(source.sourceDir)
+      if (afterReasons.length > 0 || after !== before) {
+        log('source became active during clone/copy; switching to SQLite online backup')
+        rmSync(stagedDatabase, { force: true })
+        await snapshotWithBackup(source.databasePath, stagedDatabase)
+        method = 'sqlite-online-backup'
+      } else {
+        method = 'clone-or-copy'
+      }
+    }
+
+    writeFileSync(stagedIgnore, localIgnoreContent(source.ignorePath), { mode: 0o644 })
+    const { fileCount } = verifySnapshot(stagedDatabase)
+    removeSqliteSideFiles(stagedDatabase)
+
+    const stagedNames = new Set(['codegraph.db', '.gitignore'])
+    for (const name of readdirSync(stagingDir)) {
+      if (!stagedNames.has(name)) {
+        throw new Error(`staging directory contains unexpected file: ${name}`)
+      }
+    }
+
+    if (lstatExists(target.targetDir)) {
+      log(`skipped: ${target.targetDir} appeared during copy; leaving it untouched`)
+      return
+    }
+    chmodSync(stagingDir, 0o755)
+    renameSync(stagingDir, target.targetDir)
+    published = true
+
+    const ignoreCheck = runGit(root, ['check-ignore', '-q', '.codegraph/codegraph.db'], {
+      allowFailure: true
+    })
+    if (ignoreCheck.status !== 0) {
+      warn(
+        `warning: ${target.targetDir}/codegraph.db is not ignored by Git; check .codegraph/.gitignore`
+      )
+    }
+    const elapsed = ((performance.now() - startedAt) / 1000).toFixed(2)
+    const stagedSize = statSync(join(target.targetDir, 'codegraph.db')).size
+    log(
+      `index ready at ${target.targetDir} (${(stagedSize / (1024 * 1024 * 1024)).toFixed(2)} GiB, ` +
+        `${fileCount} files, via ${method}, CodeGraph ${version}, ${elapsed}s)`
+    )
+    log('setup copied the snapshot only; it did not run init or sync')
+  } finally {
+    try {
+      if (stagingDir && !published) {
+        rmSync(stagingDir, { recursive: true, force: true })
+      }
+    } finally {
+      lock.release()
+    }
+  }
+}
+
+async function runSetup(cliRoot) {
+  try {
+    const root = resolveTargetRoot(cliRoot)
+    if (!isZangaiLine(root)) {
+      log('skipped: Zangai worktree not detected (no lineage, markers, or setup hook)')
+      return 0
+    }
+    const binary = findCodegraphBinary()
+    if (!binary) {
+      warn(
+        'skipped: CodeGraph CLI not found on PATH or ~/.local/bin/codegraph ' +
+          '(set CODEGRAPH_BIN if installed elsewhere; no global install attempted)'
+      )
+      return 0
+    }
+    const version = checkCodegraphVersion(binary)
+    await copyIndex(root, { version })
+  } catch (error) {
+    warn(`skipped: ${error.message}`)
+  }
+  return 0
+}
+
+function resolveSyncTimeoutMs(env = process.env) {
+  const raw = env.CODEGRAPH_SYNC_TIMEOUT_MS?.trim()
+  if (!raw) {
+    return DEFAULT_SYNC_TIMEOUT_MS
+  }
+  const value = Number(raw)
+  if (!Number.isFinite(value) || value <= 0) {
+    throw new Error('CODEGRAPH_SYNC_TIMEOUT_MS must be a positive number of milliseconds')
+  }
+  return Math.floor(value)
+}
+
+function resolveGraceMs(raw) {
+  if (!raw?.trim()) {
+    return DEFAULT_POST_MERGE_GRACE_MS
+  }
+  const value = Number(raw)
+  return Number.isFinite(value) && value >= 0 ? Math.floor(value) : DEFAULT_POST_MERGE_GRACE_MS
+}
+
+async function runSync(cliRoot) {
+  const startedAt = performance.now()
+  let lock
+  try {
+    const timeoutMs = resolveSyncTimeoutMs()
+    const deadline = Date.now() + timeoutMs
+    const root = resolveTargetRoot(cliRoot)
+    if (!isZangaiLine(root)) {
+      log('skipped: Zangai worktree not detected (no lineage, markers, or setup hook)')
+      return 0
+    }
+    const databasePath = join(root, '.codegraph', 'codegraph.db')
+    if (!existsSync(databasePath)) {
+      warn(
+        `no local index at ${databasePath}; setup only copies from the main checkout. ` +
+          'Create a fresh Zangai worktree after the main checkout has an index.'
+      )
+      return 1
+    }
+    const binary = findCodegraphBinary()
+    if (!binary) {
+      warn(
+        'skipped: CodeGraph CLI not found on PATH or ~/.local/bin/codegraph (set CODEGRAPH_BIN)'
+      )
+      return 1
+    }
+    const version = checkCodegraphVersion(binary)
+    lock = await acquireLock(root, { waitMs: Math.max(0, deadline - Date.now()) })
+    const remainingMs = deadline - Date.now()
+    if (remainingMs <= 0) {
+      throw new Error(`sync timed out after ${(timeoutMs / 1000).toFixed(2)}s`)
+    }
+    const quiet = supportsSyncQuiet(binary)
+    const args = ['sync', ...(quiet ? ['-q'] : []), root]
+    const result = spawnSync(binary, args, {
+      cwd: root,
+      encoding: 'utf8',
+      env: CODEGRAPH_ENV,
+      timeout: remainingMs,
+      maxBuffer: 16 * 1024 * 1024
+    })
+    if (result.error) {
+      if (result.error.code === 'ETIMEDOUT') {
+        warn(
+          `codegraph sync timed out after ${(timeoutMs / 1000).toFixed(2)}s at ${root}; ` +
+            `run manually: ${MANUAL_SYNC_HINT}`
+        )
+        return 1
+      }
+      throw result.error
+    }
+    if (result.status !== 0) {
+      const detail = (result.stderr || result.stdout || '').trim()
+      warn(`codegraph sync failed (exit ${result.status})${detail ? `: ${detail}` : ''}`)
+      return result.status || 1
+    }
+    const elapsed = ((performance.now() - startedAt) / 1000).toFixed(2)
+    log(`synced ${root} after merge (CodeGraph ${version}, ${elapsed}s)`)
+    return 0
+  } catch (error) {
+    warn(error instanceof LockHeldError ? `skipped: ${error.message}` : error.message)
+    return 1
+  } finally {
+    lock?.release()
+  }
+}
+
+async function runPostMerge(cliRoot) {
+  let root
+  try {
+    root = resolveTargetRoot(cliRoot)
+  } catch (error) {
+    warn(`post-merge sync skipped: ${error.message}`)
+    return 0
+  }
+
+  const localDir = join(root, '.codegraph')
+  let localDirStat
+  try {
+    localDirStat = lstatSync(localDir)
+  } catch {
+    return 0
+  }
+  if (localDirStat.isSymbolicLink() || !localDirStat.isDirectory()) {
+    warn(`post-merge sync skipped: ${localDir} is not a local directory`)
+    return 0
+  }
+  const databasePath = join(localDir, 'codegraph.db')
+  let databaseStat
+  try {
+    databaseStat = lstatSync(databasePath)
+  } catch {
+    return 0
+  }
+  if (databaseStat.isSymbolicLink() || !databaseStat.isFile()) {
+    warn(`post-merge sync skipped: ${databasePath} is not a regular file`)
+    return 0
+  }
+  try {
+    if (!isZangaiLine(root)) {
+      return 0
+    }
+  } catch (error) {
+    warn(`post-merge sync skipped: ${error.message}`)
+    return 0
+  }
+
+  const effectiveGraceMs = resolveGraceMs(process.env.CODEGRAPH_POST_MERGE_GRACE_MS)
+  let logPath
+  let logOffset
+  let logFd
+  try {
+    const gitDir = canonical(runGit(root, ['rev-parse', '--absolute-git-dir']).stdout.trim())
+    const orcaDir = join(gitDir, 'orca')
+    mkdirSync(orcaDir, { recursive: true })
+    logPath = join(orcaDir, SYNC_LOG_NAME)
+    logFd = openSync(logPath, 'a', 0o600)
+    logOffset = statSync(logPath).size
+    writeFileSync(
+      logFd,
+      `\n[codegraph] post-merge sync started at ${new Date().toISOString()} (${root})\n`
+    )
+  } catch (error) {
+    if (logFd !== undefined) {
+      closeSync(logFd)
+    }
+    warn(`post-merge sync failed: cannot open sync log: ${error.message}; merge completed`)
+    return 0
+  }
+
+  let child
+  try {
+    child = spawn(process.execPath, [__filename, 'sync', root], {
+      cwd: root,
+      detached: true,
+      stdio: ['ignore', logFd, logFd],
+      env: process.env
+    })
+  } catch (error) {
+    closeSync(logFd)
+    warn(`post-merge sync failed: ${error.message}; merge completed`)
+    return 0
+  }
+  closeSync(logFd)
+
+  const exit = await new Promise((resolveExit) => {
+    let timer
+    let settled = false
+    const finish = (value) => {
+      if (settled) {
+        return
+      }
+      settled = true
+      if (timer) {
+        clearTimeout(timer)
+      }
+      resolveExit(value)
+    }
+    timer = setTimeout(() => finish({ timedOut: true }), effectiveGraceMs)
+    child.once('exit', (code, signal) => finish({ timedOut: false, code, signal }))
+    child.once('error', (error) => finish({ timedOut: false, error }))
+    child.unref()
+  })
+
+  const readOutput = () => {
+    try {
+      return readFileSync(logPath).subarray(logOffset).toString().trim()
+    } catch {
+      return ''
+    }
+  }
+  if (exit.timedOut) {
+    log(`post-merge sync running in background (pid ${child.pid}); log: ${logPath}`)
+    return 0
+  }
+  if (exit.error || exit.code !== 0) {
+    const detail = readOutput().split(/\r?\n/).slice(-10).join('\n')
+    warn(
+      `post-merge sync failed${exit.error ? `: ${exit.error.message}` : ` (exit ${exit.signal ?? exit.code})`}; ` +
+        `merge completed. Run manually: ${MANUAL_SYNC_HINT}`
+    )
+    if (detail) {
+      console.warn(detail)
+    }
+    return 0
+  }
+  const lastLine = readOutput().split(/\r?\n/).findLast(Boolean)
+  log(
+    `post-merge sync completed${lastLine ? `: ${lastLine.replace(/^\[codegraph\]\s*/, '')}` : ''}`
+  )
+  return 0
+}
+
+function isExecutableFile(filePath) {
+  try {
+    if (!statSync(filePath).isFile()) {
+      return false
+    }
+    accessSync(filePath, fsConstants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function isRegularFile(filePath) {
+  try {
+    return statSync(filePath).isFile()
+  } catch {
+    return false
+  }
+}
+
+function findExecutableOnPath(names, { env, platform, fileExists }) {
+  const pathValue = env.PATH ?? env.Path ?? env.path ?? ''
+  const separators = platform === 'win32' ? ';' : ':'
+  for (const dir of pathValue.split(separators)) {
+    if (!dir) {
+      continue
+    }
+    for (const name of names) {
+      const candidate = join(dir, name)
+      if (fileExists(candidate)) {
+        return candidate
+      }
+    }
+  }
+  return null
+}
+
+function parsePnpmPackageManagerVersion(packageManager) {
+  const match =
+    typeof packageManager === 'string'
+      ? /^pnpm@([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)(?:\+|$)/.exec(packageManager.trim())
+      : null
+  if (!match) {
+    throw new Error(
+      'package.json packageManager must pin pnpm@<version> for the portable setup fallback'
+    )
+  }
+  return match[1]
+}
+
+async function resolvePnpmInstallPlan(root) {
+  const directResolverPath = join(root, 'config/scripts/tool-invocation/pnpm-cli-invocation.mjs')
+  let resolvePnpmCliInvocation
+  try {
+    const mod = await import(pathToFileURL(directResolverPath).href)
+    resolvePnpmCliInvocation = mod.resolvePnpmCliInvocation
+  } catch {
+    resolvePnpmCliInvocation = ({ platform }) => ({
+      command: platform === 'win32' ? 'pnpm.cmd' : 'pnpm',
+      prefixArgs: [],
+      shell: platform === 'win32'
+    })
+  }
+  const env = process.env
+  const platform = process.platform
+  const direct = resolvePnpmCliInvocation({
+    npmExecPath: env.npm_execpath,
+    nodeExecPath: process.execPath,
+    platform,
+    pnpmHome: env.PNPM_HOME,
+    fileExists: isExecutableFile
+  })
+  let command = direct.command
+  let directUsable = false
+  const prefixArgsUsable = direct.prefixArgs.every(
+    (arg) => !isAbsolute(arg) || isRegularFile(arg)
+  )
+  if (isAbsolute(command)) {
+    directUsable = isExecutableFile(command) && prefixArgsUsable
+  } else {
+    const names = platform === 'win32' ? [command, `${command}.cmd`, `${command}.exe`] : [command]
+    const found = findExecutableOnPath(names, { env, platform, fileExists: isExecutableFile })
+    if (found) {
+      command = found
+      directUsable = prefixArgsUsable
+    }
+  }
+  if (directUsable) {
+    return { method: 'pnpm', command, prefixArgs: [...direct.prefixArgs], shell: direct.shell }
+  }
+
+  let version
+  try {
+    version = parsePnpmPackageManagerVersion(
+      JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))?.packageManager
+    )
+  } catch (error) {
+    throw new Error(
+      `pnpm was not found on PATH and package.json could not provide a pnpm pin: ${error.message}`
+    )
+  }
+  const npmNames = platform === 'win32' ? ['npm.cmd', 'npm.exe', 'npm'] : ['npm']
+  const npm = findExecutableOnPath(npmNames, { env, platform, fileExists: isExecutableFile })
+  if (!npm) {
+    throw new Error(
+      `pnpm was not found on PATH and npm is unavailable to run pnpm@${version} via npm exec`
+    )
+  }
+  return {
+    method: 'npm-exec',
+    command: npm,
+    prefixArgs: ['exec', '--yes', `--package=pnpm@${version}`, '--', 'pnpm'],
+    shell: platform === 'win32',
+    packageSpec: `pnpm@${version}`
+  }
+}
+
+async function runPnpmInstall(cliRoot, extraArgs = []) {
+  let root
+  try {
+    root = resolveTargetRoot(cliRoot)
+  } catch (error) {
+    console.error(`[setup] ${error.message}`)
+    return 1
+  }
+  let plan
+  try {
+    plan = await resolvePnpmInstallPlan(root)
+  } catch (error) {
+    console.error(`[setup] ${error.message}`)
+    return 1
+  }
+  if (plan.method === 'npm-exec') {
+    console.log(
+      `[setup] pnpm not found on PATH; using npm exec with ${plan.packageSpec} (no global install)`
+    )
+  }
+  const result = spawnSync(plan.command, [...plan.prefixArgs, 'install', ...extraArgs], {
+    cwd: root,
+    stdio: 'inherit',
+    shell: plan.shell,
+    env: process.env
+  })
+  if (result.error) {
+    console.error(`[setup] failed to run ${plan.command}: ${result.error.message}`)
+    return result.error.code === 'ENOENT' ? 127 : 1
+  }
+  if (result.signal) {
+    console.error(`[setup] pnpm install terminated by signal ${result.signal}`)
+    return 1
+  }
+  return result.status ?? 1
+}
+
+function parseArgs(argv) {
+  const [command = 'post-merge', ...rest] = argv
+  if (command === '--help' || command === '-h' || command === 'help') {
+    return { command: null, rest, help: true }
+  }
+  const normalized =
+    command === 'sync' || command === 'update'
+      ? 'sync'
+      : command === 'setup'
+        ? 'setup'
+        : command === 'post-merge' || command === 'merge'
+          ? 'post-merge'
+          : command === 'pnpm-install'
+            ? 'pnpm-install'
+            : /^[01]$/.test(command)
+              ? 'post-merge'
+              : null
+  if (!normalized) {
+    throw new Error(
+      `unknown command: ${command} (use setup, sync, post-merge, or pnpm-install)`
+    )
+  }
+  const rootArg = rest.find((arg) => !arg.startsWith('-'))
+  const extra = rest.filter((arg) => arg !== rootArg && !arg.startsWith('-'))
+  return { command: normalized, root: rootArg ? resolve(rootArg) : undefined, extra }
+}
+
+async function main() {
+  let parsed
+  try {
+    parsed = parseArgs(process.argv.slice(2))
+  } catch (error) {
+    warn(error.message)
+    return 1
+  }
+  if (parsed.help) {
+    log('usage: .husky/post-merge [setup|sync|post-merge|pnpm-install] [worktree-root]')
+    log('  setup: copy the main-checkout CodeGraph index into a Zangai worktree if missing')
+    log('  sync:  update an existing local index after merges (manual step)')
+    log('  post-merge: run sync in the background after a Git merge (Git hook default)')
+    log('  pnpm-install: run pnpm install with the portable npm-exec fallback')
+    return 0
+  }
+  if (parsed.command === 'setup') {
+    return runSetup(parsed.root)
+  }
+  if (parsed.command === 'sync') {
+    return runSync(parsed.root)
+  }
+  if (parsed.command === 'pnpm-install') {
+    return runPnpmInstall(parsed.root, parsed.extra)
+  }
+  return runPostMerge(parsed.root)
+}
+
+if (require.main === module) {
+  main()
+    .then((code) => {
+      process.exitCode = code
+    })
+    .catch((error) => {
+      warn(error.message)
+      process.exitCode = process.argv[2] === 'sync' ? 1 : 0
+    })
+}
