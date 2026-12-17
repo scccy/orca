@@ -3408,6 +3408,7 @@
       "selectBotLabel": "Select bot",
       "noBotsOnHost": "Create a bot on this host to configure per-bot memory settings.",
       "editingBotNotice": "Editing memory configuration for {{name}}.",
+      "legacyTerminalLimitation": "Worker memory tools are injected only when Orca launches a fresh worker terminal. When the same Bot takes over the same still-running Orca terminal and its pre-provisioned memory channel is still valid, the existing process can continue with the current dispatch permissions intersected with the original channel ceiling, while the old dispatch authorization and scratch context are released. Cross-Bot takeovers, terminals without a valid channel, and closed, revoked, expired or credential-changed terminals need a fresh worker terminal; revoked credentials are never re-authorized.",
       "adminConfigSaved": "Admin configuration saved.",
       "delegationSaved": "Delegation settings updated.",
       "pluginsSectionTitle": "Installed memory plugins",

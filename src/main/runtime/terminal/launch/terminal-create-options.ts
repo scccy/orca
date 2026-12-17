@@ -104,6 +104,12 @@ export type TerminalCreateOptions = {
   /** Refuse, rather than attach, when `tabId`/`leafId` name a pane whose PTY is already live. */
   requireFreshPane?: boolean
   sessionId?: string
+  /** Main-internal: trusted Orca dispatch identity for a worker terminal's memory binding. */
+  workerMemoryBinding?: {
+    dispatchId: string
+    sessionId: string
+    botId: string | null
+  }
   isNewSession?: boolean
   historySeed?: PtyHistorySeed
   preAllocatedHandle?: string

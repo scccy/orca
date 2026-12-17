@@ -74,6 +74,16 @@ export function MemoryBotConfigSection({ target }: MemoryBotConfigSectionProps):
         )}
       </SettingsGroup>
 
+      <p
+        role="status"
+        className="rounded-md border border-border px-3 py-2 text-xs text-muted-foreground"
+      >
+        {t(
+          'settings.memory.legacyTerminalLimitation',
+          'Worker memory tools are injected only when Orca launches a fresh worker terminal. When the same Bot takes over the same still-running Orca terminal and its pre-provisioned memory channel is still valid, the existing process can continue with the current dispatch permissions intersected with the original channel ceiling, while the old dispatch authorization and scratch context are released. Cross-Bot takeovers, terminals without a valid channel, and closed, revoked, expired or credential-changed terminals need a fresh worker terminal; revoked credentials are never re-authorized.'
+        )}
+      </p>
+
       {selectedBot ? (
         <BotMemoryConfigEditor
           key={selectedBot.id}

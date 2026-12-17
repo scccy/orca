@@ -3,6 +3,7 @@ import type { TuiAgent } from '../../../shared/agent-launch/catalog/tui-agent'
 import type { AgentStartupShell } from '../../../shared/agent-launch/startup/tui-agent-startup-shell'
 import { SETUP_AGENT_SEQUENCE_STARTUP_COMMAND_ENV } from '../../../shared/agent-launch/startup/setup-agent-sequencing'
 import { withTerminalMcpServers, type TerminalMcpPaneLaunch } from './terminal-mcp-launch'
+import type { SessionMcpTools } from '../session-mcp-tools'
 
 /**
  * The spawn assembly's step: the pane's command with the host list's servers, or the command as it
@@ -19,6 +20,7 @@ export async function withSpawnTerminalMcpServers(
     codexRuntime: 'host' | 'wsl' | undefined
     expectedWslDistro: string | null
     selectedCodexHomePath: string | null
+    workerMemoryTools?: SessionMcpTools
   },
   launch: {
     launchAgent: TuiAgent | undefined
@@ -40,7 +42,8 @@ export async function withSpawnTerminalMcpServers(
     connectionId: launch.connectionId,
     isFreshLaunch: !spawn.preAdoptedStablePane && spawn.launchCommand !== undefined,
     ...(spawn.codexRuntime === 'wsl' ? { wsl: { distro: spawn.expectedWslDistro } } : {}),
-    codexHome: spawn.selectedCodexHomePath
+    codexHome: spawn.selectedCodexHomePath,
+    ...(spawn.workerMemoryTools ? { workerMemoryTools: spawn.workerMemoryTools } : {})
   })
   if (sequenced === undefined) {
     return result

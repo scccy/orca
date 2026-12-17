@@ -4,6 +4,7 @@ import type { PaneSpawnOperation } from '../../../ipc/pty/pane/pane-spawn-operat
 import type { TerminalOscColorQueryReplyColors } from '../../../../shared/terminal/protocol/queries/terminal-osc-color-reply'
 import type { PairedLauncherSpawnArgs } from '../view/terminal-view-attribute-store'
 import { newTabIn } from '../layout/runtime-terminal-spawn-placement'
+import type { SessionMcpTools } from '../../../mcp-servers/session-mcp-tools'
 
 // No renderer exists yet; main must answer startup queries or agents such as Muse silently exit.
 const BACKGROUND_TERMINAL_SPAWN_FLAGS = {
@@ -45,7 +46,8 @@ export function terminalSpawnOptions({
   terminalColorQueryReplies,
   launcherSpawnArgs,
   commit,
-  operation
+  operation,
+  workerMemoryTools
 }: {
   launchOpts: TerminalCreateOptions
   workspace: { id: string }
@@ -56,6 +58,7 @@ export function terminalSpawnOptions({
   launcherSpawnArgs: PairedLauncherSpawnArgs
   commit: () => void
   operation: PaneSpawnOperation
+  workerMemoryTools?: SessionMcpTools
 }) {
   return {
     ...spawnShellInputs(launchOpts),
@@ -89,6 +92,7 @@ export function terminalSpawnOptions({
     ...newTabIn(launchOpts),
     ...(launchOpts.afterTabId ? { afterTabId: launchOpts.afterTabId } : {}),
     ...(launchOpts.sessionId ? { sessionId: launchOpts.sessionId } : {}),
+    ...(workerMemoryTools ? { workerMemoryTools } : {}),
     ...(launchOpts.isNewSession ? { isNewSession: true } : {}),
     ...(launchOpts.historySeed ? { historySeed: launchOpts.historySeed } : {}),
     ...BACKGROUND_TERMINAL_SPAWN_FLAGS

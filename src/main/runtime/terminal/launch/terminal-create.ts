@@ -1,15 +1,10 @@
 import { tabListOfPty } from '../../session-tabs/person/person-workspace-target'
 import { heldTerminalCreate } from '../../session-tabs/person/teammate-workspace-surfaces'
 import type { TerminalWorkspaceCreationEvidence } from './terminal-workspace-scope'
-import {
-  recordTerminalLaunchMetadata,
-  resolveTerminalLaunchResult,
-  terminalLaunchPublicFacts
-} from './terminal-launch-result'
-import { revealCreatedTerminal } from './terminal-create-reveal'
+import { resolveTerminalLaunchResult } from './terminal-launch-result'
 import { inCallerTabGroup } from './caller-pane-placement'
 import type { PaneSpawnOperation } from '../../../ipc/pty/pane/pane-spawn-operation'
-import { OrcaRuntimeWithTerminalCreateDeduplication } from './terminal-create-deduplication'
+import { OrcaRuntimeWithTerminalCreateFinalize } from './terminal-create-finalize'
 import { type PaneStartArgsOf, spawnInAdmittedPane } from './runtime-pane-admission'
 import type { TerminalCreateOptions } from './terminal-create-options'
 import type { RuntimeTerminalCreate } from '../../../../shared/terminal/runtime/runtime-terminal-create-contract'
@@ -30,13 +25,14 @@ import { terminalSpawnOptions } from './terminal-spawn-options'
 import { createDesktopTerminal } from './orca-runtime-create-terminal-desktop'
 import { terminalCreateTeamAllocation } from './terminal-create-team-allocation'
 import { createIdempotentCallback } from './pty-spawn-commit-callback'
-import { recordPtySurface } from '../surface/pty-recorded-surface-topology'
 import { agentLaunchTokenFor, withAgentLaunchToken } from '../../../agent-launch/agent-launch-token'
-import { seedPtyLaunchTitle } from './pty-launch-title'
 import { migratedPaneRestoreHint } from '../recovery/migrated-pane-restore-cwd'
-import * as dependenciesOwner1 from '../../../../shared/workspace-layout/stable-pane-id'
+import {
+  prepareWorkerTerminalMemoryLaunch,
+  resolveWorkerTerminalMemoryGap
+} from './worker-terminal-launch-memory'
 
-export abstract class OrcaRuntimeWithCreateTerminal extends OrcaRuntimeWithTerminalCreateDeduplication {
+export abstract class OrcaRuntimeWithCreateTerminal extends OrcaRuntimeWithTerminalCreateFinalize {
   protected abstract paneStartStatusArgs: PaneStartArgsOf
 
   async createTerminal(
@@ -96,8 +92,20 @@ export abstract class OrcaRuntimeWithCreateTerminal extends OrcaRuntimeWithTermi
       const launchToken = agentLaunchTokenFor(launchOpts, randomUUID)
       const teamAllocation = terminalCreateTeamAllocation(this.claudeAgentTeams)
       let effectiveLaunchConfig = launchOpts.launchConfig
+      const workerMemoryLaunch = launchOpts.workerMemoryBinding
+        ? await prepareWorkerTerminalMemoryLaunch({
+            memoryProviders: this.memoryProviders,
+            binding: launchOpts.workerMemoryBinding,
+            preAllocatedHandle,
+            agent: launchOpts.launchAgent ?? launchOpts.startupAgent,
+            workspaceId: list,
+            cwd,
+            launchCwd: launchOpts.cwd
+          })
+        : undefined
       let result!: Awaited<ReturnType<NonNullable<RuntimePtyController['spawn']>>>
       const spawnFresh = async (operation: PaneSpawnOperation) => {
+        await workerMemoryLaunch?.refreshTools()
         const baseEnv = withAgentLaunchToken(launchOpts.env, launchToken)
         const agentTeams = await teamAllocation
           .prepare(
@@ -170,7 +178,8 @@ export abstract class OrcaRuntimeWithCreateTerminal extends OrcaRuntimeWithTermi
               terminalColorQueryReplies: getTerminalViewerColors(),
               launcherSpawnArgs,
               commit,
-              operation
+              operation,
+              workerMemoryTools: workerMemoryLaunch?.getTools()
             }),
             ...this.paneStartStatusArgs(launchOpts)
           })
@@ -218,88 +227,45 @@ export abstract class OrcaRuntimeWithCreateTerminal extends OrcaRuntimeWithTermi
           launchConfig: effectiveLaunchConfig,
           launchToken
         })
-        if (launch.surface) {
-          ;({ terminalHandle: preAllocatedHandle, tabId, leafId } = launch.surface)
-          paneKey = dependenciesOwner1.makePaneKey(tabId, leafId)
-        }
-        this.assertCreatedPtyRegistrationAllowed(result)
-        // Provider reattachment still needs this runtime's handle and workspace binding.
-        if (!result.stablePaneOwner) {
-          this.registerPreAllocatedHandleForPty(result.id, preAllocatedHandle)
-          if (result.wslDistro) {
-            this.preparePtyExecutionContext(result.id, result.wslDistro)
-          }
-          this.registerPty(result.id, list, workspace.connectionId, {
-            tabId,
-            leafId,
-            terminalHandle: preAllocatedHandle,
-            ...(result.incarnationId ? { incarnationId: result.incarnationId } : {})
-          })
-        }
-        const pty = this.getOrCreatePtyWorktreeRecord(result.id)
-        if (pty) {
-          pty.runtimeSessionOwned = true
-          const id = this.terminalIdentity
-          const launched = recordTerminalLaunchMetadata(pty, result, launch, launchOpts.command, id)
-          if (!launch.adoptedStablePane) {
-            seedPtyLaunchTitle(pty, launch.effectiveTitle, launchTitleAt, (title, at) =>
-              this.setPtyManagementTitleFromObservedTitle(pty, title, at)
-            )
-            this.rememberSavedTerminalLaunchResult(result.id, result)
-          }
-          this.watchLaunchedAgent(pty, launched)
-          recordPtySurface(id, pty)
-        }
-        const handle = pty ? this.issuePtyHandle(pty) : preAllocatedHandle
-        const executionHostMetadata = this.getPtyExecutionHostMetadata(result.id)
-        const launchIncarnationId = result.incarnationId ?? executionHostMetadata.incarnationId
-        if (pty && !launch.adoptedStablePane && launchOpts.deferMobileSessionPublish !== true) {
-          this.publishPtyBackedMobileSessionTerminal(list, pty, {
-            tabId,
-            leafId,
-            title: launch.effectiveTitle ?? null,
-            activate: presentation === 'focused',
-            selectIfNoActiveTab: presentation !== 'background',
-            ...(launch.effectiveViewMode ? { viewMode: launch.effectiveViewMode } : {}),
-            ...(savedStartupCwd !== workspace.path ? { startupCwd: savedStartupCwd } : {})
-          })
-        }
-        const { surface, warning } = await revealCreatedTerminal({
-          notifier: this.windowNotifierFor(list),
+        const workerMemoryGapReason = workerMemoryLaunch
+          ? resolveWorkerTerminalMemoryGap({
+              memoryProviders: this.memoryProviders,
+              sessionId: workerMemoryLaunch.sessionId,
+              configured: workerMemoryLaunch.configured,
+              agent: workerMemoryLaunch.agent,
+              tools: workerMemoryLaunch.getTools(),
+              preAllocatedHandle,
+              adoptedStablePane: launch.adoptedStablePane,
+              existingChannel: launch.adoptedStablePane
+                ? this.memoryProviders.getActiveWorkerTerminalMemoryChannel(preAllocatedHandle)
+                : undefined,
+              boundBotId:
+                this.memoryProviders.getWorkerMemoryBinding(workerMemoryLaunch.sessionId)?.botId ??
+                undefined
+            })
+          : undefined
+        return await this.finalizeCreatedTerminal({
           workspace,
-          ptyId: result.id,
-          handle,
-          cwd: savedStartupCwd,
-          launchOpts: {
-            ...launchOpts,
-            title: launch.effectiveTitle?.trim() || pty?.title || undefined,
-            launchAgent: pty?.launchAgent ?? undefined,
-            viewMode: launch.effectiveViewMode
-          },
-          effectiveLaunchConfig: pty?.launchConfig ?? undefined,
-          launchToken: pty?.launchToken ?? undefined,
-          adoptedStablePane: launch.adoptedStablePane,
-          presentation,
+          list,
+          preAllocatedHandle,
+          launchOpts,
           opts,
-          tabId,
-          leafId
-        })
-        const terminal: RuntimeTerminalCreate = {
-          ...terminalLaunchPublicFacts(result, launch.adoptedStablePane, pty),
-          ...executionHostMetadata,
-          handle,
-          ...(launchIncarnationId ? { incarnationId: launchIncarnationId } : {}),
+          result,
+          launch,
           savedStartupCwd,
+          launchTitleAt,
+          presentation,
+          workerMemoryLaunch,
+          workerMemoryGapReason,
           tabId,
-          paneKey,
-          ptyId: result.id,
-          worktreeId: workspace.id,
-          title: launch.effectiveTitle?.trim() || pty?.title || null,
-          surface,
-          ...(result.startupCwdFallback ? { startupCwdFallback: result.startupCwdFallback } : {}),
-          ...(warning ? { warning } : {})
+          leafId,
+          paneKey
+        })
+      } catch (error) {
+        if (workerMemoryLaunch) {
+          await this.cleanupFailedWorkerMemoryLaunch(workerMemoryLaunch.sessionId)
         }
-        return this.deliverTerminalStartupFollowup(terminal, launchOpts, launch.adoptedStablePane)
+        throw error
       } finally {
         teamAllocation.release()
         releaseStablePaneCreate()

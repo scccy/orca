@@ -18,7 +18,7 @@ import {
   defaultMemoryBotSecretsPath,
   MemoryCredentialStore
 } from './memory-credential-store'
-import { resolveDispatchBotIdFor } from './memory-provider-bot-identity'
+import { resolveDispatchBotIdFor, resolveProviderProjectLink } from './memory-provider-bot-identity'
 import { type MemoryProviderPluginHost, MemoryProviderRegistry } from './memory-provider-registry'
 import { MemoryRuntimeCoordinator } from './memory-runtime-coordinator'
 import { ScopeResolver, type ScopeResolverDeps } from './scope-resolver'
@@ -28,6 +28,10 @@ import type {
   WorkerMemoryBinding,
   WorkerMemoryBindingRegistry
 } from './worker-memory-bindings'
+import type {
+  WorkerTerminalMemoryChannel,
+  WorkerTerminalMemoryChannelRegistry
+} from './worker-terminal-memory-channels'
 import { WorkerMemoryHost, type MemoryProviderRelay } from './worker-memory-host'
 
 export type MemoryProviderServiceDeps = Omit<ScopeResolverDeps, 'bots'> & {
@@ -35,6 +39,7 @@ export type MemoryProviderServiceDeps = Omit<ScopeResolverDeps, 'bots'> & {
   bots: () => readonly Bot[]
   botsRoot?: () => string
   relay?: MemoryProviderRelay
+  getTerminalProcessIncarnation?: (terminalHandle: string) => string | null
 }
 
 export class MemoryProviderService {
@@ -68,12 +73,14 @@ export class MemoryProviderService {
       resolveWorktreePath: deps.resolveWorktreePath,
       resolveGitCommonDir: deps.resolveGitCommonDir,
       resolveRealPath: deps.resolveRealPath,
-      defaultActorId: deps.defaultActorId
+      defaultActorId: deps.defaultActorId,
+      resolveProjectLink: (bot, projectKey) => this.resolveProjectLink(bot, projectKey)
     })
     this.relay = deps.relay ?? botToolRelay
     this.coordinator = new MemoryRuntimeCoordinator(this.registry, this.scopeResolver, this.relay)
     this.workers = new WorkerMemoryHost({
       bots: deps.bots,
+      getTerminalProcessIncarnation: deps.getTerminalProcessIncarnation,
       relay: this.relay,
       coordinator: this.coordinator,
       registry: this.registry,
@@ -154,12 +161,20 @@ export class MemoryProviderService {
     return this.deps.bots().find((bot) => bot.chatSessionId === callerSessionId)?.id ?? null
   }
 
+  resolveProjectLink(bot: Bot, projectKey: string): Promise<'ro' | 'rw' | null> {
+    return resolveProviderProjectLink(this.registry, bot, projectKey)
+  }
+
   resolveDispatchBotId(dispatchId: string): string | null {
     return resolveDispatchBotIdFor(this.deps, dispatchId)
   }
 
   get workerBindings(): WorkerMemoryBindingRegistry {
     return this.workers.bindings
+  }
+
+  get workerTerminalChannels(): WorkerTerminalMemoryChannelRegistry {
+    return this.workers.channels
   }
 
   getWorkerMemoryBinding(
@@ -208,6 +223,13 @@ export class MemoryProviderService {
     return this.workers.releaseWorkerMemoryDispatch(dispatchId, reason)
   }
 
+  releaseWorkerMemoryTerminal(
+    terminalHandle: string,
+    options?: { exceptDispatchId?: string; reason?: string }
+  ): Promise<void> {
+    return this.workers.releaseWorkerMemoryTerminal(terminalHandle, options)
+  }
+
   revokeWorkerMemoryBot(botId: string, reason = 'bot_revoked'): Promise<void> {
     return this.workers.revokeWorkerMemoryBot(botId, reason)
   }
@@ -216,10 +238,50 @@ export class MemoryProviderService {
     return this.workers.revokeWorkerMemoryProvider(providerId, reason)
   }
 
+  getActiveWorkerTerminalMemoryChannel(
+    terminalHandle: string
+  ): WorkerTerminalMemoryChannel | undefined {
+    return this.workers.getActiveWorkerTerminalMemoryChannel(terminalHandle)
+  }
+
+  activateWorkerTerminalMemoryChannel(
+    terminalHandle: string,
+    processHandle = terminalHandle
+  ): void {
+    this.workers.activateWorkerTerminalMemoryChannel(terminalHandle, processHandle)
+  }
+
+  revokeWorkerTerminalMemoryChannelByHandle(
+    terminalHandle: string,
+    reason = 'terminal_closed'
+  ): void {
+    this.workers.revokeWorkerTerminalMemoryChannelByHandle(terminalHandle, reason)
+  }
+
+  revokeWorkerTerminalMemoryChannelBySession(sessionId: string, reason: string): void {
+    this.workers.revokeWorkerTerminalMemoryChannelBySession(sessionId, reason)
+  }
+
+  adoptWorkerTerminalMemory(input: {
+    dispatchId: string
+    sessionId: string
+    botId: string | null
+    agent?: string
+    worktreeId?: string
+    terminalHandle: string
+  }): Promise<{ warning?: string; channelContinued: boolean; botId: string | null }> {
+    return this.workers.adoptWorkerTerminalMemory(input)
+  }
+
   resolveWorkerMemoryTools(input: {
     binding: Pick<
       WorkerMemoryBinding,
-      'sessionId' | 'dispatchId' | 'worktreeId' | 'launchDirectory' | 'instanceId'
+      | 'sessionId'
+      | 'dispatchId'
+      | 'worktreeId'
+      | 'launchDirectory'
+      | 'instanceId'
+      | 'terminalHandle'
     >
     provider: string
     workspaceId: string
@@ -232,5 +294,6 @@ export class MemoryProviderService {
   dispose(): void {
     this.registry.dispose()
     this.workers.bindings.clear()
+    this.workers.channels.clear()
   }
 }

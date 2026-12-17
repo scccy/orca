@@ -6,7 +6,12 @@ import type { RelayAdmission } from './bot-tool-relay-admission'
 import type { ToolRelayKeep } from './bot-tool-relay-fronts'
 import * as grants from './bot-tool-relay-grants'
 import type { KeptRelayGrants } from './bot-tool-relay-kept-grants'
-import { CREDENTIAL_ENDED, type MemoryScopeRelayStore } from './bot-tool-relay-memory-store'
+import {
+  CREDENTIAL_ENDED,
+  type MemoryScopeChannelConfirmation,
+  type MemoryScopeChannelValidation,
+  type MemoryScopeRelayStore
+} from './bot-tool-relay-memory-store'
 
 export type MemoryScopeGrantAnswer = {
   token: string
@@ -25,6 +30,9 @@ export type MemoryScopeContextGrantInput = {
   normalizeForAntigravity?: boolean
   keepFor?: ToolRelayKeep
   validate?: () => Promise<MemoryScopeContext | null>
+  channelId?: string
+  validateChannel?: () => Promise<MemoryScopeChannelValidation>
+  confirmChannel?: (ctx: MemoryScopeContext) => MemoryScopeChannelConfirmation
   onExpired?: () => void
 }
 
@@ -75,6 +83,15 @@ export function revokeMemoryOwnerAccess(
     (call) => call.botId === botId && call.credentialKey.startsWith('memory:'),
     CREDENTIAL_ENDED
   )
+}
+
+export function revokeMemoryChannelAccess(
+  memoryScopes: MemoryScopeRelayStore,
+  admission: RelayAdmission,
+  channelId: string
+): void {
+  memoryScopes.revokeChannel(channelId)
+  admission.abortWhere((call) => call.channelId === channelId, CREDENTIAL_ENDED)
 }
 
 export function revokeMemoryProviderAccess(

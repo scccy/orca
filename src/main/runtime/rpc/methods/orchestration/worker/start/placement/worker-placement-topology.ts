@@ -21,6 +21,12 @@ import type { OrcaRuntimeService } from '../../../../../../orca-runtime'
 import type { OrchestrationDb } from '../../../../../../orchestration/db/orchestration-db'
 import { createStructuredWorkerSession } from '../../../structured-workers/orchestration-structured-worker-session'
 import { dispatchReportMailbox } from '../../../../../../orchestration/workers/reports/dispatch-report-mailbox'
+import { requireWorkerAuthority, workerMemoryBindingFor } from './worker-placement-authority'
+
+type ExistingWorktreeWorkerTerminalRuntime = Pick<
+  OrcaRuntimeService,
+  'memoryProviders' | 'createTerminal'
+> & { bots: Pick<OrcaRuntimeService['bots'], 'list'> }
 
 export type WorkerEffect = {
   kind: 'worktree' | 'terminal' | 'setup' | 'dispatch_input'
@@ -64,30 +70,16 @@ export type WorkerSetupReceipt = {
     | 'not_applicable'
 }
 
-export function requireWorkerAuthority(runtime: OrcaRuntimeService, terminalHandle: string) {
-  const authority = runtime.getOrchestrationDispatchAuthority(terminalHandle)
-  const paneKey = authority?.paneKey ?? runtime.getTerminalPaneKey(terminalHandle)
-  const processIncarnation =
-    authority?.processIncarnation ?? runtime.getTerminalProcessIncarnation(terminalHandle)
-  if (!paneKey || !processIncarnation) {
-    throw new Error('stable_pane_required')
-  }
-  return {
-    paneKey,
-    processIncarnation,
-    ...(authority?.launchTokenHash ? { launchTokenHash: authority.launchTokenHash } : {}),
-    ...(authority?.hostScope ? { hostScope: JSON.stringify(authority.hostScope) } : {})
-  }
-}
-
 export async function createExistingWorktreeWorkerTerminal(args: {
-  runtime: OrcaRuntimeService
+  runtime: ExistingWorktreeWorkerTerminalRuntime
   worktreeId: string
   agent: TuiAgent
   launchPreferences?: AgentLaunchPreferences
   startupPrompt?: string
   onStartupPromptCarry?: (carried: boolean) => void
   taskId: string
+  /** Dispatch this Orca-owned worker terminal belongs to; binds memory to its trusted bot. */
+  dispatchId?: string
   effects: WorkerEffect[]
   /** Whom the worker's tab is for (`workerTabPerson`): a teammate's joins their own workspace. */
   person: NewChatTabPerson
@@ -101,6 +93,7 @@ export async function createExistingWorktreeWorkerTerminal(args: {
     )
   }
   const list = homeTabListOf(args.person, args.worktreeId, args.runtime.bots.list())
+  const workerMemoryBinding = workerMemoryBindingFor(args.runtime, args.dispatchId)
   const terminal = await args.runtime.createTerminal(`id:${args.worktreeId}`, {
     ...(list !== 'host' ? { holder: list } : {}),
     // Resolve ids through agent config; cursor alone opens the desktop app, its CLI is cursor-agent.
@@ -111,6 +104,7 @@ export async function createExistingWorktreeWorkerTerminal(args: {
     ...(args.onStartupPromptCarry ? { onStartupPromptCarry: args.onStartupPromptCarry } : {}),
     ...(args.launchPreferences ? { launchPreferences: args.launchPreferences } : {}),
     title: `worker-${args.taskId}`,
+    ...(workerMemoryBinding ? { workerMemoryBinding } : {}),
     // Worker creation is background work and must not pull the sidebar away.
     surfaceOwner: false
   })
@@ -306,3 +300,5 @@ export function isUnknownWorkerStartOutcome(error: unknown): boolean {
     error.code === 'operation_unknown'
   )
 }
+
+export { adoptTerminalWorkerMemory, requireWorkerAuthority } from './worker-placement-authority'

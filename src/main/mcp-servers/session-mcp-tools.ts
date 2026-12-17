@@ -243,6 +243,24 @@ export class SessionMcpTools {
       this.hostMcpConfigAbsent
     )
   }
+
+  /** Adds another tool set's servers and env (for example an external memory provider's MCP). */
+  withMergedTools(other: SessionMcpTools): SessionMcpTools {
+    if (other.servers.length === 0 && Object.keys(other.env).length === 0) {
+      return this
+    }
+    const otherNames = new Set(other.servers.map((server) => server.name))
+    return new SessionMcpTools(
+      [...this.servers.filter((entry) => !otherNames.has(entry.name)), ...other.servers],
+      { ...this.env, ...other.env },
+      { ...this.commandEnv, ...other.commandEnv },
+      this.relayed || other.relayed,
+      this.hostNames,
+      this.front ?? other.front,
+      this.botId,
+      this.hostMcpConfigAbsent
+    )
+  }
 }
 
 const isRelayedServer = (server: BotToolServer): boolean =>

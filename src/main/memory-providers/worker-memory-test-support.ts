@@ -134,3 +134,26 @@ export function firstServerUrl(tools: SessionMcpTools): string {
   const server = tools.servers[0]
   return server && 'url' in server ? server.url : ''
 }
+
+export function parseCodexTerminalArgs(args: string[]): { url: string; envVar: string } {
+  let url = ''
+  let envVar = ''
+  for (const arg of args) {
+    if (!arg.startsWith('mcp_servers.')) {
+      continue
+    }
+    const equals = arg.indexOf('=')
+    if (equals === -1) {
+      continue
+    }
+    const key = arg.slice(0, equals)
+    const value = arg.slice(equals + 1).replace(/^'|'$/g, '')
+    if (key.endsWith('.url')) {
+      url = value
+    }
+    if (key.endsWith('.bearer_token_env_var')) {
+      envVar = value
+    }
+  }
+  return { url, envVar }
+}

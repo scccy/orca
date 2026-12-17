@@ -2295,6 +2295,7 @@
       }
     },
     "memory": {
+      "legacyTerminalLimitation": "Worker 记忆工具只会在 Orca 启动全新 Worker 终端时注入。同一 Bot 在同一个仍在运行的 Orca 终端上接续、且宿主预置的记忆通道仍然有效时，现有进程可以按当前派发权限与原通道上限的交集继续使用记忆，旧派发的临时授权和临时区会被释放。跨 Bot 接管、没有有效通道的终端，以及已关闭、撤销、过期或凭据变更的终端需要启动新的 Worker 终端；已撤销凭据不会重新生效。",
       "dynamicOptionsSelectAria": "{{label}} 候选项",
       "loadingOptions": "正在加载候选项…",
       "defaultAutoOption": "默认（按 Bot 自动创建）",

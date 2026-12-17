@@ -78,6 +78,7 @@ export type ScopeResolverDeps = {
     sessionId: string,
     lineageRootId?: string
   ) => WorkerMemoryBinding | undefined
+  resolveProjectLink?: (bot: Bot, projectKey: string) => Promise<'ro' | 'rw' | null>
 }
 
 export type ResolvedBotScope = {
@@ -174,15 +175,22 @@ export async function workerDispatchPermissions(
   }
   const ownMatch = Boolean(projectKey && ownKeys.has(projectKey))
   const linkedMatch = Boolean(projectKey && linkedKeys.has(projectKey))
-  const hasProjectBinding = ownKeys.size > 0 || linkedKeys.size > 0
-  if (hasProjectBinding && !ownMatch && !linkedMatch) {
-    return null
+  let verifiedLink = false
+  if (projectKey && deps.resolveProjectLink) {
+    try {
+      const link = await deps.resolveProjectLink(bot, projectKey)
+      verifiedLink = link === 'ro' || link === 'rw'
+    } catch {
+      verifiedLink = false
+    }
   }
+  const projectLinked = (ownMatch || linkedMatch) && verifiedLink
   const role = MEMORY_ROLE_PERMISSIONS['worker-dispatch']
   return {
-    botPrivate: ownMatch || !hasProjectBinding ? role.botPrivate : 'none',
-    botProject: ownMatch ? role.botProject : 'none',
-    projectShared: ownMatch || linkedMatch ? role.projectShared : 'none',
+    // A linked-only project session points at the shared KB bank, which stays read-only.
+    botPrivate: linkedMatch && !ownMatch ? 'none' : role.botPrivate,
+    botProject: ownMatch && projectLinked ? role.botProject : 'none',
+    projectShared: projectLinked ? role.projectShared : 'none',
     sessionScratch: role.sessionScratch
   }
 }

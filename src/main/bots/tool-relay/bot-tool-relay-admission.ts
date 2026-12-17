@@ -29,6 +29,7 @@ export type RelayCall = {
   credentialKey: string
   pool: Pool
   abort: AbortController
+  channelId?: string
 }
 
 export class RelayAdmission {
@@ -46,7 +47,8 @@ export class RelayAdmission {
     credentialKey: string,
     perBotLimit = true,
     /** A shared server's: its event streams have their own pool. */
-    process = false
+    process = false,
+    channelId?: string
   ): RelayCall | null {
     const pool = poolOf(method, process)
     const botKey = `${pool}\0${botId}`
@@ -57,7 +59,13 @@ export class RelayAdmission {
     }
     this.perBot.set(botKey, forBot + 1)
     this.perHost.set(pool, forHost + 1)
-    const call = { botId, credentialKey, pool, abort: new AbortController() }
+    const call: RelayCall = {
+      botId,
+      credentialKey,
+      pool,
+      abort: new AbortController(),
+      ...(channelId ? { channelId } : {})
+    }
     this.open.add(call)
     return call
   }

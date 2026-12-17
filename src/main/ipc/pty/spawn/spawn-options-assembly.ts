@@ -23,6 +23,7 @@ import type { TerminalMcpPaneLaunch } from '../../../mcp-servers/terminal/termin
 import { withSpawnTerminalMcpServers } from '../../../mcp-servers/terminal/terminal-mcp-spawn-step'
 import { planClaudeRootLaunch } from '../../../../shared/agent-launch/permissions/claude-root-bypass-launch'
 import { injectTerminalProjectEnv } from './terminal-project-env'
+import type { SessionMcpTools } from '../../../mcp-servers/session-mcp-tools'
 
 type TrustInput = Parameters<typeof applyAgentWorkspaceTrustToSpawn>[0]
 
@@ -59,6 +60,7 @@ export type PtySpawnLaunchOptionsInput = {
   gitBashAvailable?: boolean
   paneKey: string | null | undefined
   sessionId: string | undefined
+  workerMemoryTools?: SessionMcpTools
   /** Each lane's own admission rule for which caller intents reach the provider. */
   spawnIntent: PtySpawnOptions['spawnIntent']
   /** Host history is sampled before preparation; otherwise read it after OpenCode preparation. */

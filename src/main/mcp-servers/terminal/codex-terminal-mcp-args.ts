@@ -7,6 +7,7 @@ import { MCP_TOKEN_ENV } from '../../../shared/agent-session/lifecycle/launch/ag
 
 /** The relay's header, as a terminal launch's servers name the token (session-mcp-tools.ts). */
 export const RELAY_AUTHORIZATION = `Bearer \${${MCP_TOKEN_ENV}}`
+const ENV_REF_AUTHORIZATION = /^Bearer \$\{([A-Za-z_][A-Za-z0-9_]*)\}$/
 
 // TOML control characters (all but tab), which neither string form may hold raw.
 const isControl = (code: number): boolean => (code < 0x20 && code !== 0x09) || code === 0x7f
@@ -54,17 +55,16 @@ function serverOverrides(
   if ('url' in server) {
     const url = str(server.url)
     const headers = Object.entries(server.headers ?? {})
-    // Only the relay's header can be here: a server's saved headers stay with Orca's relay.
+    // Only env-var auth headers can be here: saved headers stay with Orca's relay.
+    const envRef = headers[0]?.[1]?.match(ENV_REF_AUTHORIZATION)?.[1]
     if (
       !url ||
-      headers.some(([name, value]) => name !== 'authorization' || value !== RELAY_AUTHORIZATION)
+      headers.length > 1 ||
+      (headers.length > 0 && (!envRef || headers[0][0] !== 'authorization'))
     ) {
       return null
     }
-    return [
-      `${key}.url=${url}`,
-      ...(headers.length > 0 ? [`${key}.bearer_token_env_var='${MCP_TOKEN_ENV}'`] : [])
-    ]
+    return [`${key}.url=${url}`, ...(envRef ? [`${key}.bearer_token_env_var='${envRef}'`] : [])]
   }
   const command = str(server.command)
   const args = server.args.map(str)
