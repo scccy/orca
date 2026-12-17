@@ -190,17 +190,11 @@ describe('worker memory review fixes', () => {
     await vi.waitFor(() => expect(endStarted).toBe(true))
     let status = -1
     try {
-      status = await Promise.race([
-        pending.then((result) => result.status),
-        new Promise<number>((resolve) => {
-          setTimeout(() => resolve(-1), 300)
-        })
-      ])
+      status = (await pending).status
     } finally {
       gate.resolve()
       await releasing
     }
-    await pending.catch(() => undefined)
     expect(status).toBe(404)
     expect(
       value.upstream.banks
