@@ -118,5 +118,17 @@ export const MEMORY_COMMAND_SPECS: CommandSpec[] = [
       'orca memory project bind --provider fake-mem --permission ro',
       'orca memory project bind --provider fake-mem --bot bot-b --permission ro'
     ]
+  },
+  {
+    path: ['memory', 'dispatch'],
+    summary: 'Resolve memory tools for a dispatch from its main Bot chat or by a human verifier',
+    usage: 'orca memory dispatch --dispatch <id> [--json]',
+    allowedFlags: [...LOCAL_COMMAND_FLAGS, 'dispatch'],
+    notes: [
+      'The host resolves the target dispatch record, the caller and the current permissions; the client only names the dispatch.',
+      'Run from the dispatch main Bot own chat, or from an authenticated human caller with current access to the original dispatch.',
+      'Runs locally on the machine that executes this command.'
+    ],
+    examples: ['orca memory dispatch --dispatch dispatch-a --json']
   }
 ]

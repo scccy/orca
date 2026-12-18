@@ -243,6 +243,71 @@ describe('orca memory CLI subcommands', () => {
     ])
   })
 
+  it('S08 routes memory dispatch with only the dispatch reference through the injected session', async () => {
+    const sessionId = '00000000-0000-4000-8000-0000000000e2'
+    vi.stubEnv('ORCA_AGENT_SESSION_ID', sessionId)
+    const output: string[] = []
+    vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array) => {
+      output.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'))
+      return true
+    })
+    const calls: unknown[][] = []
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: test double implements the injected RPC client surface used by these handlers.
+    const client = {
+      call: vi.fn(async (method: string, params: Record<string, unknown>) => {
+        calls.push([method, params])
+        return {
+          result: {
+            ok: true,
+            botId: 'bot-a',
+            dispatchId: 'dispatch-a',
+            runId: 'run-1',
+            worktreeId: 'W1',
+            ctx: {
+              botId: 'bot-a',
+              botName: 'Bot Alpha',
+              projectKey: 'proj',
+              worktreeId: 'W1',
+              runId: 'run-1',
+              dispatchId: 'dispatch-a',
+              caller: { kind: 'bot', id: 'bot-a' },
+              sessionId,
+              sessionRole: 'bot-chat',
+              permissions: {
+                botPrivate: 'rw',
+                botProject: 'rw',
+                projectShared: 'ro',
+                sessionScratch: 'none'
+              }
+            },
+            tools: {
+              servers: [{ name: 'fake-mem', url: 'http://127.0.0.1:1/memory-mcp/fake-mem/mcp' }]
+            }
+          }
+        }
+      })
+    } as unknown as Parameters<(typeof MEMORY_HANDLERS)[string]>[0]['client']
+    await MEMORY_HANDLERS['memory dispatch']!({
+      flags: new Map([['dispatch', 'dispatch-a']]),
+      client,
+      cwd: process.cwd(),
+      json: true
+    })
+    expect(calls).toEqual([['memoryProviders.dispatchTools', { dispatchId: 'dispatch-a' }]])
+    expect(JSON.parse(output.join(''))).toMatchObject({
+      ok: true,
+      ctx: { caller: { kind: 'bot', id: 'bot-a' }, permissions: { sessionScratch: 'none' } }
+    })
+    await expect(
+      MEMORY_HANDLERS['memory dispatch']!({
+        flags: new Map([['dispatch', 'dispatch-a']]),
+        client,
+        cwd: process.cwd(),
+        json: false
+      })
+    ).resolves.toBeUndefined()
+  })
+
   it('validates arguments, exits 1 on invalid flags, and rejects remote selectors', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})

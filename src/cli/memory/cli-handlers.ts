@@ -17,7 +17,7 @@ import {
 } from './cli-handler-io'
 import { getMemoryBridgeStatus, installMemoryBridge, uninstallMemoryBridge } from './installer'
 import { shouldDeferInOrca } from './project-identity'
-import { formatMemoryProjectResult } from './memory-project-output'
+import { formatMemoryDispatchResult, formatMemoryProjectResult } from './memory-project-output'
 import {
   rejectRemoteMemoryFlags,
   requireCliTarget,
@@ -234,6 +234,20 @@ export const MEMORY_HANDLERS: Record<string, CommandHandler> = {
       json
         ? JSON.stringify(response.result, null, 2)
         : formatMemoryProjectResult(action, response.result)
+    )
+  },
+  'memory dispatch': async ({ flags, json, client }) => {
+    rejectRemoteMemoryFlags(flags, 'dispatch')
+    const dispatchId = getRequiredStringFlag(flags, 'dispatch')
+    if (!readInjectedAgentSessionId()) {
+      throw new RuntimeClientError(
+        'invalid_argument',
+        "Run `orca memory dispatch` from the dispatch main Bot's own chat."
+      )
+    }
+    const response = await client.call('memoryProviders.dispatchTools', { dispatchId })
+    writeStdoutLine(
+      json ? JSON.stringify(response.result, null, 2) : formatMemoryDispatchResult(response.result)
     )
   }
 }

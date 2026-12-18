@@ -8,14 +8,15 @@ import type {
   MemoryTurnMessage
 } from '../../shared/memory-providers/memory-provider-schemas'
 import type { BotToolRelay } from '../bots/tool-relay/bot-tool-relay'
-import type { ToolRelayKeep } from '../bots/tool-relay/bot-tool-relay-fronts'
 import type { DshMemoryGuardInput } from '../dsh/dsh-memory-guard'
 import type { SessionMcpTools } from '../mcp-servers/session-mcp-tools'
 import type { MemoryProviderRegistry } from './memory-provider-registry'
+import { ORCA_MEMORY_MCP_TOKEN_ENV } from './memory-session-mcp-tools'
 import {
-  ORCA_MEMORY_MCP_TOKEN_ENV,
-  resolveCoordinatorSessionMemoryTools
-} from './memory-session-mcp-tools'
+  resolveRuntimeSessionMemoryTools,
+  type RuntimeSessionMemoryToolsOptions,
+  type RuntimeSessionMemoryToolsRecord
+} from './memory-runtime-session-tools'
 import {
   extractMemoryTurnMessagesFromItems,
   extractMessageText,
@@ -24,6 +25,7 @@ import {
   scrubTurnMessagesWithSecrets
 } from './memory-turn-payloads'
 import type { ResolvedBotScope, ScopeResolver } from './scope-resolver'
+import type { DispatchMemoryBindingRecord } from './memory-dispatch-bindings'
 import {
   attachMemoryTurnCompletion,
   type MemoryTurnCompletionHost,
@@ -43,7 +45,8 @@ export class MemoryRuntimeCoordinator {
   constructor(
     private readonly registry: MemoryProviderRegistry,
     private readonly scopeResolver: ScopeResolver,
-    private readonly relay: Pick<BotToolRelay, 'grantMemoryScope'>
+    private readonly relay: Pick<BotToolRelay, 'grantMemoryScope'>,
+    private readonly recordDispatchBinding?: (binding: DispatchMemoryBindingRecord) => void
   ) {}
 
   hasExternalMemory(): boolean {
@@ -194,23 +197,18 @@ export class MemoryRuntimeCoordinator {
   }
 
   async resolveSessionMemoryTools(
-    record: {
-      sessionId: string
-      provider: string
-      location: { workspaceId: string; [key: string]: unknown }
-      lineageRootId?: string
-    },
+    record: RuntimeSessionMemoryToolsRecord,
     launchDirectory: string,
     baseTools: SessionMcpTools,
-    options?: {
-      keepFor?: ToolRelayKeep
-      sessionRole?: MemorySessionRole
-      useEnvToken?: boolean
-      bindingInstanceId?: string
-    }
+    options?: RuntimeSessionMemoryToolsOptions
   ): Promise<SessionMcpTools> {
-    return resolveCoordinatorSessionMemoryTools(
-      { registry: this.registry, scopeResolver: this.scopeResolver, relay: this.relay },
+    return resolveRuntimeSessionMemoryTools(
+      {
+        registry: this.registry,
+        scopeResolver: this.scopeResolver,
+        relay: this.relay,
+        ...(this.recordDispatchBinding ? { recordDispatchBinding: this.recordDispatchBinding } : {})
+      },
       record,
       launchDirectory,
       baseTools,

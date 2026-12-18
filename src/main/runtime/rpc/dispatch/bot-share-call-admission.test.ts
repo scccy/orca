@@ -752,20 +752,9 @@ describe('the share guard', () => {
       liveTabCount: 0,
       liveLeafCount: 0
     })
-    const shared = new Set([
-      'runtimeId',
-      'rendererGraphEpoch',
-      'graphStatus',
-      'authoritativeWindowId',
-      'liveTabCount',
-      'liveLeafCount',
-      'runtimeProtocolVersion',
-      'minCompatibleRuntimeClientVersion',
-      'capabilities',
-      'appVersion',
-      'protocolVersion',
-      'minCompatibleMobileVersion'
-    ])
+    const statusKeys =
+      'runtimeId rendererGraphEpoch graphStatus authoritativeWindowId liveTabCount liveLeafCount runtimeProtocolVersion minCompatibleRuntimeClientVersion capabilities appVersion protocolVersion minCompatibleMobileVersion'
+    const shared = new Set(statusKeys.split(' '))
     expect(Object.keys(status ?? {}).filter((key) => !shared.has(key))).toEqual([])
   })
 
@@ -831,6 +820,7 @@ describe('the share guard', () => {
         'bots.session.start',
         'botShare.provisionPhone',
         'botShare.revokePhone',
+        'memoryProviders.dispatchTools',
         'pairing.getEndpoints',
         'pairing.provisionRelay',
         'status.get',

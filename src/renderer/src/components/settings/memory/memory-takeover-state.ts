@@ -7,6 +7,7 @@ import {
   setMemoryGlobalTakeover
 } from '@/runtime/memory-providers/memory-providers-client'
 import type { ExecutionHostId } from '../../../../../shared/execution-host/execution-host'
+import { translate } from '@/i18n/i18n'
 
 type TakeoverUiState = {
   hostId: ExecutionHostId
@@ -72,7 +73,12 @@ export function useMemoryGlobalTakeover(
       return
     }
     if (failure !== null || !isTakeoverStatus(next)) {
-      update(host, (state) => ({ ...state, error: failure ?? 'Invalid global takeover status' }))
+      update(host, (state) => ({
+        ...state,
+        error:
+          failure ??
+          translate('settings.memory.invalidTakeoverStatus', 'Invalid global takeover status.')
+      }))
       return
     }
     update(host, (state) => ({ ...state, takeover: next, error: null }))
@@ -119,7 +125,9 @@ export function useMemoryGlobalTakeover(
         update(host, (state) => ({
           ...state,
           busy: false,
-          error: failure ?? 'Invalid global takeover status'
+          error:
+            failure ??
+            translate('settings.memory.invalidTakeoverStatus', 'Invalid global takeover status.')
         }))
         return
       }

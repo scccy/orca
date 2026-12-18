@@ -30,7 +30,18 @@ const FORBIDDEN_ARGUMENT_KEYS = new Set([
   'sessionid',
   'permissions',
   'role',
-  'roles'
+  'roles',
+  'dispatch',
+  'dispatchid',
+  'run',
+  'runid',
+  'worktree',
+  'worktreeid',
+  'actor',
+  'actorid',
+  'caller',
+  'callerid',
+  'callerkind'
 ])
 const SAFE_PROTOCOL_METHODS = new Set([
   'initialize',

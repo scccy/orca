@@ -1,0 +1,44 @@
+import type { Bot } from '../../shared/bot-types'
+import type {
+  MemoryScopeCaller,
+  MemoryScopePermissions,
+  MemorySessionRole
+} from '../../shared/memory-providers/memory-provider-schemas'
+import type { ResolvedBotScope } from './memory-scope-resolution'
+
+export type ScopeIdentityFields = {
+  worktreeId?: string
+  runId?: string
+  dispatchId?: string
+  caller?: MemoryScopeCaller
+}
+
+export function buildScopeContext(input: {
+  bot: Bot
+  session: { sessionId: string; lineageRootId?: string; actorId?: string }
+  projectInfo: { projectKey?: string; projectName?: string; repoRoot?: string }
+  sessionRole: MemorySessionRole
+  permissions: MemoryScopePermissions
+  identity?: ScopeIdentityFields
+  defaultActorId?: () => string | null | undefined
+}): ResolvedBotScope['ctx'] {
+  const actorId = input.session.actorId?.trim() || input.defaultActorId?.()?.trim() || 'owner'
+  const lineageRootId = input.session.lineageRootId?.trim() || input.session.sessionId
+  const identity = input.identity ?? {}
+  return {
+    botId: input.bot.id,
+    botName: input.bot.name,
+    actorId,
+    ...(input.projectInfo.projectKey ? { projectKey: input.projectInfo.projectKey } : {}),
+    ...(input.projectInfo.projectName ? { projectName: input.projectInfo.projectName } : {}),
+    ...(input.projectInfo.repoRoot ? { repoRoot: input.projectInfo.repoRoot } : {}),
+    ...(identity.worktreeId ? { worktreeId: identity.worktreeId } : {}),
+    ...(identity.runId ? { runId: identity.runId } : {}),
+    ...(identity.dispatchId ? { dispatchId: identity.dispatchId } : {}),
+    ...(identity.caller ? { caller: { ...identity.caller } } : {}),
+    sessionId: input.session.sessionId,
+    lineageRootId,
+    sessionRole: input.sessionRole,
+    permissions: { ...input.permissions }
+  }
+}

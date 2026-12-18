@@ -30,6 +30,7 @@ export type MemoryScopeContextGrantInput = {
   normalizeForAntigravity?: boolean
   keepFor?: ToolRelayKeep
   validate?: () => Promise<MemoryScopeContext | null>
+  recheck?: () => Promise<MemoryScopeContext | null>
   channelId?: string
   validateChannel?: () => Promise<MemoryScopeChannelValidation>
   confirmChannel?: (ctx: MemoryScopeContext) => MemoryScopeChannelConfirmation

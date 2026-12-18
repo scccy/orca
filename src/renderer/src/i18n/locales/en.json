@@ -3594,7 +3594,65 @@
       "prBotRevokedToast": "PRBot project authorization revoked.",
       "prBotSelectBot": "Select PRBot",
       "prBotsDescription": "Authorize a bot chat to manage one project. Each PRBot can bind to only one project; multiple PRBots may share a project.",
-      "prBotsTitle": "PRBot project authorizations"
+      "prBotsTitle": "PRBot project authorizations",
+      "workerState": {
+        "inactive": "Not running",
+        "running": "Running",
+        "restarting": "Restarting",
+        "errored": "Error",
+        "builtin": "Built-in"
+      },
+      "migrationBotStatus": {
+        "ready": "Ready",
+        "blocked": "Blocked",
+        "alreadyMigrated": "Already migrated"
+      },
+      "migrationResultStatus": {
+        "migrated": "Migrated",
+        "alreadyMigrated": "Already migrated",
+        "failed": "Failed",
+        "skipped": "Skipped"
+      },
+      "migrationFailureKind": {
+        "unreachable": "Service unreachable",
+        "invalidCredentials": "Invalid credentials",
+        "missingCapability": "Required capability not declared",
+        "stalePreview": "Preview is stale; preview again",
+        "expiredPreview": "Preview expired; preview again",
+        "notAuthorized": "Not authorized",
+        "unsupported": "Not supported by this plugin",
+        "providerDisabled": "Plugin disabled",
+        "noSource": "No native memory to migrate",
+        "sourceUnreadable": "Source memory unreadable",
+        "providerError": "Plugin returned an error",
+        "recallUnverified": "Recall not verified"
+      },
+      "migrationState": {
+        "none": "not migrated",
+        "previewed": "previewed",
+        "completed": "completed",
+        "failed": "failed",
+        "cancelled": "cancelled"
+      },
+      "blocker": {
+        "noBots": "No bots on this host yet",
+        "notAuthorized": "Not authorized",
+        "providerNotInstalled": "Memory plugin not installed",
+        "providerDisabled": "Memory plugin disabled",
+        "missingRecall": "Plugin does not support recall",
+        "missingWrite": "Plugin does not support write",
+        "missingSessionMcp": "Session MCP is unavailable",
+        "missingAdminSecret": "Missing admin secret: {{key}}",
+        "missingAdminConfig": "Missing admin config: {{key}}",
+        "missingBotSecret": "Missing bot secret: {{key}}",
+        "missingBotConfig": "Missing bot config: {{key}}",
+        "migrationIncomplete": "Migration is incomplete",
+        "sourceUnreadable": "Source memory is unreadable",
+        "noSource": "No native memory to migrate",
+        "migrationInProgress": "Migration is already in progress",
+        "migrationStateConflict": "Migration state conflict; preview again to continue"
+      },
+      "invalidTakeoverStatus": "Invalid global takeover status."
     }
   },
   "menu": {

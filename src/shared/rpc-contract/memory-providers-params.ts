@@ -52,6 +52,14 @@ export const MemoryProvidersDescribeBotScopesParams = lazyZodSchema(() =>
   })
 )
 
+export const MemoryProvidersDispatchToolsParams = lazyZodSchema(() =>
+  z
+    .object({
+      dispatchId: z.string().min(1)
+    })
+    .strict()
+)
+
 export const MemoryProvidersProvisionBotKeyParams = lazyZodSchema(() =>
   z.object({
     botId: z.string().min(1),

@@ -16,6 +16,8 @@ import {
   providerDiagnosisBadgeInfo,
   providerStatusBadgeInfo
 } from './memory-provider-presentation'
+import { workerStateBadgeInfo } from './memory-provider-status-presentation'
+import { LocalizedCodeText } from './MemoryCodeLabel'
 import { MemoryProviderSchemaForm } from './MemoryProviderSchemaForm'
 import { MemoryPluginOnboardingPanel } from './MemoryPluginOnboardingPanel'
 
@@ -121,7 +123,15 @@ export function MemoryPluginRow(props: MemoryPluginRowProps): React.JSX.Element 
                   ? t('settings.memory.pluginEnabled', 'Enabled')
                   : t('settings.memory.pluginDisabled', 'Disabled')}
               </Badge>
-              <Badge variant="compactSubtle">{provider.workerState}</Badge>
+              <Badge
+                variant={workerStateBadgeInfo(provider.workerState, t).variant}
+                title={provider.workerState}
+              >
+                <LocalizedCodeText
+                  label={workerStateBadgeInfo(provider.workerState, t).label}
+                  code={provider.workerState}
+                />
+              </Badge>
             </div>
             {descriptor.summary ? (
               <p className="text-xs text-muted-foreground">{descriptor.summary}</p>

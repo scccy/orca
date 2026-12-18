@@ -513,3 +513,35 @@ describe('worker memory review fixes', () => {
     expect(value.upstream.calls.length).toBe(callsBefore)
   })
 })
+
+import { registerS08T01Cases } from './worker-memory-s08-t01.test-cases'
+import { registerS08T01Ac03Cases } from './worker-memory-s08-t01-ac03.test-cases'
+import { registerS08T02Ac01Cases } from './worker-memory-s08-t02-ac01.test-cases'
+import { registerS08T02Ac03Cases } from './worker-memory-s08-t02-ac03.test-cases'
+import { registerS08T01BindingCases } from './worker-memory-s08-t01-binding.test-cases'
+import { registerS08T02AuthCases } from './worker-memory-s08-t02-auth.test-cases'
+import { registerS08T02PrivateCases } from './worker-memory-s08-t02-private.test-cases'
+import { registerS08T02LateCases } from './worker-memory-s08-t02-late.test-cases'
+import { registerS08McpContractCases } from './worker-memory-s08-mcp-contract.test-cases'
+import { registerS08DispatchPermissionCases } from './worker-memory-s08-dispatch-permissions.test-cases'
+import { registerS08ExperienceMcpCases } from './worker-memory-s08-experience-mcp.test-cases'
+import { registerS08T02GrantCases } from './worker-memory-s08-t02-grant.test-cases'
+import { registerS08T02GrantGapCases } from './worker-memory-s08-t02-grant-gap.test-cases'
+import { registerS08T02GrantLifecycleCases } from './worker-memory-s08-t02-grant-lifecycle.test-cases'
+import { registerS08DispatchCredentialCases } from './worker-memory-s08-dispatch-credentials.test-cases'
+
+registerS08T01Cases(harness)
+registerS08T01Ac03Cases(harness)
+registerS08T02Ac01Cases(harness)
+registerS08T02Ac03Cases(harness)
+registerS08T01BindingCases(harness)
+registerS08T02AuthCases(harness)
+registerS08T02PrivateCases(harness)
+registerS08T02LateCases(harness)
+registerS08McpContractCases(harness)
+registerS08DispatchPermissionCases(harness)
+registerS08ExperienceMcpCases(harness)
+registerS08T02GrantCases(harness)
+registerS08T02GrantGapCases(harness)
+registerS08T02GrantLifecycleCases(harness)
+registerS08DispatchCredentialCases(harness)

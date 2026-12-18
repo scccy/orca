@@ -43,7 +43,8 @@ const SESSION_EVIDENCE_METHODS: ReadonlySet<string> = new Set([
   'automation.update',
   ...BOT_ITEM_WRITE_METHOD_NAMES,
   ...CONNECTOR_POST_METHOD_NAMES,
-  ...MEMORY_PROVIDER_PR_BOT_KNOWLEDGE_METHOD_NAMES
+  ...MEMORY_PROVIDER_PR_BOT_KNOWLEDGE_METHOD_NAMES,
+  'memoryProviders.dispatchTools'
 ])
 
 const BOT_ITEM_READS: ReadonlySet<string> = new Set(BOT_ITEM_READ_METHOD_NAMES)

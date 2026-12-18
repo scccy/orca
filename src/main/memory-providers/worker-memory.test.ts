@@ -159,6 +159,7 @@ describe('structured worker memory', () => {
     ).rejects.toThrow('Worker memory binding bot does not match trusted dispatch identity')
 
     const worker = await bind(value, { agent: 'codex', sessionId: 'worker-security-session' })
+    const callsBeforeSpoof = value.upstream.calls.length
     const spoofed = await mcpCall(
       worker.tools,
       { tool: 'recall', query: 'alpha-secret-marker' },
@@ -173,8 +174,11 @@ describe('structured worker memory', () => {
         'x-fake-key': 'bot-key-bot-b-secret'
       }
     )
-    expect(spoofed.status).toBe(200)
-    expect(JSON.stringify(spoofed.json.items)).toContain('alpha-secret-marker')
+    expect(spoofed.status).toBe(403)
+    expect(value.upstream.calls.length).toBe(callsBeforeSpoof)
+    const legal = await mcpCall(worker.tools, { tool: 'recall', query: 'alpha-secret-marker' })
+    expect(legal.status).toBe(200)
+    expect(JSON.stringify(legal.json.items)).toContain('alpha-secret-marker')
     const trustedCall = value.upstream.calls.at(-1)!
     expect(trustedCall.botId).toBe('bot-a')
     expect(trustedCall.role).toBe('worker-dispatch')

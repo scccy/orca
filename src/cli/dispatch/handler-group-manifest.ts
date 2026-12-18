@@ -274,7 +274,8 @@ export const HANDLER_GROUPS: readonly HandlerGroup[] = [
       'memory status',
       'memory bridge',
       'memory bridge-mcp',
-      'memory project'
+      'memory project',
+      'memory dispatch'
     ],
     load: async () => (await import('../memory/cli-handlers.js')).MEMORY_HANDLERS
   },
