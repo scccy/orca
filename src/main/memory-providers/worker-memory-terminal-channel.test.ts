@@ -704,3 +704,7 @@ describe('ORCA-43..48 worker memory host path', () => {
     }
   })
 })
+
+import { registerS08TerminalCases } from './worker-memory-s08-terminal.test-cases'
+
+registerS08TerminalCases()

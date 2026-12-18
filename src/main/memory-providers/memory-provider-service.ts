@@ -1,13 +1,6 @@
-import { realpath } from 'node:fs/promises'
-import { sep } from 'node:path'
 import type { Bot } from '../../shared/bot-types'
 import { botNativeMemoryOn } from '../../shared/memory-providers/memory-provider-schemas'
-import type {
-  MemoryScopeContext,
-  MemorySessionRole
-} from '../../shared/memory-providers/memory-provider-schemas'
-import { folderWorkspaceKey } from '../../shared/workspace/identity/workspace-scope'
-import { botHomeFolder, botsRootFolder } from '../bots/bot-home'
+import type { MemorySessionRole } from '../../shared/memory-providers/memory-provider-schemas'
 import { botToolRelay } from '../bots/tool-relay/bot-tool-relay'
 import {
   defaultMemoryProviderConfigPath,
@@ -19,10 +12,20 @@ import {
   MemoryCredentialStore
 } from './memory-credential-store'
 import { resolveDispatchBotIdFor, resolveProviderProjectLink } from './memory-provider-bot-identity'
+import type { ProviderLinkBinding } from './memory-provider-bot-identity'
 import { type MemoryProviderPluginHost, MemoryProviderRegistry } from './memory-provider-registry'
 import { MemoryRuntimeCoordinator } from './memory-runtime-coordinator'
 import { ScopeResolver, type ScopeResolverDeps } from './scope-resolver'
-import { resolveProjectKeyForDirectory } from './memory-scope-resolution'
+import {
+  resolveDispatchAccess as resolveDispatchAccessFor,
+  type DispatchAccessResult,
+  type DispatchAccessTrust
+} from './memory-dispatch-access'
+import {
+  resolveDispatchMemoryToolsFor,
+  type DispatchMemoryToolsResult
+} from './memory-dispatch-tools'
+import type { ToolRelayKeep } from '../bots/tool-relay/bot-tool-relay-fronts'
 import type { SessionMcpTools } from '../mcp-servers/session-mcp-tools'
 import type {
   BindWorkerMemoryInput,
@@ -34,6 +37,13 @@ import type {
   WorkerTerminalMemoryChannelRegistry
 } from './worker-terminal-memory-channels'
 import { WorkerMemoryHost, type MemoryProviderRelay } from './worker-memory-host'
+import {
+  resolveServiceBotScope,
+  serviceBotFolder,
+  serviceBotProjectKeys,
+  serviceIsBotFolderContained
+} from './memory-provider-service-scope'
+import { DispatchMemoryBindings } from './memory-dispatch-bindings'
 
 export type MemoryProviderServiceDeps = Omit<ScopeResolverDeps, 'bots'> & {
   userDataPath: string
@@ -51,6 +61,7 @@ export class MemoryProviderService {
   readonly coordinator: MemoryRuntimeCoordinator
   private readonly relay: MemoryProviderRelay
   private readonly workers: WorkerMemoryHost
+  private readonly dispatchBindings = new DispatchMemoryBindings()
 
   constructor(private readonly deps: MemoryProviderServiceDeps) {
     this.configStore = new MemoryProviderConfigStore(
@@ -75,10 +86,20 @@ export class MemoryProviderService {
       resolveGitCommonDir: deps.resolveGitCommonDir,
       resolveRealPath: deps.resolveRealPath,
       defaultActorId: deps.defaultActorId,
-      resolveProjectLink: (bot, projectKey) => this.resolveProjectLink(bot, projectKey)
+      resolveProjectLink: (bot, projectKey, binding) =>
+        binding
+          ? this.resolveProjectLink(bot, projectKey, binding)
+          : this.resolveProjectLink(bot, projectKey)
     })
     this.relay = deps.relay ?? botToolRelay
-    this.coordinator = new MemoryRuntimeCoordinator(this.registry, this.scopeResolver, this.relay)
+    const recordDispatchBinding = (binding: Parameters<DispatchMemoryBindings['record']>[0]) =>
+      this.dispatchBindings.record(binding)
+    this.coordinator = new MemoryRuntimeCoordinator(
+      this.registry,
+      this.scopeResolver,
+      this.relay,
+      recordDispatchBinding
+    )
     this.workers = new WorkerMemoryHost({
       bots: deps.bots,
       getTerminalProcessIncarnation: deps.getTerminalProcessIncarnation,
@@ -86,7 +107,8 @@ export class MemoryProviderService {
       coordinator: this.coordinator,
       registry: this.registry,
       scopeResolver: this.scopeResolver,
-      resolveDispatchBotId: (dispatchId) => this.resolveDispatchBotId(dispatchId)
+      resolveDispatchBotId: (dispatchId) => this.resolveDispatchBotId(dispatchId),
+      recordDispatchBinding
     })
   }
 
@@ -95,7 +117,7 @@ export class MemoryProviderService {
   }
 
   botFolder(bot: Pick<Bot, 'folder'>): string {
-    return botHomeFolder(bot, this.deps.botsRoot?.())
+    return serviceBotFolder(this.deps, bot)
   }
 
   getBot(botId: string): Bot | undefined {
@@ -119,31 +141,11 @@ export class MemoryProviderService {
   }
 
   async isBotFolderContained(bot: Pick<Bot, 'folder'>): Promise<boolean> {
-    const root = await realpath(this.deps.botsRoot?.() ?? botsRootFolder()).catch(() => null)
-    const folder = await realpath(this.botFolder(bot)).catch(() => null)
-    if (!root || !folder) {
-      return false
-    }
-    return folder === root || folder.startsWith(`${root}${sep}`)
+    return serviceIsBotFolderContained(this.deps, bot)
   }
 
   async botProjectKeys(bot: Bot): Promise<string[]> {
-    const keys = new Set<string>()
-    if (!bot.projectId) {
-      return []
-    }
-    keys.add(bot.projectId)
-    const project = this.deps.getProjects?.().find((candidate) => candidate.id === bot.projectId)
-    const repoId = project?.members?.[0]?.repoId ?? project?.sourceRepoIds?.[0]
-    const repo = repoId ? this.deps.getRepo?.(repoId) : undefined
-    if (repo?.path) {
-      try {
-        keys.add((await resolveProjectKeyForDirectory(this.deps, repo.path)).projectKey)
-      } catch {
-        // Unreadable project repo still keeps the explicit project id binding.
-      }
-    }
-    return [...keys]
+    return serviceBotProjectKeys(this.deps, bot)
   }
 
   async resolveBotScope(input: {
@@ -152,26 +154,8 @@ export class MemoryProviderService {
     workspaceId?: string
     sessionRole?: MemorySessionRole
     actorId?: string
-  }): Promise<{ bot: Bot; ctx: MemoryScopeContext }> {
-    const bot = this.deps.bots().find((entry) => entry.id === input.botId)
-    if (!bot) {
-      throw new Error(`Bot ${input.botId} not found`)
-    }
-    const workspaceId = input.workspaceId ?? folderWorkspaceKey(bot.folderWorkspaceId)
-    const resolved = await this.scopeResolver.resolve({
-      sessionId: `rpc:${bot.id}`,
-      workspaceId,
-      launchDirectory: botHomeFolder(bot, this.deps.botsRoot?.()),
-      sessionRole: input.sessionRole ?? 'bot-chat',
-      actorId: input.actorId
-    })
-    if (!resolved) {
-      throw new Error(`Could not resolve memory scope for bot ${input.botId}`)
-    }
-    return {
-      bot: resolved.bot,
-      ctx: input.projectKey ? { ...resolved.ctx, projectKey: input.projectKey } : resolved.ctx
-    }
+  }) {
+    return resolveServiceBotScope(this.deps, this.scopeResolver, input)
   }
 
   resolveCallerBotId(callerSessionId: string | null | undefined): string | null {
@@ -181,8 +165,12 @@ export class MemoryProviderService {
     return this.deps.bots().find((bot) => bot.chatSessionId === callerSessionId)?.id ?? null
   }
 
-  resolveProjectLink(bot: Bot, projectKey: string): Promise<'ro' | 'rw' | null> {
-    return resolveProviderProjectLink(this.registry, bot, projectKey)
+  resolveProjectLink(
+    bot: Bot,
+    projectKey: string,
+    binding?: ProviderLinkBinding
+  ): Promise<'ro' | 'rw' | null> {
+    return resolveProviderProjectLink(this.registry, bot, projectKey, binding)
   }
 
   resolveDispatchBotId(dispatchId: string): string | null {
@@ -293,27 +281,55 @@ export class MemoryProviderService {
     return this.workers.adoptWorkerTerminalMemory(input)
   }
 
-  resolveWorkerMemoryTools(input: {
-    binding: Pick<
-      WorkerMemoryBinding,
-      | 'sessionId'
-      | 'dispatchId'
-      | 'worktreeId'
-      | 'launchDirectory'
-      | 'instanceId'
-      | 'terminalHandle'
-    >
-    provider: string
-    workspaceId: string
-    launchDirectory: string
-    ttlMs?: number
-  }): Promise<SessionMcpTools> {
+  resolveWorkerMemoryTools(
+    input: Parameters<WorkerMemoryHost['resolveWorkerMemoryTools']>[0]
+  ): Promise<SessionMcpTools> {
     return this.workers.resolveWorkerMemoryTools(input)
+  }
+
+  defaultActorId(): string {
+    return this.deps.defaultActorId?.()?.trim() || 'owner'
+  }
+
+  resolveDispatchAccess(
+    trust: DispatchAccessTrust,
+    dispatchId: string
+  ): Promise<DispatchAccessResult> {
+    return resolveDispatchAccessFor(
+      {
+        ...this.deps,
+        getWorkerMemoryBinding: (sessionId) => this.getWorkerMemoryBinding(sessionId),
+        getDispatchBinding: (dispatchId) => this.dispatchBindings.get(dispatchId),
+        resolveProjectLink: (bot, projectKey, binding) =>
+          binding
+            ? this.resolveProjectLink(bot, projectKey, binding)
+            : this.resolveProjectLink(bot, projectKey)
+      },
+      trust,
+      dispatchId
+    )
+  }
+
+  async resolveDispatchMemoryTools(input: {
+    trust: DispatchAccessTrust
+    dispatchId: string
+    ttlMs?: number
+    keepFor?: ToolRelayKeep
+  }): Promise<DispatchMemoryToolsResult> {
+    return resolveDispatchMemoryToolsFor(
+      {
+        resolveDispatchAccess: (trust, dispatchId) => this.resolveDispatchAccess(trust, dispatchId),
+        registry: this.registry,
+        relay: this.relay
+      },
+      input
+    )
   }
 
   dispose(): void {
     this.registry.dispose()
     this.workers.bindings.clear()
     this.workers.channels.clear()
+    this.dispatchBindings.clear()
   }
 }

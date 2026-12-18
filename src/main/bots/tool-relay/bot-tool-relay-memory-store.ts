@@ -23,6 +23,7 @@ export type MemoryScopeRelayGrant = {
   expiresAt: number
   bindingInstanceId?: string
   validate?: () => Promise<MemoryScopeContext | null>
+  recheck?: () => Promise<MemoryScopeContext | null>
   channelId?: string
   validateChannel?: () => Promise<MemoryScopeChannelValidation>
   confirmChannel?: (ctx: MemoryScopeContext) => MemoryScopeChannelConfirmation
@@ -40,6 +41,7 @@ export class MemoryScopeRelayStore {
     bindingInstanceId?: string
     ttlMs?: number
     validate?: () => Promise<MemoryScopeContext | null>
+    recheck?: () => Promise<MemoryScopeContext | null>
     channelId?: string
     validateChannel?: () => Promise<MemoryScopeChannelValidation>
     confirmChannel?: (ctx: MemoryScopeContext) => MemoryScopeChannelConfirmation
@@ -62,6 +64,7 @@ export class MemoryScopeRelayStore {
       expiresAt,
       ...(input.bindingInstanceId ? { bindingInstanceId: input.bindingInstanceId } : {}),
       ...(input.validate ? { validate: input.validate } : {}),
+      ...(input.recheck ? { recheck: input.recheck } : {}),
       ...(input.channelId ? { channelId: input.channelId } : {}),
       ...(input.validateChannel ? { validateChannel: input.validateChannel } : {}),
       ...(input.confirmChannel ? { confirmChannel: input.confirmChannel } : {}),

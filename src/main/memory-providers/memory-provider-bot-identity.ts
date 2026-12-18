@@ -1,23 +1,29 @@
 import type { Bot } from '../../shared/bot-types'
-import { isOrcaSessionId } from '../../shared/agent-session/identity/orca-session-address'
-import { botOfHomeWorkspace } from '../../shared/bots/bot-homes'
 import { withTimeout } from '../../shared/concurrency/promise-timeout-fallback'
-import { isBotOwnChat } from '../bots/bot-own-chat'
-import type { SessionPartyReader } from '../runtime/orchestration/addressing/session-party-reader'
-import { readAgentSessionRecordStore } from '../runtime/orchestration/addressing/session-lineage/structured-session-lineage'
 import type { MemoryProviderRegistry } from './memory-provider-registry'
+import { readDispatchRecord, resolveDispatchCreatorBotId } from './memory-dispatch-identity'
 import type { ScopeResolverDeps } from './scope-resolver'
+
+export type ProviderLinkBinding = {
+  providerId: string
+  botConfig?: Record<string, unknown>
+}
 
 /** Asks the active provider whether this bot is actually linked to a KB for the project. Fail closed. */
 export async function resolveProviderProjectLink(
   registry: MemoryProviderRegistry,
   bot: Bot,
-  projectKey: string
+  projectKey: string,
+  binding?: ProviderLinkBinding
 ): Promise<'ro' | 'rw' | null> {
-  if (!bot.externalMemory?.on || !bot.externalMemory.providerId) {
+  if (!bot.externalMemory?.on) {
     return null
   }
-  const providerId = bot.externalMemory.providerId
+  const providerId = binding?.providerId ?? bot.externalMemory.providerId
+  if (!providerId) {
+    return null
+  }
+  const botConfig = binding ? (binding.botConfig ?? {}) : (bot.externalMemory.botConfig ?? {})
   let entry
   try {
     entry = await registry.getActiveProvider(providerId)
@@ -40,7 +46,7 @@ export async function resolveProviderProjectLink(
           projectKey,
           adminConfig: auth.adminConfig,
           adminSecrets: auth.adminSecrets,
-          botConfig: bot.externalMemory.botConfig ?? {}
+          botConfig
         })
       ),
       Math.min(entry.recallTimeoutMs, 3000),
@@ -62,68 +68,12 @@ export function resolveDispatchBotIdFor(
   deps: Pick<ScopeResolverDeps, 'bots' | 'getOrchestrationDb' | 'getSessionRecord'>,
   dispatchId: string
 ): string | null {
-  const db = deps.getOrchestrationDb?.()
-  if (!db) {
-    return null
-  }
-  let creator: string | null = null
-  try {
-    let raw: unknown
-    try {
-      raw = db.db
-        .prepare(`SELECT creator_orca_session_id, status FROM dispatch_contexts WHERE id = ?`)
-        .get(dispatchId)
-    } catch {
-      raw = db.db
-        .prepare(`SELECT creator_orca_session_id FROM dispatch_contexts WHERE id = ?`)
-        .get(dispatchId)
-    }
-    if (!raw || typeof raw !== 'object') {
-      return null
-    }
-    if ('status' in raw && raw.status !== 'pending' && raw.status !== 'dispatched') {
-      return null
-    }
-    if ('creator_orca_session_id' in raw && typeof raw.creator_orca_session_id === 'string') {
-      creator = raw.creator_orca_session_id
-    }
-  } catch {
-    return null
-  }
-  if (!creator || !isOrcaSessionId(creator)) {
-    return null
-  }
-  try {
-    const worker = db.db
-      .prepare(`SELECT 1 FROM dispatch_contexts WHERE assignee_orca_session_id = ? LIMIT 1`)
-      .get(creator)
-    if (worker) {
-      return null
-    }
-  } catch {
-    return null
-  }
-  const bots = deps.bots()
-  const botChat = bots.find((candidate) => candidate.chatSessionId === creator)
-  if (botChat) {
-    return botChat.id
-  }
-  const record = deps.getSessionRecord?.(creator)
+  const record = readDispatchRecord(deps, dispatchId)
   if (!record) {
     return null
   }
-  const bot = botOfHomeWorkspace(bots, record.location.workspaceId)
-  if (!bot) {
+  if (record.status !== '' && record.status !== 'pending' && record.status !== 'dispatched') {
     return null
   }
-  if (bot.chatSessionId === creator) {
-    return bot.id
-  }
-  const store = readAgentSessionRecordStore()
-  const full = store?.getRecord(creator)
-  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: OrchestrationDbConnection exposes the session-party query surface isBotOwnChat reads.
-  if (!full || !store || !isBotOwnChat(full, db as unknown as SessionPartyReader, store)) {
-    return null
-  }
-  return bot.id
+  return resolveDispatchCreatorBotId(deps, record.creatorOrcaSessionId)
 }

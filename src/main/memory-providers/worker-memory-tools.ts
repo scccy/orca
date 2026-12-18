@@ -6,6 +6,7 @@ import type { ScopeResolver } from './scope-resolver'
 import type { WorkerMemoryBinding, WorkerMemoryBindingRegistry } from './worker-memory-bindings'
 import type { WorkerTerminalMemoryChannelRegistry } from './worker-terminal-memory-channels'
 import type { MemoryProviderRelay } from './worker-memory-host'
+import type { DispatchMemoryBindingRecord } from './memory-dispatch-bindings'
 
 export type ResolveWorkerMemoryToolsInput = {
   binding: Pick<
@@ -25,6 +26,7 @@ export type WorkerMemoryToolsHost = {
   scopeResolver: ScopeResolver
   bindings: WorkerMemoryBindingRegistry
   channels: WorkerTerminalMemoryChannelRegistry
+  recordDispatchBinding?: (binding: DispatchMemoryBindingRecord) => void
   getTerminalProcessIncarnation?: (terminalHandle: string) => string | null
 }
 
@@ -49,7 +51,12 @@ export function resolveWorkerTerminalMemoryTools(
         }
       : undefined
   return resolveCoordinatorSessionMemoryTools(
-    { registry: host.registry, scopeResolver: host.scopeResolver, relay: host.relay },
+    {
+      registry: host.registry,
+      scopeResolver: host.scopeResolver,
+      relay: host.relay,
+      ...(host.recordDispatchBinding ? { recordDispatchBinding: host.recordDispatchBinding } : {})
+    },
     {
       sessionId: input.binding.sessionId,
       provider: input.provider,

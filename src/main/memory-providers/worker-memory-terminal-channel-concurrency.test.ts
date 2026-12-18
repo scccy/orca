@@ -296,4 +296,153 @@ describe('terminal memory channel validation concurrency', () => {
       await h.cleanup()
     }
   })
+
+  it('S08/T02-AC02 serves same-Bot continuation with the permission intersection, rejects late requests without revoking the continued grant, and closes the channel on cross-Bot takeover and revocation', async () => {
+    const h = await setupHarness()
+    try {
+      const handle = `term-s08-ac02-${randomUUID()}`
+      const { tools, channel } = await createTerminalChannel(
+        h,
+        handle,
+        `terminal-worker:dispatch-a:${randomUUID()}`
+      )
+      const callsBefore = h.upstream.calls.length
+      const gate = pauseNextSessionMcpConfig(h)
+      const marker = `S08-AC02-LATE-${randomUUID()}`
+      const pending = mcpCall(tools, { tool: 'write', content: marker })
+      await gate.entered
+      expect(await adoptSameBot(h, handle)).toBeUndefined()
+      gate.release()
+      expect((await pending).status).toBe(401)
+      expect(h.upstream.calls.length).toBe(callsBefore)
+      expect(
+        (h.upstream.banks.get('bank-bot-a') ?? []).some((entry) => entry.content === marker)
+      ).toBe(false)
+      const retained = h.service.workerTerminalChannels.get(channel.id)
+      expect(retained).toMatchObject({ active: true })
+      expect(retained?.revokedReason).toBeUndefined()
+      expect(retained?.audit.map((entry) => entry.event)).toEqual(['created', 'continued'])
+
+      const activeBinding = h.service.workerBindings
+        .listActive()
+        .find((entry) => entry.terminalHandle === handle)!
+      expect(activeBinding.dispatchId).toBe('dispatch-a2')
+      expect((await mcpCall(tools, { tool: 'write', content: 'S08-AC02-NEW' })).status).toBe(200)
+      const newCall = h.upstream.calls.at(-1)!
+      expect(newCall.scope).toMatchObject({
+        botId: 'bot-a',
+        worktreeId: h.sharedDir,
+        runId: 'run-a',
+        dispatchId: 'dispatch-a2',
+        caller: { kind: 'worker', id: activeBinding.sessionId }
+      })
+
+      const projectKey = (await h.service.scopeResolver.resolveProjectKeyForDirectory(h.sharedDir))
+        .projectKey
+      h.bots[0]!.externalMemory!.linkedProjectKeys = [projectKey]
+      h.bots[0]!.projectId = undefined
+      expect((await mcpCall(tools, { tool: 'recall', query: 'S08-AC02-NEW' })).status).toBe(200)
+      const recallCall = h.upstream.calls.at(-1)!
+      expect(recallCall.scope.permissions).toEqual({
+        botPrivate: 'none',
+        botProject: 'none',
+        projectShared: 'ro',
+        sessionScratch: 'rw'
+      })
+      const callsBeforeDenied = h.upstream.calls.length
+      expect((await mcpCall(tools, { tool: 'write', content: 'S08-AC02-NARROWED' })).status).toBe(
+        403
+      )
+      expect(h.upstream.calls.length).toBe(callsBeforeDenied)
+
+      const warning = await adoptTerminalWorkerMemory({
+        runtime: { memoryProviders: h.service },
+        dispatchId: 'dispatch-b',
+        worktreeId: h.sharedDir,
+        terminalHandle: handle,
+        agent: 'codex'
+      })
+      expect(warning).toContain('adopted_process_cross_bot_memory_revoked')
+      expect(h.service.workerTerminalChannels.get(channel.id)).toMatchObject({
+        active: false,
+        revokedReason: 'cross_bot_takeover'
+      })
+      expect((await mcpCall(tools, { tool: 'recall', query: 'S08-AC02-NEW' })).status).toBe(401)
+
+      const handle2 = `term-s08-ac02-revoke-${randomUUID()}`
+      const revocable = await createTerminalChannel(
+        h,
+        handle2,
+        `terminal-worker:dispatch-a:${randomUUID()}`
+      )
+      await h.service.revokeWorkerMemoryBot('bot-a', 'bot_revoked')
+      expect(h.service.getActiveWorkerTerminalMemoryChannel(handle2)).toBeUndefined()
+      expect(
+        (await mcpCall(revocable.tools, { tool: 'recall', query: 'S08-AC02-NEW' })).status
+      ).toBe(401)
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  it('S08/T02-AC02 denies a terminal write paused after validation when project authorization narrows or the Provider switches before its body arrives, with zero forward', async () => {
+    const h = await setupHarness()
+    try {
+      const projectKey = (await h.service.scopeResolver.resolveProjectKeyForDirectory(h.sharedDir))
+        .projectKey
+      const handle = `term-s08-late-${randomUUID()}`
+      const { tools, channel } = await createTerminalChannel(
+        h,
+        handle,
+        `terminal-worker:dispatch-a:${randomUUID()}`
+      )
+      expect((await mcpCall(tools, { tool: 'write', content: 'S08-TERM-LATE-BASE' })).status).toBe(
+        200
+      )
+      const forwarded = h.upstream.calls.length
+      const entered = signalSessionMcpConfig(h)
+      const raw = startDelayedRawCall(tools, {
+        tool: 'write',
+        content: 'S08-TERM-LATE-NARROWED'
+      })
+      await entered
+      h.bots[0]!.externalMemory!.linkedProjectKeys = [projectKey]
+      h.bots[0]!.projectId = undefined
+      raw.sendBody()
+      expect((await raw.response).status).toBe(403)
+      expect(h.upstream.calls.length).toBe(forwarded)
+      expect(
+        (h.upstream.banks.get('bank-bot-a') ?? []).some(
+          (entry) => entry.content === 'S08-TERM-LATE-NARROWED'
+        )
+      ).toBe(false)
+      expect(h.service.workerTerminalChannels.get(channel.id)).toMatchObject({ active: true })
+      expect((await mcpCall(tools, { tool: 'recall', query: 'S08-TERM-LATE-BASE' })).status).toBe(
+        200
+      )
+      expect(h.upstream.calls.at(-1)!.scope.permissions).toEqual({
+        botPrivate: 'none',
+        botProject: 'none',
+        projectShared: 'ro',
+        sessionScratch: 'rw'
+      })
+      const forwardedNarrowed = h.upstream.calls.length
+      const enteredSwitch = signalSessionMcpConfig(h)
+      const rawSwitch = startDelayedRawCall(tools, {
+        tool: 'recall',
+        query: 'S08-TERM-LATE-BASE'
+      })
+      await enteredSwitch
+      h.bots[0]!.externalMemory!.providerId = 'fake-mem-alt'
+      rawSwitch.sendBody()
+      expect((await rawSwitch.response).status).toBe(404)
+      expect(h.upstream.calls.length).toBe(forwardedNarrowed)
+      expect(h.service.workerTerminalChannels.get(channel.id)).toMatchObject({
+        active: false,
+        revokedReason: 'provider_changed'
+      })
+    } finally {
+      await h.cleanup()
+    }
+  })
 })

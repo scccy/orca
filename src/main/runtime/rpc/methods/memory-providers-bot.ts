@@ -19,9 +19,11 @@ import {
   resolveBotAndProviderId
 } from './memory-providers-bot-query'
 import { MEMORY_PROVIDER_SYNC_KB_METHODS } from './memory-providers-sync-kb'
+import { MEMORY_PROVIDER_DISPATCH_METHODS } from './memory-providers-dispatch'
 
 export const MEMORY_PROVIDER_BOT_METHODS = [
   ...MEMORY_PROVIDER_BOT_QUERY_METHODS,
+  ...MEMORY_PROVIDER_DISPATCH_METHODS,
   defineMethod({
     name: 'memoryProviders.provisionBotKey',
     ...notShared('host-admin'),

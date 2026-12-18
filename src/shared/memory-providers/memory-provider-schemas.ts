@@ -1,64 +1,32 @@
 import * as z from 'zod'
 import { lazyZodSchema } from '../schema/lazy-zod-schema'
 import { MEMORY_PROVIDER_STATUS_FAILURE_KINDS } from './memory-provider-diagnostics'
+import { MEMORY_AUTO_INJECT_MODES, MemoryScopeContextSchema } from './memory-scope-context-schema'
 
-export const MEMORY_SCOPE_PERMISSIONS = ['rw', 'ro', 'none'] as const
-export type MemoryScopePermission = (typeof MEMORY_SCOPE_PERMISSIONS)[number]
-
-export const MEMORY_SCOPE_BINDING_PERMISSIONS = ['rw', 'ro', 'local', 'none'] as const
-export type MemoryScopeBindingPermission = (typeof MEMORY_SCOPE_BINDING_PERMISSIONS)[number]
-
-export const MEMORY_SESSION_ROLES = [
-  'bot-chat',
-  'worker-dispatch',
-  'look-around',
-  'tidy-up'
-] as const
-export const MemorySessionRoleSchema = lazyZodSchema(() => z.enum(MEMORY_SESSION_ROLES))
-export type MemorySessionRole = (typeof MEMORY_SESSION_ROLES)[number]
-
-export const MEMORY_AUTO_INJECT_MODES = ['auto', 'manual', 'deep'] as const
-export type MemoryAutoInjectMode = (typeof MEMORY_AUTO_INJECT_MODES)[number]
+export {
+  MEMORY_AUTO_INJECT_MODES,
+  MEMORY_SCOPE_BINDING_PERMISSIONS,
+  MEMORY_SCOPE_CALLER_KINDS,
+  MEMORY_SCOPE_PERMISSIONS,
+  MEMORY_SESSION_ROLES,
+  MemoryScopeBindingSchema,
+  MemoryScopeCallerSchema,
+  MemoryScopeContextSchema,
+  MemoryScopePermissionsSchema,
+  MemorySessionRoleSchema,
+  type MemoryAutoInjectMode,
+  type MemoryScopeBinding,
+  type MemoryScopeBindingPermission,
+  type MemoryScopeCaller,
+  type MemoryScopeCallerKind,
+  type MemoryScopeContext,
+  type MemoryScopePermission,
+  type MemoryScopePermissions,
+  type MemorySessionRole
+} from './memory-scope-context-schema'
 
 export const MEMORY_PROVIDER_CONFIG_FIELD_TYPES = ['string', 'url', 'boolean', 'select'] as const
 export type MemoryProviderConfigFieldType = (typeof MEMORY_PROVIDER_CONFIG_FIELD_TYPES)[number]
-
-export const MemoryScopePermissionsSchema = lazyZodSchema(() =>
-  z.object({
-    botPrivate: z.enum(MEMORY_SCOPE_PERMISSIONS),
-    botProject: z.enum(MEMORY_SCOPE_PERMISSIONS),
-    projectShared: z.enum(MEMORY_SCOPE_PERMISSIONS),
-    sessionScratch: z.enum(MEMORY_SCOPE_PERMISSIONS)
-  })
-)
-export type MemoryScopePermissions = z.infer<typeof MemoryScopePermissionsSchema>
-
-export const MemoryScopeContextSchema = lazyZodSchema(() =>
-  z.object({
-    botId: z.string().min(1),
-    botName: z.string().min(1),
-    actorId: z.string().min(1),
-    projectKey: z.string().min(1).optional(),
-    projectName: z.string().min(1).optional(),
-    repoRoot: z.string().min(1).optional(),
-    sessionId: z.string().min(1),
-    lineageRootId: z.string().min(1),
-    sessionRole: z.enum(MEMORY_SESSION_ROLES),
-    permissions: MemoryScopePermissionsSchema
-  })
-)
-export type MemoryScopeContext = z.infer<typeof MemoryScopeContextSchema>
-
-export const MemoryScopeBindingSchema = lazyZodSchema(() =>
-  z.object({
-    id: z.string().min(1),
-    label: z.string().min(1),
-    permission: z.enum(MEMORY_SCOPE_BINDING_PERMISSIONS),
-    location: z.string(),
-    description: z.string()
-  })
-)
-export type MemoryScopeBinding = z.infer<typeof MemoryScopeBindingSchema>
 
 export const MemoryProviderConfigFieldOptionSchema = lazyZodSchema(() =>
   z.object({

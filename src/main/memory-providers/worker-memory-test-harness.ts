@@ -2,8 +2,10 @@ import { mkdtemp, mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Bot } from '../../shared/bot-types'
-import type { MemoryProvider } from '../../shared/memory-providers/memory-provider-interface'
-import type { MemoryProviderCapabilities } from '../../shared/memory-providers/memory-provider-schemas'
+import type {
+  MemoryMcpToolOperation,
+  MemoryProviderCapabilities
+} from '../../shared/memory-providers/memory-provider-schemas'
 import { folderWorkspaceKey } from '../../shared/workspace/identity/workspace-scope'
 import { BotToolRelay } from '../bots/tool-relay/bot-tool-relay'
 import Database from '../sqlite/sync-database'
@@ -15,22 +17,15 @@ import {
   tempDirs
 } from './worker-memory-test-support'
 import { startUpstream } from './worker-memory-test-upstream'
-
-type FakeMemoryState = {
-  beforeTurn: string[]
-  afterTurn: { botId: string; turnId: string; messages: number }[]
-  starts: { botId: string; sessionId: string; role: string }[]
-  ends: { botId: string; sessionId: string; role: string }[]
-  directRecall: number
-  directWrite: number
-  failBeforeTurn: boolean
-  failAfterTurn: boolean
-  kbLinks: Set<string> | null
-}
+import { createFakeMemoryProvider, type FakeMemoryState } from './worker-memory-test-fake-provider'
 
 export async function setupHarness(options?: {
   capabilities?: Partial<MemoryProviderCapabilities>
   slowWritePrefix?: string
+  defaultActorId?: string
+  toolOperations?: MemoryMcpToolOperation[]
+  extraTools?: string[]
+  authorizeUpstream?: (authorization: string) => boolean
 }) {
   const dir = await mkdtemp(join(tmpdir(), 'orca-worker-memory-'))
   const botsRoot = join(dir, 'bots')
@@ -148,8 +143,13 @@ export async function setupHarness(options?: {
     ]
   ])
 
+  const upstreamOptions = {
+    ...(options?.slowWritePrefix ? { slowWritePrefix: options.slowWritePrefix } : {}),
+    ...(options?.extraTools ? { extraTools: options.extraTools } : {}),
+    ...(options?.authorizeUpstream ? { authorizeUpstream: options.authorizeUpstream } : {})
+  }
   const upstream = await startUpstream(
-    options?.slowWritePrefix ? { slowWritePrefix: options.slowWritePrefix } : undefined
+    Object.keys(upstreamOptions).length > 0 ? upstreamOptions : undefined
   )
   const relay = new BotToolRelay((url, init) => fetch(url, init))
   const incarnations = new Map<string, string>()
@@ -158,10 +158,13 @@ export async function setupHarness(options?: {
     bots: () => bots,
     botsRoot: () => botsRoot,
     relay,
+    ...(options?.defaultActorId ? { defaultActorId: () => options.defaultActorId ?? 'owner' } : {}),
     getOrchestrationDb: () => ({ db }),
     getSessionRecord: (sessionId) => records.get(sessionId) ?? null,
     getProjects: () => projects,
     getRepo: (repoId) => repos.get(repoId),
+    resolveWorktreePath: (worktreeId) =>
+      worktreeId === 'W1' || worktreeId === 'W2' ? sharedDir : undefined,
     getTerminalProcessIncarnation: (handle) => incarnations.get(handle) ?? null
   })
 
@@ -170,108 +173,19 @@ export async function setupHarness(options?: {
     afterTurn: [],
     starts: [],
     ends: [],
+    ctxs: [],
     directRecall: 0,
     directWrite: 0,
     failBeforeTurn: false,
     failAfterTurn: false,
     kbLinks: null
   }
-  const provider: MemoryProvider = {
-    descriptor: {
-      id: 'fake-mem',
-      pluginId: 'fake.memory',
-      name: 'Fake Memory',
-      version: '1.0.0',
-      summary: 'Generic fake external memory provider for host tests',
-      capabilities: {
-        autoInject: true,
-        autoRetain: true,
-        sharedKnowledgeBase: true,
-        autoProvisionBotKey: false,
-        ...options?.capabilities
-      },
-      adminConfigSchema: [{ key: 'endpoint', label: 'Endpoint', type: 'url', required: true }],
-      botConfigSchema: [{ key: 'bank_id', label: 'Bank', type: 'string' }]
-    },
-    getStatus: async () => ({ ok: true, state: 'connected' }),
-    describeScopes: async () => [],
-    onSessionStart: async (ctx) => {
-      state.starts.push({ botId: ctx.botId, sessionId: ctx.sessionId, role: ctx.sessionRole })
-    },
-    onSessionEnd: async (ctx) => {
-      state.ends.push({ botId: ctx.botId, sessionId: ctx.sessionId, role: ctx.sessionRole })
-    },
-    beforeTurn: async (input) => {
-      if (state.failBeforeTurn) {
-        throw new Error('beforeTurn failed')
-      }
-      state.beforeTurn.push(input.ctx.botId)
-      return {
-        items: [{ id: 'auto', content: `auto-inject:${input.ctx.botId}`, scope: 'bot-private' }],
-        formattedContext: `[auto] auto-inject:${input.ctx.botId}`
-      }
-    },
-    afterTurn: async (input) => {
-      if (state.failAfterTurn) {
-        throw new Error('afterTurn failed')
-      }
-      state.afterTurn.push({
-        botId: input.ctx.botId,
-        turnId: input.turnId,
-        messages: input.messages.length
-      })
-    },
-    getSessionMcpConfig: async (ctx, auth) => {
-      const kbKey = ctx.projectKey ? `${ctx.botId}:${ctx.projectKey}` : ''
-      const kbLinked = kbKey !== '' && state.kbLinks?.has(kbKey) === true
-      return {
-        transport: 'http',
-        url: upstream.url,
-        headers: {
-          authorization: `Bearer ${auth?.botSecrets?.bot_key ?? ''}`,
-          'x-fake-bank': kbLinked ? `kb-${ctx.botId}` : String(auth?.botConfig?.bank_id ?? ''),
-          'x-fake-key': auth?.botSecrets?.bot_key ?? ''
-        }
-      }
-    },
-    sharedKnowledge: {
-      ensureProjectKB: async (input) => ({ ok: true, kbId: `kb-${input.projectKey}` }),
-      ingestProjectDocs: async () => ({ ingestedCount: 0, skippedCount: 0 }),
-      linkBotToProjectKB: async (input) => {
-        state.kbLinks?.add(`${input.botId}:${input.projectKey}`)
-        return { ok: true }
-      },
-      unlinkBotFromProjectKB: async (input) => {
-        state.kbLinks?.delete(`${input.botId}:${input.projectKey}`)
-        return { ok: true }
-      },
-      listLinkedKBs: async (input) => {
-        if (!input.projectKey || !input.botId) {
-          return []
-        }
-        if (state.kbLinks && !state.kbLinks.has(`${input.botId}:${input.projectKey}`)) {
-          return []
-        }
-        return [
-          {
-            projectKey: input.projectKey,
-            kbId: `kb-${input.projectKey}`,
-            name: 'Fake project KB',
-            linkedBotIds: [input.botId]
-          }
-        ]
-      }
-    },
-    recall: async () => {
-      state.directRecall++
-      return { items: [] }
-    },
-    write: async () => {
-      state.directWrite++
-      return { ok: true }
-    },
-    forget: async () => ({ ok: true })
-  }
+  const provider = createFakeMemoryProvider({
+    state,
+    upstreamUrl: upstream.url,
+    ...(options?.capabilities ? { capabilities: options.capabilities } : {}),
+    ...(options?.toolOperations ? { toolOperations: options.toolOperations } : {})
+  })
   service.registry.registerProvider(provider)
   await service.configStore.updateAdminConfig('fake-mem', { endpoint: 'https://fake-memory.test' })
   await service.credentialStore.setAdminSecrets('fake-mem', { root_key: 'root-secret' })

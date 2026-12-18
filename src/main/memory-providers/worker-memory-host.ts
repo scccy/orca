@@ -6,6 +6,7 @@ import type { SessionMcpTools } from '../mcp-servers/session-mcp-tools'
 import type { MemoryProviderRegistry } from './memory-provider-registry'
 import type { MemoryRuntimeCoordinator } from './memory-runtime-coordinator'
 import type { ScopeResolver } from './scope-resolver'
+import type { DispatchMemoryBindingRecord } from './memory-dispatch-bindings'
 import {
   WorkerMemoryBindingRegistry,
   type BindWorkerMemoryInput,
@@ -48,6 +49,7 @@ export type WorkerMemoryHostInput = {
   registry: MemoryProviderRegistry
   scopeResolver: ScopeResolver
   resolveDispatchBotId: (dispatchId: string) => string | null
+  recordDispatchBinding?: (binding: DispatchMemoryBindingRecord) => void
 }
 
 export class WorkerMemoryHost {

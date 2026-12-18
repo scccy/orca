@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { isDeepStrictEqual } from 'node:util'
 import type { RelayAdmission, RelayCall } from './bot-tool-relay-admission'
 import type { RelayMemoryPath } from './bot-tool-relay-grants'
 import { authorizeMcpBody } from './bot-tool-relay-memory-authorize'
@@ -21,6 +22,60 @@ export {
   SESSION_ENDED,
   type MemoryScopeRelayGrant
 } from './bot-tool-relay-memory-store'
+
+function asciiJson(value: unknown): string {
+  return JSON.stringify(value).replace(
+    /[\u0080-\uffff]/g,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`
+  )
+}
+
+function trustedIdentityHeaders(ctx: MemoryScopeRelayGrant['scopeCtx']): Record<string, string> {
+  return {
+    'x-orca-memory-bot-id': ctx.botId,
+    'x-orca-memory-session-id': ctx.sessionId,
+    'x-orca-memory-session-role': ctx.sessionRole,
+    ...(ctx.projectKey ? { 'x-orca-memory-project-key': ctx.projectKey } : {}),
+    ...(ctx.worktreeId ? { 'x-orca-memory-worktree-id': encodeURIComponent(ctx.worktreeId) } : {}),
+    ...(ctx.runId ? { 'x-orca-memory-run-id': encodeURIComponent(ctx.runId) } : {}),
+    ...(ctx.dispatchId ? { 'x-orca-memory-dispatch-id': encodeURIComponent(ctx.dispatchId) } : {}),
+    ...(ctx.caller
+      ? {
+          'x-orca-memory-caller-kind': ctx.caller.kind,
+          'x-orca-memory-caller-id': encodeURIComponent(ctx.caller.id)
+        }
+      : {})
+  }
+}
+
+function assertNoClientIdentityOverride(
+  req: IncomingMessage,
+  providerId: string,
+  ctx: MemoryScopeRelayGrant['scopeCtx']
+): void {
+  const expected: Record<string, string> = {
+    ...trustedIdentityHeaders(ctx),
+    'x-orca-memory-provider': providerId,
+    'x-orca-memory-scope': asciiJson(ctx)
+  }
+  const override = Object.entries(req.headers).find(([name, rawValue]) => {
+    if (!name.toLowerCase().startsWith('x-orca-memory-')) {
+      return false
+    }
+    const value = Array.isArray(rawValue) ? rawValue.join(', ') : (rawValue ?? '')
+    if (name === 'x-orca-memory-scope') {
+      try {
+        return !isDeepStrictEqual(JSON.parse(value), ctx)
+      } catch {
+        return true
+      }
+    }
+    return expected[name] !== value
+  })
+  if (override) {
+    throw new RelayRefusal(403, 'Memory tool call cannot override trusted Orca memory identity.')
+  }
+}
 
 export async function handleMemoryScopeRequest(deps: {
   req: IncomingMessage
@@ -78,6 +133,7 @@ export async function handleMemoryScopeRequest(deps: {
     throw new RelayRefusal(401, 'Memory scope authorization is no longer valid.')
   }
   const liveGrant: MemoryScopeRelayGrant = { ...scopeGrant, scopeCtx: liveScopeCtx }
+  assertNoClientIdentityOverride(req, liveGrant.providerId, liveGrant.scopeCtx)
   const confirmChannel = (): void => {
     if (!liveGrant.confirmChannel) {
       return
@@ -127,19 +183,25 @@ export async function handleMemoryScopeRequest(deps: {
       throw new RelayRefusal(401, 'Memory scope authorization is no longer valid.')
     }
     confirmChannel()
+    if (liveGrant.recheck) {
+      const rechecked = await liveGrant.recheck()
+      if (!rechecked || rechecked.botId !== scopeGrant.owner) {
+        if (bearer) {
+          store.revokeToken(bearer)
+        }
+        throw new RelayRefusal(401, 'Memory scope authorization is no longer valid.')
+      }
+      liveGrant.scopeCtx = rechecked
+    }
     if (body) {
       authorizeMcpBody(body, liveGrant.scopeCtx, liveGrant.upstream.toolOperations)
     }
+    const identityHeaders = trustedIdentityHeaders(liveGrant.scopeCtx)
     const scopeHeaders: Record<string, string> = {
       ...liveGrant.upstream.headers,
       'x-orca-memory-provider': liveGrant.providerId,
-      'x-orca-memory-bot-id': liveGrant.scopeCtx.botId,
-      'x-orca-memory-session-id': liveGrant.scopeCtx.sessionId,
-      'x-orca-memory-session-role': liveGrant.scopeCtx.sessionRole,
-      ...(liveGrant.scopeCtx.projectKey
-        ? { 'x-orca-memory-project-key': liveGrant.scopeCtx.projectKey }
-        : {}),
-      'x-orca-memory-scope': JSON.stringify(liveGrant.scopeCtx)
+      ...identityHeaders,
+      'x-orca-memory-scope': asciiJson(liveGrant.scopeCtx)
     }
     const upstream = await upstreamClient.sendUpstream(
       fetchUpstream,

@@ -1079,8 +1079,12 @@ channel permanently; old bearers fail closed and are never revived. An adopted p
 valid same-Bot channel reports a memory gap requiring a fresh worker terminal; Orca never injects
 memory tools into an unknown process or silently replaces it.
 
-The relay ignores any client-supplied `x-orca-memory-*` identity or scope headers and derives them
-from the live grant. For HTTP upstreams it accepts JSON-RPC MCP requests (single or array),
+The relay derives every identity value from the live grant and never trusts client-supplied
+`x-orca-memory-*` headers. A request that carries any `x-orca-memory-*` header which does not
+exactly match the live grant's value—including unknown names such as `x-orca-memory-actor-id`, a
+different Bot/session/dispatch/run/worktree identity, or a stale scope JSON—is refused with 403
+`Memory tool call cannot override trusted Orca memory identity.` before the provider is contacted,
+and no upstream call is made. For HTTP upstreams it accepts JSON-RPC MCP requests (single or array),
 allows read/list/initialize-style protocol methods and authorizes `tools/call` requests before
 contacting the provider. When the session MCP configuration declares `toolOperations`, it is the
 complete allowlist for `tools/call` (`{ name, access: 'read' | 'write', scope?: 'botPrivate' |
@@ -1088,10 +1092,292 @@ complete allowlist for `tools/call` (`{ name, access: 'read' | 'write', scope?: 
 tools; changing that table invalidates existing grants. When `toolOperations` is omitted, only the
 basic `recall` (read) and `write` (write) operations are permitted—management and unknown tool
 names are refused, never inferred. Arguments must not try to override bot, bank, project,
-knowledge-base, session, owner, workspace or permission identity at any nesting depth; excessively
-deep argument trees are refused too. Unknown or disallowed operations and operations outside the
-resolved scope are refused with 403 without an upstream call. Worker sessions reject stdio session
-MCP configuration; bot chat sessions keep their existing stdio support.
+knowledge-base, session, owner, workspace, permission, dispatch, run, worktree, actor or caller
+identity at any nesting depth (and deeper than 64 levels); excessively deep argument trees are
+refused too. Unknown or disallowed operations and operations outside the resolved scope are
+refused with 403 without an upstream call. Worker sessions reject stdio session MCP
+configuration; bot chat sessions keep their existing stdio support.
+
+### Dispatch identity and released-dispatch verifier tools (S08)
+
+`MemoryScopeContext` carries four additive optional fields alongside the existing `botId`
+(target Bot), `actorId` (host account/acting user, unchanged meaning), `projectKey` and effective
+`permissions`: `caller?: { kind: 'worker' | 'bot' | 'user'; id: string }`, `worktreeId?: string`,
+`runId?: string` and `dispatchId?: string`. Older plugins that ignore these fields keep working.
+The host only emits them from trusted records: an active structured or terminal Worker gets its
+binding `dispatchId`, the `dispatch_contexts.run_id` of that dispatch, the worktree from its
+binding or `worker_dispatches` (a recorded mismatch fails closed), and
+`caller: { kind: 'worker', id: sessionId }`; a trusted unbound Worker resolves the same way; a Bot
+own-chat session gets `caller: { kind: 'bot', id: botId }`. When no trusted source exists the
+field is omitted—never fabricated. Hooks and MCP tools for the same dispatch receive the same
+context.
+
+When forwarding to a plugin HTTP upstream the relay sends the full context as canonical ASCII JSON
+in `x-orca-memory-scope` (non-ASCII characters escaped as `\uXXXX`) and mirrors the identity as
+separate headers so callers never conflate `caller` with `actorId`: `x-orca-memory-worktree-id`,
+`x-orca-memory-run-id`, `x-orca-memory-dispatch-id`, `x-orca-memory-caller-kind` and
+`x-orca-memory-caller-id`. IDs in the mirror headers are percent-encoded with
+`encodeURIComponent` (they may contain `:` and non-ASCII characters); decode them with
+`decodeURIComponent`. `x-orca-memory-scope` is the authoritative complete context; a mirror
+header is present only when its field is present in that context.
+
+The generic host entry for released dispatches is the `memoryProviders.dispatchTools` RPC method;
+the main Bot's CLI path is `orca memory dispatch --dispatch <id> [--json]` (run from its own chat;
+the host injects the authenticated session evidence and the CLI sends only `{ dispatchId }`).
+Its params are strictly `{ dispatchId: string }`: clients select only the target dispatch
+reference and perform the business read/write through the returned MCP server; they cannot pass a
+caller, session, permissions, directory or TTL to influence authorization. The caller identity is
+injected by the authenticated host channel: an agent session caller is verified from the host
+session evidence (`ORCA_AGENT_SESSION_ID`) and must be the original dispatch main Bot's own chat
+with current ownership of and a verified link to the original project. A person caller is an
+authenticated desktop/owner caller, or a shared-teammate human on a paired device whose
+`bot-share` caller scope targets the original Bot and whose accepted account share is still usable.
+The method is shared with `SHARE_SELF` (teammate class `own`), so bot-share admission reaches the
+handler; the handler itself still requires the accepted share of the target Bot and rejects a
+missing/revoked share with `caller_not_allowed`. `SHARE_SELF` does not itself grant private memory
+or cross-Bot access: a caller scope naming another Bot (even when that account also holds a usable
+share of that other Bot), a missing accepted share of the target Bot, or a share removed after
+issuance all fail with `caller_not_allowed` and zero upstream forwards; shared humans still receive
+`botPrivate: 'none'` and `botProject: 'none'`. Worker sessions, other Bots, forged params and
+unauthorized callers are rejected. The original dispatch is located from its `dispatch_contexts`
+record and recorded worktree (never from today's directory or a newer dispatch).
+
+The first time a Worker dispatch resolves an HTTP session MCP configuration, the host records an
+immutable dispatch binding snapshot keyed by `dispatchId` (first write wins): Bot, project
+(`projectKey`, `projectName?`, `repoRoot?`), worktree, run, concrete Worker permissions, Provider id,
+`botConfig` and the upstream MCP configuration. Verifier access (`memoryProviders.dispatchTools`)
+always resolves the target from that snapshot plus the dispatch record; missing or conflicting
+snapshots fail with `invalid_dispatch` and never fall back to the current directory, a newer
+dispatch, the Bot's current mapping or a newly created Bank. Redispatching, starting a new run,
+switching the Bot's Provider, changing project mapping or clearing the Bot's linked properties does
+not reroute or rewrite D1: the current Provider must still be active and its current configuration
+must match the snapshotted upstream, and the project link is re-verified with the snapshotted
+Provider binding, otherwise the entry or a later recheck fails with `project_not_authorized` or
+`provider_unavailable` and zero upstream forwards. Automatic/worker grants for the latest dispatch
+continue to use their own current binding. The result is
+`{ ok: true, botId, dispatchId, runId, worktreeId?, ctx, tools }` or
+`{ ok: false, reason, message }` with `reason` one of `invalid_dispatch`, `invalid_caller`,
+`worker_caller`, `caller_not_allowed`, `project_not_authorized`, `provider_unavailable` or
+`tools_unavailable`. Before granting and again after reading each forwarded request body the host
+re-checks the original binding, caller identity, accepted share, current project ownership/link
+and live Provider configuration; revoking the main Bot's current project ownership, the project
+link/provider configuration, the human's account share or the caller's authorization makes the
+issued token fail with 401/403 and zero upstream forwards. Old credentials, tokens issued before a
+revocation, forged identity args/headers and impersonated callers all fail with zero upstream
+forwards.
+
+Snapshot timing, cleanup and restart limits: the snapshot exists only after that Worker dispatch
+resolves HTTP session MCP tools (a dispatch released before any Worker resolution has no snapshot
+and is rejected as `invalid_dispatch`); it is first-write-wins and is not rewritten by later
+redispatches, Provider changes or project mapping edits. The store is process-local in-memory,
+cleared as a whole by `MemoryProviderService.dispose()` (not per dispatch on release), and lost on
+process restart. A restarted host therefore cannot serve released dispatches without a fresh
+recorded snapshot; this is an explicit limit, not a fallback to current directory/Provider/Bank.
+The snapshot contains no host-issued Worker relay grant token and no caller authorization; it
+retains the original Provider upstream configuration (including that Provider's own headers
+returned by `getSessionMcpConfig`) only as sanitized internal config-matching material:
+session-scoped auth headers (`authorization`, `proxy-authorization`, `cookie`, `set-cookie`) are
+stored as `<session-scoped>`, credential-like headers (`x-fake-key`, `x-orca-bot-key`, etc.) and
+args/env are stored as `sha256:<hex>` hashes, secret `botConfig` keys are dropped, and
+non-sensitive static headers such as bank selectors are kept for matching only. Current config
+validation requires a non-empty session auth header and matching URL/transport/toolOperations and
+static header/arg shape, so a Provider that issues a different per-session Bearer credential (for
+example a loopback MCP server credential) remains compatible while static header or Provider
+drift returns `provider_unavailable` with zero forwards. Snapshot material is never exposed in the
+RPC result, MCP client tools, lifecycle events or logs: the client receives
+only the host relay URL and its own short-lived grant bearer (or env reference). Every verification
+calls the currently active Provider's `getSessionMcpConfig` again and requires it to match the
+snapshot; old configuration alone is never treated as current authorization.
+
+The same post-body, pre-forward gate applies to Worker session grants. Structured worker grants
+re-run full scope validation after the request body arrives: if project authorization narrows or
+disappears or the Bot's Provider/config changes while the body is in flight, the request is
+rejected (401) with zero upstream forwards. Terminal channel grants re-run channel validation at
+the same point: a narrowed current scope replaces the grant context so an operation no longer
+allowed is refused (403) with zero upstream forwards, while a Provider/config change revokes the
+channel (`provider_changed`/`provider_config_changed`) and aborts the in-flight call (404/401)
+with zero upstream forwards.
+
+Verifier permissions never exceed current authorization and never fall back to a private bank:
+they are derived from the original concrete Worker snapshot intersected with current authorization.
+`intersectMemoryPermissions(snapshot, current)` takes the minimum per scope (`none < ro < rw`), so
+an original `ro` never becomes `rw` and an original `none` is never restored. The main Bot verifier
+uses current ceiling `{ botPrivate: 'rw', botProject: ownMatch && projectLinked ? 'rw' : 'none',
+projectShared: projectLinked ? 'ro' : 'none', sessionScratch: 'none' }`, is rejected with
+`project_not_authorized` when it no longer owns the original project or the snapshot had
+`botProject: 'none'`, and receives only the per-scope intersection (for example snapshot
+`{ ro, ro, ro, rw }` yields `{ botPrivate: 'ro', botProject: 'ro', projectShared: 'ro',
+sessionScratch: 'none' }`). The human verifier uses current ceiling `{ botPrivate: 'none',
+botProject: 'none', projectShared: projectLinked ? 'ro' : 'none', sessionScratch: 'none' }`, is
+rejected when the snapshot had `projectShared: 'none'`, and receives only the intersection (for an
+ordinary snapshot `{ rw, rw, ro, rw }` that is `{ none, none, ro, none }`); it also requires a
+usable accepted share of the target Bot whose `sharedBotId` matches the target. If the intersection
+has no remaining permission the request is rejected rather than granted. Both use
+`sessionRole: 'bot-chat'`, with `sessionId` equal to the main Bot chat session or
+`dispatch-verifier:<dispatchId>:<accountId>`. `caller.id` is the authenticated principal (Bot id
+or the human account id); `actorId` stays the host's default acting account (legacy meaning) and
+is not derived from the RPC caller—so a redacted human verifier can show
+`actorId: "legacy-actor"` with `caller: { kind: "user", id: "user-accept" }`. The host keeps no
+candidate copies, sends no per-item acceptance notifications and makes no acceptance/decision/
+promotion logic—those belong to the plugin. Redacted examples:
+
+Human private-bank acceptance is intentionally refused in this contract: the Orca host currently
+has no trusted per-user authorization source for a Bot's private bank (account shares grant the
+shared project view, not `botPrivate`; the desktop/owner caller and `defaultActorId` are not
+independent private-bank grants). Therefore the shared-human and desktop/owner verifier contexts
+stay at `botPrivate: 'none'` and `botProject: 'none'`; an acceptance tool scoped to
+`botPrivate` is refused with 403 and zero upstream forwards for those callers. Only the
+authenticated original main Bot verifier can receive `botPrivate` from the original dispatch
+snapshot. If a future host authorization model adds user private-bank grants, it can be consumed
+by `resolveDispatchAccess` without changing the plugin context shape; until then callers must not
+expect human private-bank acceptance to succeed and must not treat owner defaults, CLI
+self-reported session ids or test injection as a substitute.
+
+For SDK contract validation only, `worker-memory-s08-t02-grant-fixture.ts` adds an isolated test
+fixture layered on top of the production access check (it is never imported by production code and
+production never reads fixture grants). The fixture simulates one explicit human authorization
+bound to one account, one dispatch's Bot/project/Provider/Bank/run/worktree, the snapshot upper
+bound and an explicit acceptance-tool allowlist, with a controllable clock. It still goes through
+the real `resolveDispatchMemoryToolsFor`, relay grant validation, post-body recheck and
+`toolOperations` scope enforcement: the fixture user can call only the four listed private
+acceptance tools (`experience.list`, `experience.decide`, `experience.promote`,
+`experience.getMode`) for D1, while normal `recall`/`write`, `experience.setMode`, unknown tools,
+other users, other dispatches, forged identity fields/headers, binding drift, revocation and
+expiry are refused with zero upstream forwards. Production regression tests keep the human/owner
+private-acceptance path at 403 zero-forward with no fixture grant. The report explicitly
+distinguishes this fixture-simulated positive from production (where human real private-bank
+authorization remains unimplemented/not verified).
+
+```json
+{
+  "botId": "bot-a",
+  "botName": "Bot Alpha",
+  "actorId": "owner",
+  "projectKey": "proj-a",
+  "worktreeId": "W1",
+  "runId": "run-a",
+  "dispatchId": "dispatch-a",
+  "caller": { "kind": "worker", "id": "worker-codex-session" },
+  "sessionId": "worker-codex-session",
+  "lineageRootId": "worker-codex-session",
+  "sessionRole": "worker-dispatch",
+  "permissions": {
+    "botPrivate": "rw",
+    "botProject": "rw",
+    "projectShared": "ro",
+    "sessionScratch": "rw"
+  }
+}
+```
+
+```json
+{
+  "botId": "bot-a",
+  "actorId": "user-owner",
+  "projectKey": "proj-a",
+  "worktreeId": "W1",
+  "runId": "run-a",
+  "dispatchId": "dispatch-d1",
+  "caller": { "kind": "bot", "id": "bot-a" },
+  "sessionId": "chat-bot-a",
+  "lineageRootId": "chat-bot-a",
+  "sessionRole": "bot-chat",
+  "permissions": {
+    "botPrivate": "rw",
+    "botProject": "rw",
+    "projectShared": "ro",
+    "sessionScratch": "none"
+  }
+}
+```
+
+```json
+{
+  "botId": "bot-a",
+  "actorId": "legacy-actor",
+  "projectKey": "proj-a",
+  "worktreeId": "W1",
+  "runId": "run-a",
+  "dispatchId": "dispatch-d1",
+  "caller": { "kind": "user", "id": "user-accept" },
+  "sessionId": "dispatch-verifier:dispatch-d1:user-accept",
+  "lineageRootId": "dispatch-verifier:dispatch-d1:user-accept",
+  "sessionRole": "bot-chat",
+  "permissions": {
+    "botPrivate": "none",
+    "botProject": "none",
+    "projectShared": "ro",
+    "sessionScratch": "none"
+  }
+}
+```
+
+### SDK integration boundary: generic tool chain and mock case mapping
+
+The host side implemented here is the generic entry and trusted-context pipeline; plugin-side
+acceptance/deduplication and Bank/document ownership checks stay in the plugin. For a main Bot or
+human to reach a released dispatch's plugin tools, the real chain is:
+
+1. Caller invokes the generic entry with only the dispatch reference: the main Bot runs
+   `orca memory dispatch --dispatch <id> --json` from its own chat (the host attaches the
+   authenticated session evidence), and a human invokes the `memoryProviders.dispatchTools` RPC
+   through a desktop/owner or paired-device `bot-share` caller scope; both pass strict
+   `{ dispatchId }` params.
+2. The host resolves the original dispatch record + immutable binding snapshot, authenticates the
+   caller, re-verifies current ownership/link/provider, and routes to the Provider recorded in
+   that dispatch's binding (never whichever Provider the Bot currently selects).
+3. The result carries an MCP `tools` server entry (relay URL + short-lived grant token) whose
+   forwarded requests the plugin receives with the trusted context in `x-orca-memory-scope` and
+   mirror headers (`x-orca-memory-worktree-id`, `-run-id`, `-dispatch-id`, `-caller-kind`,
+   `-caller-id`) plus `x-orca-memory-provider`. The plugin tool handler then performs its normal
+   business call (e.g. recall/write with query/document arguments) against its own trusted
+   instance config and verifies per-item Bank/document ownership inside the already-authorized
+   request.
+4. The model's business tool arguments must contain only business fields: they must not carry
+   `dispatchId`, `runId`, `worktreeId`, `caller`, `actorId`, `sessionId`, `botId`, `bank`, etc.
+   The host refuses any such identity override at any depth with 403 `Memory tool call cannot
+   override bot, bank, project, knowledge base, or session identity.` before any upstream call;
+   conflicting client `x-orca-memory-*` headers are refused with 403 `Memory tool call cannot
+   override trusted Orca memory identity.`; and unknown RPC params (including `sessionId`,
+   `caller`, `permissions`, `worktreeId`, `runId`, `launchDirectory`, `ttlMs`) are rejected by the
+   strict `{ dispatchId }` schema.
+
+Mapping from the plugin mock cases to the real host contract: the mock case's illustrative
+`targetDispatchId` corresponds to the real RPC param `dispatchId` (CLI `--dispatch`), not a
+business tool argument; the mock's `FORBIDDEN` outcome corresponds to the host refusal errors and
+zero-upstream-forward guarantees above (403/401 at the relay or `{ ok: false, reason }` at the
+entry), which the plugin will observe only as a rejected request—never as a forwarded call. The
+plugin's acceptance handler uses the v1 flat trusted context fields plus its own business params;
+it does not receive, and must not require, a host candidate list or per-item notification.
+
+MCP-relay-only plugin wiring (not implemented in this host change): a plugin that works only
+through the relay must register/export its memory MCP tools on its upstream MCP endpoint (so
+`tools/list`/`tools/call` are answered) and handle relay-injected trusted scope headers on each
+request; the host does not require or add a dedicated callback route for old or new plugins. This
+repository's verified scope is the host entry/relay/fake-provider simulation (tests use a recording
+mock Provider, not a real plugin, Hindsight, Codex/DSH CLI or Electron); live plugin-side handler
+wiring, real Hindsight, real Codex/DSH terminals and desktop interop remain user-led integration.
+
+Standard MCP discovery and calls are generic: the host relay forwards `tools/list` and
+`tools/call` for any tool the Provider declares in `toolOperations`, without hardcoding plugin or
+vendor tool names. For example, the S08 contract/fixture tests declare the five tools
+`experience.list`, `experience.decide`, `experience.promote`, `experience.getMode` and
+`experience.setMode`; `tools/list` returns them and `tools/call` forwards business arguments
+(`documentId`, `decision`, `mode`, etc.) to the loopback endpoint. The plugin announces its shape
+through `getSessionMcpConfig`: `{ name?: 'memory-<providerId>', transport: 'http', url: <loopback
+url>, headers: { authorization: '<provider-held credential>', ... }, toolOperations: [{ name:
+'experience.list', access: 'read', scope: 'botPrivate' }, ...] }`. Never log the actual
+`headers.authorization`, the host grant token or other credentials; use redacted placeholders.
+The host enforces each declared `access`/`scope` against the trusted context permissions and
+rejects undeclared or management tools with 403 zero-forward; it does not apply acceptance
+decisions, deduplication or per-document ownership checks (those stay inside the plugin's handler,
+which recognizes a trusted relay request by the host-injected `x-orca-memory-provider`,
+`x-orca-memory-scope` and mirror identity headers plus its own loopback `authorization`). For
+instance, a fixture-simulated human authorization that intersects to `botPrivate: 'rw',
+botProject: 'none', projectShared: 'ro'` can call the four private acceptance tools but cannot call
+`recall`/`write`/`experience.setMode` (scoped `botProject`) or forge identity arguments; ordinary
+production humans/owners without such an authorization receive `botPrivate: 'none'` and are
+refused those acceptance tools with zero forward.
 
 Session lifecycle hooks are forwarded once per active structured session. Ending a session,
 redispatching or releasing/stopping/abandoning a worker, or changing a bot's project, credentials,
@@ -1118,13 +1404,83 @@ provider and simulated Codex/DSH terminal launches; live Hindsight/plugin servic
 CLI, Electron interop and OpenViking integration are not verified here. DSH patch files are
 temporary and removed on terminal cleanup, and channel TTL defaults to 12 hours.
 
+### Plugin loopback MCP HTTP auth contract
+
+`getSessionMcpConfig(ctx, auth?)` returns one `MemorySessionMcpConfig`:
+
+| Field            | Type                                | Notes                                                                                                                        |
+| ---------------- | ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `name`           | `string` optional                   | Host server name defaults to `memory-<providerId>`                                                                           |
+| `transport`      | `'http' \| 'stdio'`                 | Host relay uses only `http` configs with `url`                                                                               |
+| `url`            | URL string optional                 | Plugin loopback endpoint; never sent to the MCP client                                                                       |
+| `headers`        | `Record<string, string>` optional   | Saved upstream headers, including the plugin's own `authorization`                                                           |
+| `toolOperations` | `MemoryMcpToolOperation[]` optional | Allowlist `{ name, access: 'read' \| 'write', scope?: 'botPrivate' \| 'botProject' \| 'projectShared' \| 'sessionScratch' }` |
+
+The plugin's loopback endpoint can require its own `headers.authorization` credential. The host
+relay sends `{...upstream.headers, 'x-orca-memory-provider', ...trusted identity headers,
+'x-orca-memory-scope'}`, so trusted host headers win over plugin headers, and the client never sees
+the loopback URL or plugin headers. The MCP client receives the host relay URL
+`/memory-mcp/<providerId>/mcp` and a host-issued grant bearer (or the
+`${ORCA_MEMORY_MCP_TOKEN}` env reference for providers that use env tokens). Generate the loopback
+credential separately from the host grant; the two are distinct per session.
+
+`getSessionMcpConfig` is called again during per-request validation and the post-body pre-forward
+check, and the host compares the result with the saved upstream config. Return the same `url`,
+`headers`, and transport config while that grant is live; a new random value on each call fails the
+grant (`provider_config_changed` / 401). Create one random loopback credential per endpoint/binding
+and keep it stable until the plugin rotates it and the session resolves tools again.
+
+Relay behavior verified with the fake loopback upstream:
+
+- `initialize` passes through with the upstream's exact response; `notifications/initialized`
+  returns the upstream's 202 empty response; `tools/list` returns the upstream tool list unchanged
+  (except Antigravity's bounded `tools/list` normalization); `tools/call` streams the upstream
+  response unchanged. The relay only scrubs hop-by-hop/credential response headers, maps upstream
+  401 to 403 while stripping `www-authenticate`, rejects 3xx with 502, and returns 404
+  `SESSION_ENDED` when a channel is revoked mid-request.
+- Safe protocol methods (`initialize`, `ping`, `tools/list`, resources/prompts lists,
+  `notifications/initialized`, `notifications/cancelled`) are allowed without a tool operation
+  match. `tools/call` requires a matching `toolOperations` entry (or only inferred `recall`/`write`
+  when `toolOperations` is omitted); `scope` requires read permission or write `rw` on that scope,
+  otherwise 403 zero-forward. Management tool names and identity-bearing arguments are refused
+  before forwarding.
+- Client `authorization`, `cookie`, and headers colliding with saved upstream headers cannot
+  override the relay's upstream headers. Forged client `x-orca-memory-*` headers return 403
+  zero-forward; forged or missing client grant credentials return 401 zero-forward.
+- `SessionMcpTools` keeps existing host tool servers and appends one memory relay server per
+  session/provider. A plugin that serves several MCP tools multiplexes them behind that single
+  loopback URL (`toolOperations` covers all five private-scope tools in the contract tests).
+
+  Final fixed plugin commit `2e09712` validates this contract with seven ordered
+  `toolOperations` — the five `experience.*` tools plus the real Hindsight tool names
+  `recall` and `retain` (no `hindsight.` prefix) — while its discovered `tools/list`
+  catalog is filtered by caller permissions and differs from the callable table
+  (e.g. `experience.setMode` remains callable-declared but is not discovered for a Bot
+  caller; upstream catalog tools outside `toolOperations` are never listed or callable).
+
+Context shapes differ by entry: active MCP writes reach the plugin loopback with trusted
+`x-orca-memory-scope` and mirror headers (`caller`, `sessionRole`, optional
+`worktreeId`/`runId`/`dispatchId`); `Provider.afterTurn` receives the same resolved `ctx` for the
+same session/role in-process plus `auth` (`botConfig` included); direct `Provider.write` is only
+called by the native-memory migration executor with a synthetic `rpc:<botId>` chat scope (no
+`caller`/`worktreeId`/`runId`/`dispatchId`) plus `auth` and `authorization`. See
+`src/main/memory-providers/worker-memory-s08-mcp-contract-transport.test-cases.ts` and
+`-scope.test-cases.ts` for the exact field assertions; examples here use placeholders only.
+
 Related host files: `src/main/memory-providers/worker-memory-bindings.ts`,
 `src/main/memory-providers/worker-memory-host.ts`,
 `src/main/memory-providers/worker-memory-tools.ts`,
+`src/main/memory-providers/memory-dispatch-identity.ts`,
+`src/main/memory-providers/memory-dispatch-bindings.ts`,
+`src/main/memory-providers/memory-dispatch-access.ts`,
+`src/main/memory-providers/memory-dispatch-tools.ts`,
 `src/main/memory-providers/memory-provider-bot-identity.ts`,
 `src/main/memory-providers/memory-provider-service.ts`,
 `src/main/memory-providers/memory-session-mcp-tools.ts`,
 `src/main/memory-providers/memory-runtime-coordinator.ts`,
+`src/main/memory-providers/memory-runtime-session-tools.ts`,
+`src/main/memory-providers/memory-turn-completion.ts`,
+`src/main/memory-providers/memory-upstream-config-match.ts`,
 `src/main/memory-providers/memory-scope-resolution.ts`,
 `src/main/memory-providers/worker-terminal-memory-channels.ts`,
 `src/main/memory-providers/worker-terminal-memory-ops.ts`,
@@ -1132,6 +1488,9 @@ Related host files: `src/main/memory-providers/worker-memory-bindings.ts`,
 `src/main/runtime/terminal/launch/worker-terminal-launch-memory.ts`,
 `src/main/runtime/rpc/methods/memory-providers-sync-kb.ts`,
 `src/main/runtime/rpc/methods/memory-providers-sync-identity.ts`,
+`src/main/runtime/rpc/methods/memory-providers-dispatch.ts`,
+`src/shared/rpc-contract/memory-providers-params.ts`,
+`src/shared/memory-providers/memory-scope-context-schema.ts`,
 `src/main/bots/tool-relay/bot-tool-relay-memory.ts` and
 `src/main/bots/tool-relay/bot-tool-relay-memory-authorize.ts`.
 

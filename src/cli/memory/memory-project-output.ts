@@ -73,3 +73,30 @@ export function formatMemoryProjectResult(action: string, result: unknown): stri
   }
   return JSON.stringify(result, null, 2)
 }
+
+export function formatMemoryDispatchResult(result: unknown): string {
+  const value = recordOf(result)
+  if (value.ok !== true) {
+    return `Dispatch access denied (${String(value.reason ?? 'unknown')}): ${String(value.message ?? '')}`
+  }
+  const ctx = recordOf(value.ctx)
+  const caller = recordOf(ctx.caller)
+  const permissions = recordOf(ctx.permissions)
+  const tools = recordOf(value.tools)
+  const servers = Array.isArray(tools.servers) ? tools.servers : []
+  const lines = [
+    `Bot: ${String(ctx.botName)} (${String(ctx.botId)})`,
+    `Project: ${String(ctx.projectKey)}`,
+    `Worktree: ${String(ctx.worktreeId ?? '-')}`,
+    `Run: ${String(ctx.runId)}`,
+    `Dispatch: ${String(ctx.dispatchId)}`,
+    `Caller: ${String(caller.kind)}:${String(caller.id)}`,
+    `Session: ${String(ctx.sessionId)} (${String(ctx.sessionRole)})`,
+    `Permissions: botPrivate=${String(permissions.botPrivate)} botProject=${String(permissions.botProject)} projectShared=${String(permissions.projectShared)} sessionScratch=${String(permissions.sessionScratch)}`,
+    ...servers.map((entry) => {
+      const server = recordOf(entry)
+      return `MCP: ${String(server.name)} ${String(server.url)}`
+    })
+  ]
+  return lines.join('\n')
+}

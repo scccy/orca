@@ -14,11 +14,12 @@ import {
   openTerminalChannelGrant,
   type TerminalChannelOptions
 } from './memory-session-terminal-channel'
+import type { DispatchMemoryBindingRecord } from './memory-dispatch-bindings'
 
 export const ORCA_MEMORY_MCP_TOKEN_ENV = 'ORCA_MEMORY_MCP_TOKEN'
 const ENV_REFERENCING_AGENTS = new Set(['claude', 'pi'])
 
-function sameScopeContext(live: MemoryScopeContext, granted: MemoryScopeContext): boolean {
+export function sameScopeContext(live: MemoryScopeContext, granted: MemoryScopeContext): boolean {
   return (
     live.botId === granted.botId &&
     live.sessionId === granted.sessionId &&
@@ -26,6 +27,11 @@ function sameScopeContext(live: MemoryScopeContext, granted: MemoryScopeContext)
     live.sessionRole === granted.sessionRole &&
     live.projectKey === granted.projectKey &&
     live.repoRoot === granted.repoRoot &&
+    live.worktreeId === granted.worktreeId &&
+    live.runId === granted.runId &&
+    live.dispatchId === granted.dispatchId &&
+    live.caller?.kind === granted.caller?.kind &&
+    live.caller?.id === granted.caller?.id &&
     live.permissions.botPrivate === granted.permissions.botPrivate &&
     live.permissions.botProject === granted.permissions.botProject &&
     live.permissions.projectShared === granted.permissions.projectShared &&
@@ -39,6 +45,7 @@ export async function resolveCoordinatorSessionMemoryTools(
     scopeResolver: ScopeResolver
     relay: Pick<BotToolRelay, 'grantMemoryScope'> &
       Partial<Pick<BotToolRelay, 'revokeMemoryChannel'>>
+    recordDispatchBinding?: (binding: DispatchMemoryBindingRecord) => void
   },
   record: {
     sessionId: string
@@ -98,6 +105,26 @@ export async function resolveCoordinatorSessionMemoryTools(
   const serverName = upstream.name ?? `memory-${entry.provider.descriptor.id}`
   if (upstream.transport === 'http' && upstream.url) {
     const providerId = entry.provider.descriptor.id
+    if (
+      resolved.ctx.sessionRole === 'worker-dispatch' &&
+      resolved.ctx.dispatchId &&
+      resolved.ctx.runId &&
+      resolved.ctx.projectKey
+    ) {
+      deps.recordDispatchBinding?.({
+        dispatchId: resolved.ctx.dispatchId,
+        runId: resolved.ctx.runId,
+        botId: resolved.bot.id,
+        ...(resolved.ctx.worktreeId ? { worktreeId: resolved.ctx.worktreeId } : {}),
+        projectKey: resolved.ctx.projectKey,
+        ...(resolved.ctx.projectName ? { projectName: resolved.ctx.projectName } : {}),
+        ...(resolved.ctx.repoRoot ? { repoRoot: resolved.ctx.repoRoot } : {}),
+        permissions: { ...resolved.ctx.permissions },
+        providerId,
+        botConfig: { ...ext.botConfig },
+        upstream
+      })
+    }
     const lineageRootId = record.lineageRootId ?? resolved.ctx.lineageRootId
     const requestedSessionRole = options?.sessionRole ?? resolved.ctx.sessionRole
     const validateScope = async (): Promise<MemoryScopeContext | null> => {
@@ -152,6 +179,12 @@ export async function resolveCoordinatorSessionMemoryTools(
           launchDirectory
         })
       : undefined
+    const recheck = terminalChannelGrant
+      ? async (): Promise<MemoryScopeContext | null> => {
+          const checked = await terminalChannelGrant.validateChannel()
+          return checked && typeof checked !== 'string' ? checked : null
+        }
+      : validateScope
     const grant = await deps.relay.grantMemoryScope({
       owner: resolved.bot.id,
       providerId,
@@ -159,6 +192,7 @@ export async function resolveCoordinatorSessionMemoryTools(
       upstream,
       normalizeForAntigravity: record.provider === 'antigravity',
       validate: validateScope,
+      recheck,
       ...terminalChannelGrant,
       ...(bindingInstanceId !== undefined ? { bindingInstanceId } : {}),
       ...(options?.keepFor ? { keepFor: options.keepFor } : {})

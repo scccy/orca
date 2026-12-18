@@ -6,6 +6,9 @@ export type UpstreamRequest = {
   sessionId: string
   role: string
   scope: Record<string, unknown>
+  headers: Record<string, string>
+  authorization: string
+  cookie: string
   bank: string
   key: string
   body: Record<string, unknown>
@@ -22,8 +25,16 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
   return parseJsonRecord(text)
 }
 
-export async function startUpstream(options?: { slowWritePrefix?: string }) {
+export async function startUpstream(options?: {
+  slowWritePrefix?: string
+  providerId?: string
+  extraTools?: string[]
+  authorizeUpstream?: (authorization: string) => boolean
+}) {
   const slowWritePrefix = options?.slowWritePrefix ?? null
+  const providerId = options?.providerId ?? 'fake-mem'
+  const extraTools = options?.extraTools ?? []
+  const authorizeUpstream = options?.authorizeUpstream
   const banks = new Map<string, BankEntry[]>()
   const calls: UpstreamRequest[] = []
   const waiters: { marker: string; resolve: () => void }[] = []
@@ -38,11 +49,21 @@ export async function startUpstream(options?: { slowWritePrefix?: string }) {
       const key = header('x-fake-key')
       const scope = parseJsonRecord(header('x-orca-memory-scope'))
       const body = await readJson(req)
+      const headers: Record<string, string> = {}
+      for (const [name, value] of Object.entries(req.headers)) {
+        if (!name.startsWith('x-orca-memory-')) {
+          continue
+        }
+        headers[name] = Array.isArray(value) ? value.join(',') : (value ?? '')
+      }
       calls.push({
         botId,
         sessionId: header('x-orca-memory-session-id'),
         role: header('x-orca-memory-session-role'),
         scope,
+        headers,
+        authorization: header('authorization'),
+        cookie: header('cookie'),
         bank,
         key,
         body
@@ -54,11 +75,19 @@ export async function startUpstream(options?: { slowWritePrefix?: string }) {
           waiter.resolve()
         }
       }
+      if (authorizeUpstream && !authorizeUpstream(header('authorization'))) {
+        res.writeHead(401, {
+          'content-type': 'application/json',
+          'www-authenticate': 'Bearer'
+        })
+        res.end(JSON.stringify({ error: 'unauthorized_upstream' }))
+        return
+      }
       if (
         !botId ||
         (bank !== `bank-${botId}` && bank !== `kb-${botId}`) ||
         key !== `bot-key-${botId}-secret` ||
-        header('x-orca-memory-provider') !== 'fake-mem'
+        header('x-orca-memory-provider') !== providerId
       ) {
         res.writeHead(403, { 'content-type': 'application/json' })
         res.end(JSON.stringify({ error: 'unauthorized_bank' }))
@@ -83,6 +112,11 @@ export async function startUpstream(options?: { slowWritePrefix?: string }) {
         )
         return
       }
+      if (method === 'notifications/initialized') {
+        res.writeHead(202)
+        res.end()
+        return
+      }
       if (method === 'tools/list') {
         res.writeHead(200, { 'content-type': 'application/json' })
         res.end(
@@ -92,7 +126,12 @@ export async function startUpstream(options?: { slowWritePrefix?: string }) {
             result: {
               tools: [
                 { name: 'recall', description: 'Recall memory', inputSchema: { type: 'object' } },
-                { name: 'write', description: 'Write memory', inputSchema: { type: 'object' } }
+                { name: 'write', description: 'Write memory', inputSchema: { type: 'object' } },
+                ...extraTools.map((name) => ({
+                  name,
+                  description: `Extra ${name} tool`,
+                  inputSchema: { type: 'object' }
+                }))
               ]
             }
           })
@@ -137,6 +176,23 @@ export async function startUpstream(options?: { slowWritePrefix?: string }) {
             jsonrpc: '2.0',
             id: rpcId,
             result: { ok: true, source: entry.source, id: String(entries.length) }
+          })
+        )
+        return
+      }
+      if (tool && extraTools.includes(tool)) {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: rpcId,
+            result: {
+              ok: true,
+              accepted: true,
+              tool,
+              ...(Object.keys(args).length > 0 ? { received: args } : {}),
+              ...(typeof args.probe === 'string' ? { probe: args.probe } : {})
+            }
           })
         )
         return
