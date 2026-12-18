@@ -273,7 +273,8 @@ export const HANDLER_GROUPS: readonly HandlerGroup[] = [
       'memory uninstall',
       'memory status',
       'memory bridge',
-      'memory bridge-mcp'
+      'memory bridge-mcp',
+      'memory project'
     ],
     load: async () => (await import('../memory/cli-handlers.js')).MEMORY_HANDLERS
   },

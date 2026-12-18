@@ -22,6 +22,7 @@ import { resolveDispatchBotIdFor, resolveProviderProjectLink } from './memory-pr
 import { type MemoryProviderPluginHost, MemoryProviderRegistry } from './memory-provider-registry'
 import { MemoryRuntimeCoordinator } from './memory-runtime-coordinator'
 import { ScopeResolver, type ScopeResolverDeps } from './scope-resolver'
+import { resolveProjectKeyForDirectory } from './memory-scope-resolution'
 import type { SessionMcpTools } from '../mcp-servers/session-mcp-tools'
 import type {
   BindWorkerMemoryInput,
@@ -124,6 +125,25 @@ export class MemoryProviderService {
       return false
     }
     return folder === root || folder.startsWith(`${root}${sep}`)
+  }
+
+  async botProjectKeys(bot: Bot): Promise<string[]> {
+    const keys = new Set<string>()
+    if (!bot.projectId) {
+      return []
+    }
+    keys.add(bot.projectId)
+    const project = this.deps.getProjects?.().find((candidate) => candidate.id === bot.projectId)
+    const repoId = project?.members?.[0]?.repoId ?? project?.sourceRepoIds?.[0]
+    const repo = repoId ? this.deps.getRepo?.(repoId) : undefined
+    if (repo?.path) {
+      try {
+        keys.add((await resolveProjectKeyForDirectory(this.deps, repo.path)).projectKey)
+      } catch {
+        // Unreadable project repo still keeps the explicit project id binding.
+      }
+    }
+    return [...keys]
   }
 
   async resolveBotScope(input: {

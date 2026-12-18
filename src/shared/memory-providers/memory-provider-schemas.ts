@@ -93,6 +93,7 @@ export const MemoryProviderCapabilitiesSchema = lazyZodSchema(() =>
       autoInject: z.boolean(),
       autoRetain: z.boolean(),
       sharedKnowledgeBase: z.boolean(),
+      sharedKnowledgeDocs: z.boolean().optional(),
       autoProvisionBotKey: z.boolean(),
       hierarchicalRead: z.boolean().optional(),
       uriGuard: z.boolean().optional(),
@@ -330,3 +331,4 @@ export const BotExternalMemorySchema = lazyZodSchema(() =>
 export type BotExternalMemory = z.infer<typeof BotExternalMemorySchema>
 
 export { botNativeMemoryOn, stripSecretConfigFields } from './memory-provider-config-sanitizer'
+export * from './memory-provider-prbot-schemas'

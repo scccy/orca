@@ -16,6 +16,7 @@ import type {
   MemorySessionMcpConfig,
   MemoryWriteInput,
   MemoryWriteResult,
+  SharedKnowledgeDocument,
   SharedKnowledgeProjectKbInfo
 } from './memory-provider-schemas'
 
@@ -72,6 +73,64 @@ export type SharedKnowledgeListLinkedKBsInput = {
   botConfig?: MemoryProviderConfigRecord
 }
 
+export type SharedKnowledgeDeleteProjectKBInput = {
+  projectKey: string
+  kbId?: string
+  adminConfig?: MemoryProviderConfigRecord
+  adminSecrets?: Record<string, string>
+  botConfig?: MemoryProviderConfigRecord
+}
+
+export type SharedKnowledgeListDocumentsInput = {
+  projectKey: string
+  kbId?: string
+  query?: string
+  adminConfig?: MemoryProviderConfigRecord
+  adminSecrets?: Record<string, string>
+  botConfig?: MemoryProviderConfigRecord
+}
+
+export type SharedKnowledgeGetDocumentInput = {
+  projectKey: string
+  kbId?: string
+  documentId: string
+  adminConfig?: MemoryProviderConfigRecord
+  adminSecrets?: Record<string, string>
+  botConfig?: MemoryProviderConfigRecord
+}
+
+export type SharedKnowledgeCreateDocumentInput = {
+  projectKey: string
+  kbId?: string
+  title: string
+  content: string
+  path?: string
+  adminConfig?: MemoryProviderConfigRecord
+  adminSecrets?: Record<string, string>
+  botConfig?: MemoryProviderConfigRecord
+}
+
+export type SharedKnowledgeUpdateDocumentInput = {
+  projectKey: string
+  kbId?: string
+  documentId: string
+  title?: string
+  content?: string
+  path?: string
+  adminConfig?: MemoryProviderConfigRecord
+  adminSecrets?: Record<string, string>
+  botConfig?: MemoryProviderConfigRecord
+}
+
+export type SharedKnowledgeDeleteDocumentInput = {
+  projectKey: string
+  kbId?: string
+  documentId: string
+  adminConfig?: MemoryProviderConfigRecord
+  adminSecrets?: Record<string, string>
+  botConfig?: MemoryProviderConfigRecord
+}
+
 export type SharedKnowledgeApi = {
   ensureProjectKB(
     input: SharedKnowledgeEnsureProjectKBInput
@@ -82,6 +141,14 @@ export type SharedKnowledgeApi = {
   linkBotToProjectKB(input: SharedKnowledgeLinkBotInput): Promise<{ ok: boolean }>
   unlinkBotFromProjectKB(input: SharedKnowledgeUnlinkBotInput): Promise<{ ok: boolean }>
   listLinkedKBs(input: SharedKnowledgeListLinkedKBsInput): Promise<SharedKnowledgeProjectKbInfo[]>
+  deleteProjectKB?(input: SharedKnowledgeDeleteProjectKBInput): Promise<{ ok: boolean }>
+  listDocuments?(input: SharedKnowledgeListDocumentsInput): Promise<SharedKnowledgeDocument[]>
+  getDocument?(input: SharedKnowledgeGetDocumentInput): Promise<SharedKnowledgeDocument | null>
+  createDocument?(input: SharedKnowledgeCreateDocumentInput): Promise<SharedKnowledgeDocument>
+  updateDocument?(
+    input: SharedKnowledgeUpdateDocumentInput
+  ): Promise<SharedKnowledgeDocument | null>
+  deleteDocument?(input: SharedKnowledgeDeleteDocumentInput): Promise<{ ok: boolean }>
 }
 
 export type MemoryProviderProvisionAuthorization = {
@@ -211,7 +278,13 @@ export const MEMORY_PROVIDER_WORKER_METHODS = [
   'sharedKnowledge.ingestProjectDocs',
   'sharedKnowledge.linkBotToProjectKB',
   'sharedKnowledge.unlinkBotFromProjectKB',
-  'sharedKnowledge.listLinkedKBs'
+  'sharedKnowledge.listLinkedKBs',
+  'sharedKnowledge.deleteProjectKB',
+  'sharedKnowledge.listDocuments',
+  'sharedKnowledge.getDocument',
+  'sharedKnowledge.createDocument',
+  'sharedKnowledge.updateDocument',
+  'sharedKnowledge.deleteDocument'
 ] as const
 
 export type MemoryProviderWorkerMethod = (typeof MEMORY_PROVIDER_WORKER_METHODS)[number]

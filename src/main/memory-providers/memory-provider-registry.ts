@@ -18,6 +18,7 @@ import type { PluginWorkerHandle } from '../plugins/workers/parent-process/plugi
 import type { PluginRunState } from '../plugins/workers/worker-supervision/plugin-supervisor'
 import type { MemoryProviderConfigStore } from './memory-provider-config-store'
 import type { MemoryCredentialStore } from './memory-credential-store'
+import { createPluginSharedKnowledge } from './memory-provider-plugin-shared-knowledge'
 import { resolveMemoryRecallTimeoutMs } from './memory-turn-payloads'
 
 export type MemoryProviderPluginHost = {
@@ -291,17 +292,12 @@ export class MemoryProviderRegistry {
       write: (input) => invoke('write', input, retainTimeoutMs),
       forget: (input) => invoke('forget', input, retainTimeoutMs),
       browse: (input) => invoke('browse', input, recallTimeoutMs),
-      sharedKnowledge: {
-        ensureProjectKB: (input) =>
-          invoke('sharedKnowledge.ensureProjectKB', input, retainTimeoutMs),
-        ingestProjectDocs: (input) =>
-          invoke('sharedKnowledge.ingestProjectDocs', input, Math.max(retainTimeoutMs, 30_000)),
-        linkBotToProjectKB: (input) =>
-          invoke('sharedKnowledge.linkBotToProjectKB', input, retainTimeoutMs),
-        unlinkBotFromProjectKB: (input) =>
-          invoke('sharedKnowledge.unlinkBotFromProjectKB', input, retainTimeoutMs),
-        listLinkedKBs: (input) => invoke('sharedKnowledge.listLinkedKBs', input, recallTimeoutMs)
-      }
+      sharedKnowledge: createPluginSharedKnowledge(
+        invoke,
+        recallTimeoutMs,
+        retainTimeoutMs,
+        contribution.capabilities?.sharedKnowledgeDocs === true
+      )
     }
 
     return {

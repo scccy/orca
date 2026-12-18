@@ -84,5 +84,39 @@ export const MEMORY_COMMAND_SPECS: CommandSpec[] = [
     usage: 'orca memory bridge-mcp --target <dsh|claude|codex|agy|cursor> [--marker <id>] [--json]',
     allowedFlags: [...LOCAL_COMMAND_FLAGS, 'target', 'marker'],
     hidden: true
+  },
+  {
+    path: ['memory', 'project'],
+    summary: 'Manage project knowledge for an authorized PRBot from its own chat',
+    usage:
+      'orca memory project <list-kbs|create-kb|list|get|create|update|delete|delete-kb|bind|unbind> --provider <id> ' +
+      '[--kb <id>] [--document <id>] [--title <text>] [--content <text>] [--path <path>] ' +
+      '[--query <text>] [--permission <ro|rw>] [--bot <id>] [--json]',
+    allowedFlags: [
+      ...LOCAL_COMMAND_FLAGS,
+      'action',
+      'provider',
+      'kb',
+      'document',
+      'title',
+      'content',
+      'path',
+      'query',
+      'permission',
+      'bot'
+    ],
+    positionalArgs: ['action'],
+    notes: [
+      'Requires a PRBot own-chat session; the host verifies the requesting PRBot and its authorized project.',
+      'Runs locally on the machine that executes this command.'
+    ],
+    examples: [
+      'orca memory project create-kb --provider fake-mem --json',
+      'orca memory project list-kbs --provider fake-mem --json',
+      'orca memory project list --provider fake-mem --json',
+      'orca memory project create --provider fake-mem --title Runbook --content "Steps"',
+      'orca memory project bind --provider fake-mem --permission ro',
+      'orca memory project bind --provider fake-mem --bot bot-b --permission ro'
+    ]
   }
 ]

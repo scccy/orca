@@ -10,6 +10,7 @@ import { inCredentialFileOrder, stageCredentialFile } from '../credentials/crede
 import {
   DEFAULT_DELEGATE_OPERATIONS,
   type MemoryProviderDelegation,
+  type MemoryProviderPrBotAuthorization,
   type PersistedConfigFile
 } from './memory-provider-config-schema'
 import {
@@ -18,6 +19,7 @@ import {
   parsePersistedConfigFile
 } from './memory-provider-config-file'
 import { MemoryProviderConfigMigrationOps } from './memory-provider-config-migrations'
+import { MemoryProviderPrBotConfigOps } from './memory-provider-prbot-config-ops'
 import type {
   MemoryProviderMigrationClaimResult,
   MemoryProviderMigrationPreviewWriteInput,
@@ -29,6 +31,9 @@ import {
   normalizeTakeover,
   type MemoryProviderGlobalTakeover
 } from './memory-provider-takeover'
+
+export { MemoryProviderPrBotConflictError } from './memory-provider-prbot-authorizations'
+export type { MemoryProviderPrBotAuthorization } from './memory-provider-config-schema'
 
 export {
   MEMORY_PROVIDER_MIGRATION_STATUSES,
@@ -46,20 +51,19 @@ export function defaultMemoryProviderConfigPath(userDataPath: string): string {
 }
 
 export class MemoryProviderConfigStore {
-  private readonly filePath: string
   private readonly migrationOps: MemoryProviderConfigMigrationOps
+  private readonly prBotOps: MemoryProviderPrBotConfigOps
   private takeoverActiveCache: boolean | null = null
 
-  constructor(filePath: string) {
-    this.filePath = filePath
+  constructor(readonly path: string) {
     this.migrationOps = new MemoryProviderConfigMigrationOps({
       readFile: () => this.readFile(),
       mutate: (fn) => this.mutate(fn)
     })
-  }
-
-  get path(): string {
-    return this.filePath
+    this.prBotOps = new MemoryProviderPrBotConfigOps({
+      readFile: () => this.readFile(),
+      mutate: (fn) => this.mutate(fn)
+    })
   }
 
   async isEnabled(providerId: string): Promise<boolean> {
@@ -121,6 +125,28 @@ export class MemoryProviderConfigStore {
     return next
   }
 
+  async listPrBotAuthorizations(): Promise<MemoryProviderPrBotAuthorization[]> {
+    return this.prBotOps.listPrBotAuthorizations()
+  }
+
+  async getPrBotAuthorization(botId: string): Promise<MemoryProviderPrBotAuthorization | null> {
+    return this.prBotOps.getPrBotAuthorization(botId)
+  }
+
+  async grantPrBotProject(
+    botId: string,
+    projectKey: string
+  ): Promise<{ created: boolean; authorization: MemoryProviderPrBotAuthorization }> {
+    return this.prBotOps.grantPrBotProject(botId, projectKey)
+  }
+
+  async revokePrBotProject(
+    botId: string,
+    projectKey?: string
+  ): Promise<{ revoked: boolean; projectKey: string | null }> {
+    return this.prBotOps.revokePrBotProject(botId, projectKey)
+  }
+
   async isDelegationAuthorized(
     botId: string | null | undefined,
     operation: string
@@ -138,7 +164,7 @@ export class MemoryProviderConfigStore {
     }
     let raw: string
     try {
-      raw = readFileSync(this.filePath, 'utf8')
+      raw = readFileSync(this.path, 'utf8')
     } catch (error) {
       if (isEnoent(error)) {
         this.takeoverActiveCache = false
@@ -266,21 +292,21 @@ export class MemoryProviderConfigStore {
   }
 
   private async mutate(fn: (file: PersistedConfigFile) => boolean | void): Promise<boolean> {
-    return inCredentialFileOrder(`${this.filePath}.mutation`, async () => {
+    return inCredentialFileOrder(`${this.path}.mutation`, async () => {
       const file = await this.readFile()
       if (fn(file) === false) {
         return false
       }
-      const dir = dirname(this.filePath)
+      const dir = dirname(this.path)
       await mkdir(dir, { recursive: true, mode: 0o700 })
       try {
         await chmod(dir, 0o700)
       } catch {}
-      await stageCredentialFile(this.filePath, Buffer.from(JSON.stringify(file, null, 2), 'utf8'), {
+      await stageCredentialFile(this.path, Buffer.from(JSON.stringify(file, null, 2), 'utf8'), {
         syncFile: true
       })
       try {
-        await chmod(this.filePath, 0o600)
+        await chmod(this.path, 0o600)
       } catch {}
       this.takeoverActiveCache = file.takeover?.active ?? false
       return true
@@ -290,7 +316,7 @@ export class MemoryProviderConfigStore {
   private async readFile(): Promise<PersistedConfigFile> {
     let raw: string
     try {
-      raw = await readFile(this.filePath, 'utf8')
+      raw = await readFile(this.path, 'utf8')
     } catch (error) {
       if (isEnoent(error)) {
         return emptyPersistedConfigFile()
