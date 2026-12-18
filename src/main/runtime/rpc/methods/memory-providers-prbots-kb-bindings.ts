@@ -4,7 +4,7 @@ import {
   MemoryProvidersUnbindProjectKbParams
 } from '../../../../shared/rpc-contract/memory-providers-params'
 import { defineMethod, notShared } from '../core'
-import { assertBotMemoryProvider } from './memory-providers-prbots-access'
+import { assertKnowledgeWriteAccess } from './memory-providers-prbots-access'
 import { updateBotLinkedProjectKeys } from './memory-providers-prbots-bot-links'
 import {
   revalidateKnowledgeTarget,
@@ -81,7 +81,7 @@ export const MEMORY_PROVIDER_PR_BOT_BINDING_METHODS = [
           degradedReason: DEGRADED_SHARED_KNOWLEDGE_UNSUPPORTED
         }
       }
-      assertBotMemoryProvider(bot, params.providerId)
+      await assertKnowledgeWriteAccess(service, target, params.providerId)
       const checked = params.kbId
         ? await revalidateProjectKbTarget(context, service, params, target, params.kbId, {
             allowTargetBot: true
@@ -90,7 +90,7 @@ export const MEMORY_PROVIDER_PR_BOT_BINDING_METHODS = [
             allowTargetBot: true
           })
       const checkedBot = checked.access.targetBot ?? checked.access.bot
-      assertBotMemoryProvider(checkedBot, params.providerId)
+      await assertKnowledgeWriteAccess(service, checked, params.providerId)
       const result = await callProvider('linkBotToProjectKB', checked.timeoutMs, checked.auth, () =>
         checked.api!.linkBotToProjectKB!({
           botId: checkedBot.id,
@@ -105,7 +105,7 @@ export const MEMORY_PROVIDER_PR_BOT_BINDING_METHODS = [
           allowTargetBot: true
         })
         const freshBot = fresh.access.targetBot ?? fresh.access.bot
-        assertBotMemoryProvider(freshBot, params.providerId)
+        await assertKnowledgeWriteAccess(service, fresh, params.providerId)
         await updateBotLinkedProjectKeys(
           context,
           freshBot,
@@ -154,7 +154,7 @@ export const MEMORY_PROVIDER_PR_BOT_BINDING_METHODS = [
           degradedReason: DEGRADED_SHARED_KNOWLEDGE_UNSUPPORTED
         }
       }
-      assertBotMemoryProvider(bot, params.providerId)
+      await assertKnowledgeWriteAccess(service, target, params.providerId)
       const checked = params.kbId
         ? await revalidateProjectKbTarget(context, service, params, target, params.kbId, {
             allowTargetBot: true
@@ -163,7 +163,7 @@ export const MEMORY_PROVIDER_PR_BOT_BINDING_METHODS = [
             allowTargetBot: true
           })
       const checkedBot = checked.access.targetBot ?? checked.access.bot
-      assertBotMemoryProvider(checkedBot, params.providerId)
+      await assertKnowledgeWriteAccess(service, checked, params.providerId)
       const result = await callProvider(
         'unlinkBotFromProjectKB',
         checked.timeoutMs,
@@ -181,7 +181,7 @@ export const MEMORY_PROVIDER_PR_BOT_BINDING_METHODS = [
           allowTargetBot: true
         })
         const freshBot = fresh.access.targetBot ?? fresh.access.bot
-        assertBotMemoryProvider(freshBot, params.providerId)
+        await assertKnowledgeWriteAccess(service, fresh, params.providerId)
         await updateBotLinkedProjectKeys(
           context,
           freshBot,

@@ -196,7 +196,49 @@ export function assertBotMemoryProvider(bot: Bot, providerId: string): void {
   const configured = bot.externalMemory?.providerId
   if (configured && configured !== providerId) {
     throw new InvalidArgumentError(
-      `Bot "${bot.id}" is configured for memory provider "${configured}", not "${providerId}"`
+      `Bot "${bot.id}" is configured for memory provider that does not match "${providerId}"`
     )
   }
+}
+
+export function assertKnowledgeEndpointsProvider(
+  target: SharedKnowledgeTarget,
+  providerId: string
+): void {
+  assertBotMemoryProvider(target.access.bot, providerId)
+  const targetBot = target.access.targetBot
+  if (targetBot && targetBot.id !== target.access.bot.id) {
+    assertBotMemoryProvider(targetBot, providerId)
+  }
+}
+
+export async function assertSelfTargetProjectMembership(
+  service: MemoryProviderService,
+  callerBot: Bot,
+  targetBot: Bot,
+  projectKey: string
+): Promise<void> {
+  if (targetBot.id !== callerBot.id || !targetBot.projectId) {
+    return
+  }
+  const projectKeys = await service.botProjectKeys(targetBot)
+  if (!projectKeys.includes(projectKey)) {
+    throw new InvalidArgumentError(
+      `Bot "${targetBot.id}" does not belong to project "${projectKey}"`
+    )
+  }
+}
+
+export async function assertKnowledgeWriteAccess(
+  service: MemoryProviderService,
+  target: SharedKnowledgeTarget,
+  providerId: string
+): Promise<void> {
+  assertKnowledgeEndpointsProvider(target, providerId)
+  await assertSelfTargetProjectMembership(
+    service,
+    target.access.bot,
+    target.access.targetBot ?? target.access.bot,
+    target.access.projectKey
+  )
 }

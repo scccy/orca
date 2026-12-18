@@ -4,6 +4,8 @@ import { defineMethod, InvalidArgumentError, notShared } from '../core'
 import { assertDelegatedOrOwner, requireProviderEntry } from './memory-providers-admin'
 import {
   assertBotMemoryProvider,
+  assertKnowledgeEndpointsProvider,
+  assertSelfTargetProjectMembership,
   resolveSharedKnowledge,
   snapshotTargetBinding,
   type SharedKnowledgeTarget
@@ -73,8 +75,21 @@ export const MEMORY_PROVIDER_SYNC_KB_METHODS = [
         auth = await service.registry.resolveAuthFor(params.providerId, params.botId)
       }
       const assertActiveTarget = async (): Promise<void> => {
-        if (activeBot) {
+        if (prbot) {
+          assertKnowledgeEndpointsProvider(prbot, params.providerId)
+          if (params.linkBot && activeBot) {
+            await assertSelfTargetProjectMembership(
+              service,
+              prbot.access.bot,
+              activeBot,
+              projectKey
+            )
+          }
+        } else if (activeBot) {
           assertBotMemoryProvider(activeBot, params.providerId)
+          if (params.linkBot) {
+            await assertSelfTargetProjectMembership(service, activeBot, activeBot, projectKey)
+          }
         }
         if (dirIdentity) {
           await assertSyncDirectoryOwnership(service, activeBot, projectKey, dirIdentity)
@@ -130,6 +145,9 @@ export const MEMORY_PROVIDER_SYNC_KB_METHODS = [
           adminConfig: auth.adminConfig,
           adminSecrets: auth.adminSecrets
         })
+        if (prbot) {
+          await revalidate()
+        }
       }
 
       let linked = false

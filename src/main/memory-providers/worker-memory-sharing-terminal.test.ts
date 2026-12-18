@@ -1,3 +1,5 @@
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { folderWorkspaceKey } from '../../shared/workspace/identity/workspace-scope'
 import { SessionMcpTools } from '../mcp-servers/session-mcp-tools'
@@ -9,6 +11,7 @@ afterEach(cleanupWorkerMemoryTestResources)
 
 type Harness = Awaited<ReturnType<typeof setupHarness>>
 type Agent = 'codex' | 'dsh'
+const execFileAsync = promisify(execFile)
 
 async function sharedFixture(value: Harness) {
   const projectKey = (
@@ -431,6 +434,49 @@ describe('terminal worker shared project knowledge isolation', () => {
         })
         expect(recalledBAfter.status).toBe(200)
         expect(JSON.stringify(recalledBAfter.json.items)).toContain(markerB)
+      } finally {
+        await value.cleanup()
+      }
+    }
+  })
+
+  it('revokes terminal channels when the same directory identity changes repository', async () => {
+    for (const agent of ['codex', 'dsh'] as const) {
+      const value = await setupHarness()
+      try {
+        await sharedFixture(value)
+        const handle = `term-identity-${agent}`
+        const terminal = await terminalTools(value, {
+          agent,
+          dispatchId: 'dispatch-a',
+          botId: 'bot-a',
+          handle,
+          sessionId: `terminal-worker:dispatch-a:identity-${agent}`
+        })
+        const initialRecall = await mcpCall(terminal.tools, {
+          tool: 'recall',
+          query: 'shared-topic'
+        })
+        expect(initialRecall.status).toBe(200)
+        const channel = value.service.getActiveWorkerTerminalMemoryChannel(handle)
+        expect(channel).toBeDefined()
+
+        await execFileAsync('git', ['init'], { cwd: value.sharedDir })
+        const upstreamCalls = value.upstream.calls.length
+        const afterIdentityChange = await mcpCall(terminal.tools, {
+          tool: 'recall',
+          query: 'shared-topic'
+        })
+        expect(afterIdentityChange.status).toBe(401)
+        expect(value.upstream.calls.length).toBe(upstreamCalls)
+        expect(value.service.getActiveWorkerTerminalMemoryChannel(handle)).toBeUndefined()
+        expect(value.service.workerTerminalChannels.get(channel!.id)?.revokedReason).toBe(
+          'project_changed'
+        )
+        const resolved = await value.service.scopeResolver.resolveProjectKeyForDirectory(
+          value.sharedDir
+        )
+        expect(resolved.projectKey).not.toBe(channel!.projectKey)
       } finally {
         await value.cleanup()
       }

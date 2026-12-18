@@ -985,9 +985,14 @@ config file (`prBots`), independent of provider logic:
   keep recalling after an unlink. Documents already written to the provider remain; unlink only
   removes recall access for the bot.
 - The PRBot caller and any same-project target Bot must either have no configured
-  `externalMemory.providerId` or use the requested provider. Configuring a Bot for one provider and
-  binding or linking its Bank through another provider is rejected before any provider call, so
-  Bank ownership cannot be mixed across providers.
+  `externalMemory.providerId` or use the requested provider. Both ends are checked before the
+  provider is used and rechecked after awaited validation, ownership and link steps, so a provider
+  change while an operation is waiting is rejected before any later provider or config write; the
+  rejection does not echo the mismatched provider id. A self-binding PRBot whose Bot already
+  belongs to another project cannot bind that Bot's own Bank to a separately authorized project; a
+  Bot with no preset project (zero-KB initialization) and a same-project target remain valid.
+  Configuring a Bot for one provider and binding or linking its Bank through another provider is
+  rejected, so Bank ownership cannot be mixed across providers.
 - The legacy `memoryProviders.syncProjectKb` host path accepts delegated bots only when the caller
   is also a trusted, currently authorized PRBot for the derived project. When `directory` is
   supplied, the host resolves its canonical project key without using the request's `projectKey`
@@ -1035,8 +1040,14 @@ project scope. Shared project knowledge remains read-only; worker scopes never g
 knowledge-base administration or PRBot management rights. Normal bot chats use the same
 verified-link intersection: `botProject` is granted only when the chat's own project matches and
 the provider verifies its project link, and `projectShared` is read-only (`ro`) only while the
-link is provider-verified; unverified links, stale `linkedProjectKeys`, unlinked Bots or a changed
-provider fail closed to `none`. A provider link configured with `rw` permission does not widen
+current project matches the chat's own project or an explicit `externalMemory.linkedProjectKeys`
+entry and the provider verifies the link; a provider link alone, without that own-project match
+or explicit linked key, does not grant shared access. Unverified links, stale
+`linkedProjectKeys`, unlinked Bots or a changed provider fail closed to `none`. Directory project
+identities are resolved per request (shared only within one resolution and in-flight lookups),
+not cached across requests: when the same directory later maps to a different repository or
+project, subsequent scopes and issued grants fail closed and old terminal grants are revoked as
+`project_changed`. A provider link configured with `rw` permission does not widen
 normal Bot or Worker shared-document or KB administration rights. Shared project knowledge
 remains read-only for Bot chat, structured Worker and terminal Worker memory tools; management
 tool names are rejected with 403 before argument or `toolOperations` evaluation, and worker/bot

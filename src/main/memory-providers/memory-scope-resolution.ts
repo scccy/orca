@@ -200,9 +200,12 @@ export async function roleProjectLinkPermissions(
   permissions: MemoryScopePermissions,
   resolveKey?: (directory: string) => Promise<{ projectKey: string; repoRoot: string }>
 ): Promise<MemoryScopePermissions> {
+  const linkedKeys = new Set(bot.externalMemory?.linkedProjectKeys ?? [])
   const ownKeys = await botOwnProjectKeys(deps, bot, resolveKey)
   const ownMatch = Boolean(projectKey && ownKeys.has(projectKey))
-  const projectLinked = await hasVerifiedProjectLink(deps, bot, projectKey)
+  const linkedMatch = Boolean(projectKey && linkedKeys.has(projectKey))
+  const projectLinked =
+    (ownMatch || linkedMatch) && (await hasVerifiedProjectLink(deps, bot, projectKey))
   return {
     ...permissions,
     botProject: ownMatch && projectLinked ? permissions.botProject : 'none',

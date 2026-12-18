@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Bot } from '../../shared/bot-types'
-import { ScopeResolver } from './scope-resolver'
+import { hashGitCommonDirProjectKey, ScopeResolver } from './scope-resolver'
 
 const tempDirs: string[] = []
 
@@ -60,7 +60,7 @@ async function makeProjectFixture(overrides: Partial<Bot> = {}) {
     workspaceId: 'folder:ws-alpha',
     launchDirectory: repoDir
   }
-  return { repoDir, deps, input }
+  return { repoDir, deps, input, bot }
 }
 
 describe('verified project links and role permission intersection', () => {
@@ -134,5 +134,105 @@ describe('verified project links and role permission intersection', () => {
       projectShared: 'none',
       sessionScratch: 'rw'
     })
+  })
+
+  it('requires the current project or an explicit linked key before sharing through a verified provider link', async () => {
+    const fixture = await makeProjectFixture({
+      projectId: undefined,
+      externalMemory: { on: true, providerId: 'mem', linkedProjectKeys: [] }
+    })
+    const resolver = new ScopeResolver({
+      ...fixture.deps,
+      resolveProjectLink: async () => 'ro'
+    })
+    const nonOwn = await resolver.resolve(fixture.input, 'recall')
+    expect(nonOwn?.ctx.projectKey).toBe(fixture.repoDir)
+    expect(nonOwn?.ctx.permissions).toEqual({
+      botPrivate: 'rw',
+      botProject: 'none',
+      projectShared: 'none',
+      sessionScratch: 'rw'
+    })
+
+    fixture.bot.externalMemory = {
+      on: true,
+      providerId: 'mem',
+      linkedProjectKeys: [fixture.repoDir]
+    }
+    const explicitlyLinked = await resolver.resolve(fixture.input, 'recall')
+    expect(explicitlyLinked?.ctx.permissions).toEqual({
+      botPrivate: 'rw',
+      botProject: 'none',
+      projectShared: 'ro',
+      sessionScratch: 'rw'
+    })
+
+    fixture.bot.externalMemory = { on: true, providerId: 'mem', linkedProjectKeys: [] }
+    const revokedLink = await resolver.resolve(fixture.input, 'recall')
+    expect(revokedLink?.ctx.permissions).toEqual({
+      botPrivate: 'rw',
+      botProject: 'none',
+      projectShared: 'none',
+      sessionScratch: 'rw'
+    })
+
+    fixture.bot.externalMemory = {
+      on: true,
+      providerId: 'mem',
+      linkedProjectKeys: [fixture.repoDir]
+    }
+    const unlinked = await new ScopeResolver({
+      ...fixture.deps,
+      resolveProjectLink: async () => null
+    }).resolve(fixture.input, 'recall')
+    expect(unlinked?.ctx.permissions).toEqual({
+      botPrivate: 'rw',
+      botProject: 'none',
+      projectShared: 'none',
+      sessionScratch: 'rw'
+    })
+  })
+
+  it('re-resolves directory identity after the same path changes repository', async () => {
+    const fixture = await makeProjectFixture({
+      projectId: undefined,
+      externalMemory: { on: true, providerId: 'mem', linkedProjectKeys: [] }
+    })
+    const oldCommon = join(fixture.repoDir, '.git-old')
+    const newCommon = join(fixture.repoDir, '.git-new')
+    const oldKey = hashGitCommonDirProjectKey(oldCommon)
+    const newKey = hashGitCommonDirProjectKey(newCommon)
+    let currentCommon = oldCommon
+    fixture.bot.externalMemory = {
+      on: true,
+      providerId: 'mem',
+      linkedProjectKeys: [oldKey]
+    }
+    const resolver = new ScopeResolver({
+      ...fixture.deps,
+      resolveGitCommonDir: async () => currentCommon,
+      resolveProjectLink: async (_bot, projectKey) =>
+        projectKey === oldKey || projectKey === newKey ? 'ro' : null
+    })
+    const first = await resolver.resolve(fixture.input, 'recall')
+    expect(first?.ctx.projectKey).toBe(oldKey)
+    expect(first?.ctx.permissions).toEqual({
+      botPrivate: 'rw',
+      botProject: 'none',
+      projectShared: 'ro',
+      sessionScratch: 'rw'
+    })
+
+    currentCommon = newCommon
+    const second = await resolver.resolve(fixture.input, 'recall')
+    expect(second?.ctx.projectKey).toBe(newKey)
+    expect(second?.ctx.permissions).toEqual({
+      botPrivate: 'rw',
+      botProject: 'none',
+      projectShared: 'none',
+      sessionScratch: 'rw'
+    })
+    const directory = await resolver.resolveProjectKeyForDirectory(fixture.repoDir)
+    expect(directory.projectKey).toBe(newKey)
   })
 })
