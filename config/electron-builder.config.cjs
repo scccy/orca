@@ -147,6 +147,10 @@ const {
   thinMacFatResourceBinaries
 } = require('./scripts/desktop-distribution/macos/thin-macos-fat-binaries.cjs')
 const { generateNodeCompileCache } = require('./scripts/generate-node-compile-cache.cjs')
+const {
+  resolveElectronBuilderProductName,
+  resolveElectronBuilderPublish
+} = require('./scripts/desktop-distribution/macos/zangai-product-name.cjs')
 
 // Accept both the current SignPath certificate and Azure Artifact Signing so every release is a valid bridge.
 const WINDOWS_RELEASE_PUBLISHER_NAMES = ['SignPath Foundation', 'Lovecast Inc. d/b/a Stably AI']
@@ -186,7 +190,7 @@ const extraMetadata = buildElectronBuilderExtraMetadata({
 })
 // Separate dev-channel repos: 24 hourly tags/day would evict stable/RC from the ten-entry release feed; isolate adhoc from hourly subscribers too.
 const devChannelRepo = isHourlyChannel ? 'orca-hourly' : isAdhocChannel ? 'orca-adhoc' : null
-const appId = 'com.stablyai.orca'
+const appId = 'com.scccy.orca.zangai'
 const featureWallResources = {
   from: 'resources/onboarding/feature-wall',
   to: 'onboarding/feature-wall'
@@ -345,8 +349,8 @@ const ORCA_MAC_TEAM_ID = '6CX3WHS9HZ'
 /** @type {import('electron-builder').Configuration} */
 module.exports = {
   appId,
-  productName: 'Orca',
-  protocols: [{ name: 'Orca', schemes: ['orca'] }],
+  productName: resolveElectronBuilderProductName(),
+  protocols: [{ name: 'orca葬爱版', schemes: ['orca-zangai'] }],
   releaseInfo: createUpdateManifestReleaseInfo(),
   toolsets: { appimage: '1.0.3' },
   // Temporary while on SignPath quota: omit the INTEGRITY/ELECTRONASAR resource from Orca.exe
@@ -374,6 +378,8 @@ module.exports = {
     '!cloud{,/**/*}',
     // Release archives and other build staging are not runtime resources.
     '!.build{,/**/*}',
+    // Local packaged app output must never be packed into a later build's app.asar.
+    '!dist{,/**/*}',
     // Worktree-local build, typecheck, test, and lint caches are development inputs.
     '!.cache{,/**/*}',
     '!.tmp{,/**/*}',
@@ -390,7 +396,7 @@ module.exports = {
     // Local build logs and rollback copies are never application resources.
     '!notes{,/**/*}',
     // Local tooling directories are not runtime inputs and may contain symlink loops.
-    '!{.claude,.grok,.agents,.codex}{,/**/*}',
+    '!{.claude,.grok,.agents,.codex,.codegraph}{,/**/*}',
     '!Casks{,/**/*}',
     '!{AGENTS.md,CLAUDE.md,DEVELOPING.md,bundle-size-progress.md,ORCHESTRATION_IMPLEMENTATION_CHECKLIST.md,ORCHESTRATION_STRUCTURED_OUTPUT_DESIGN.md}',
     '!out/**/*.test.js',
@@ -1005,15 +1011,25 @@ module.exports = {
       }
     ],
     target: [
+      // 测试阶段仅编译 Apple Silicon (arm64)，避免 Rosetta/交叉编译导致原生依赖不稳定；
+      // 如需恢复 Intel Mac 构建，取消下方 'x64' 注释并跑通 darwin-x64 原生依赖交叉编译即可。
       {
         target: 'dmg',
-        arch: ['x64', 'arm64']
+        arch: [
+          'arm64'
+          // 'x64',
+        ]
       },
       {
         target: 'zip',
-        arch: ['x64', 'arm64']
+        arch: [
+          'arm64'
+          // 'x64',
+        ]
       }
-    ]
+    ],
+    // macOS / orca葬爱版产物绝不生成 app-update.yml。
+    publish: null
   },
   // Why: release builds should fail if signing is unavailable instead of
   // silently downgrading to ad-hoc artifacts that look shippable in CI logs.
@@ -1128,14 +1144,15 @@ module.exports = {
   // Dual-arch builds need target node-pty rebuilds or Intel Macs get arm64 binaries and posix_spawnp failure.
   // beforeBuild performs targeted rebuild then returns false to skip optional cpu-features.
   npmRebuild: true,
-  publish: {
+  // macOS 与 ORCA_ZANGAI_BUILD=1 下置 null，避免生成 app-update.yml 误更新回 stablyai；
+  // Linux CI 下保留 publish 配置，确保 electron-builder FpmTarget 正确写入 deb/rpm 的 resources/package-type。
+  publish: resolveElectronBuilderPublish(process.platform, process.env, {
     provider: 'github',
     owner: 'stablyai',
     repo: devChannelRepo ?? 'orca',
-    // Keep main-repo releases draft until release-cut verifies all assets; early --publish always would expose missing Windows installers.
     releaseType: devChannelRepo ? 'prerelease' : 'draft',
     ...getWindowsUpdateChannelPublishOptions()
-  }
+  })
 }
 
 // Stamp the effective channel version where node-mode CLI code can read it.

@@ -1,5 +1,9 @@
 import { app, safeStorage } from 'electron'
-import { guardedSafeStorage, safeStorageWithheldReason } from './safe-storage-availability'
+import {
+  guardedSafeStorage,
+  safeStorageWithheldReason,
+  ZANGAI_PREVIEW_SECRET_STORAGE_DISABLED_REASON
+} from './safe-storage-availability'
 import type {
   AsyncSecretProtectionAdapter,
   SecretSealing,
@@ -76,7 +80,10 @@ export function assessSecretProtection(): SecretProtectionAssessment {
   if (withheld !== null) {
     return {
       level: 'unavailable',
-      gap: `The OS keychain is unavailable for this run (${withheld}), so secrets are stored unencrypted. Start orca serve from a logged-in desktop session, or unlock the login keychain, to seal them.`
+      gap:
+        withheld === ZANGAI_PREVIEW_SECRET_STORAGE_DISABLED_REASON
+          ? 'Credential storage is disabled in this Zangai preview. This build will not access Keychain or save credentials; use the official Orca app to manage them.'
+          : `The OS keychain is unavailable for this run (${withheld}), so secrets are stored unencrypted. Start orca serve from a logged-in desktop session, or unlock the login keychain, to seal them.`
     }
   }
   // Availability probes the keyring; backend reads below do not.

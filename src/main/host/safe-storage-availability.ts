@@ -1,30 +1,29 @@
 import { safeStorage } from 'electron'
+import {
+  SafeStorageWithheldError,
+  credentialPersistenceWithheldReason,
+  withholdCredentialPersistence
+} from './credential-persistence-policy'
 
-let withheldReason: string | null = null
+export {
+  SafeStorageWithheldError,
+  ZANGAI_PREVIEW_SECRET_STORAGE_DISABLED_REASON
+} from './credential-persistence-policy'
 
 /** Withhold synchronous safeStorage calls after a probe finds an unreachable keychain, avoiding headless prompt hangs. */
-export function withholdSafeStorage(reason: string): void {
-  withheldReason ??= reason
-}
+export const withholdSafeStorage = withholdCredentialPersistence
 
 export function safeStorageWithheldReason(): string | null {
-  return withheldReason
-}
-
-export class SafeStorageWithheldError extends Error {
-  constructor(reason: string) {
-    super(`secrets_unavailable: ${reason}`)
-    this.name = 'SafeStorageWithheldError'
-  }
+  return credentialPersistenceWithheldReason()
 }
 
 /** `safeStorage` behind the run-wide withhold; use this, never `electron.safeStorage`. */
 export const guardedSafeStorage = {
   isEncryptionAvailable(): boolean {
-    return withheldReason === null && safeStorage.isEncryptionAvailable()
+    return credentialPersistenceWithheldReason() === null && safeStorage.isEncryptionAvailable()
   },
   async isAsyncEncryptionAvailable(): Promise<boolean> {
-    if (withheldReason !== null) {
+    if (credentialPersistenceWithheldReason() !== null) {
       return false
     }
     return typeof safeStorage.isAsyncEncryptionAvailable === 'function'
@@ -32,12 +31,14 @@ export const guardedSafeStorage = {
       : safeStorage.isEncryptionAvailable()
   },
   encryptString(plainText: string): Buffer {
+    const withheldReason = credentialPersistenceWithheldReason()
     if (withheldReason !== null) {
       throw new SafeStorageWithheldError(withheldReason)
     }
     return safeStorage.encryptString(plainText)
   },
   async encryptStringAsync(plainText: string): Promise<Buffer> {
+    const withheldReason = credentialPersistenceWithheldReason()
     if (withheldReason !== null) {
       throw new SafeStorageWithheldError(withheldReason)
     }
@@ -46,12 +47,14 @@ export const guardedSafeStorage = {
       : safeStorage.encryptString(plainText)
   },
   decryptString(cipher: Buffer): string {
+    const withheldReason = credentialPersistenceWithheldReason()
     if (withheldReason !== null) {
       throw new SafeStorageWithheldError(withheldReason)
     }
     return safeStorage.decryptString(cipher)
   },
   async decryptStringAsync(cipher: Buffer): Promise<{ result: string; shouldReEncrypt: boolean }> {
+    const withheldReason = credentialPersistenceWithheldReason()
     if (withheldReason !== null) {
       throw new SafeStorageWithheldError(withheldReason)
     }
@@ -62,7 +65,7 @@ export const guardedSafeStorage = {
   },
   async isStrictAsyncEncryptionAvailable(): Promise<boolean> {
     if (
-      withheldReason !== null ||
+      credentialPersistenceWithheldReason() !== null ||
       typeof safeStorage.isAsyncEncryptionAvailable !== 'function' ||
       typeof safeStorage.encryptStringAsync !== 'function' ||
       typeof safeStorage.decryptStringAsync !== 'function'
@@ -72,6 +75,7 @@ export const guardedSafeStorage = {
     return await safeStorage.isAsyncEncryptionAvailable()
   },
   async encryptStringStrictAsync(plainText: string): Promise<Buffer> {
+    const withheldReason = credentialPersistenceWithheldReason()
     if (withheldReason !== null) {
       throw new SafeStorageWithheldError(withheldReason)
     }
@@ -83,6 +87,7 @@ export const guardedSafeStorage = {
   async decryptStringStrictAsync(
     cipher: Buffer
   ): Promise<{ result: string; shouldReEncrypt: boolean }> {
+    const withheldReason = credentialPersistenceWithheldReason()
     if (withheldReason !== null) {
       throw new SafeStorageWithheldError(withheldReason)
     }

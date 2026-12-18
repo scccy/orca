@@ -1,5 +1,6 @@
 import { chmod, stat } from 'node:fs/promises'
 import { getSecretStore } from '../../shared/secure-storage/secret-store'
+import { assertCredentialPersistenceAllowed } from '../host/credential-persistence-policy'
 import { inCredentialFileOrder, stageCredentialFile } from './credential-file-io'
 import { isSecretUnavailableError } from './protected-secret-async-cache'
 import {
@@ -50,6 +51,7 @@ export async function writeEncryptedCredential(
     await writeCredentialFileAtomic(path, sealed)
     return
   }
+  assertCredentialPersistenceAllowed()
   console.warn(
     `[${service.toLowerCase()}] secret encryption unavailable — storing credential in plaintext`
   )

@@ -54,7 +54,8 @@ function buildUniversalBinary() {
       '--triple',
       triple,
       '--build-system',
-      'native'
+      'native',
+      '--disable-sandbox'
     ])
     return path.join(packagePath, '.build', triple, 'release', 'orca-computer-use-macos')
   })

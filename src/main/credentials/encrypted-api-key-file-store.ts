@@ -7,12 +7,13 @@ import {
   inCredentialFileOrder,
   stageCredentialFile
 } from './credential-file-io'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { isUnreadableError } from '../../shared/secure-storage/secure-file'
 import type { SecretAtRestProtection } from '../../shared/secure-storage/secret-at-rest-protection'
 import { fileStatSignature } from '../filesystem/file-stat-signature'
 import { ApiKeyFileUnreadableError } from './api-key-file-unreadable-error'
+import { profileStateRoot } from '../bots/profile-state-root'
+import { assertCredentialPersistenceAllowed } from '../host/credential-persistence-policy'
 
 type EncryptedApiKeyFileStore = {
   /** Envelope location and prefix used by orcad's plaintext migration. */
@@ -50,7 +51,7 @@ export function createEncryptedApiKeyFileStore({
   }
 
   function getOrcaDir(): string {
-    return join(homedir(), '.orca')
+    return profileStateRoot()
   }
 
   function getApiKeyPath(): string {
@@ -168,6 +169,7 @@ export function createEncryptedApiKeyFileStore({
       )
       return
     }
+    assertCredentialPersistenceAllowed()
     console.warn(
       `[${logScope}] safeStorage encryption unavailable — storing ${providerLabel} API key in plaintext`
     )
