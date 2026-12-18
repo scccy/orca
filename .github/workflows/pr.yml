@@ -1367,7 +1367,7 @@ jobs:
     name: macos unit tests
     needs: [code_paths]
     if: needs.code_paths.outputs.fork_macos_tests == 'true'
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 45
     permissions:
       contents: read
@@ -1437,7 +1437,7 @@ jobs:
     name: macos desktop build (unsigned)
     needs: [code_paths]
     if: needs.code_paths.outputs.fork_macos_desktop == 'true'
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 90
     permissions:
       contents: read
@@ -1468,7 +1468,7 @@ jobs:
         uses: actions/cache/restore@v5
         with:
           path: ~/Library/Caches/orca-node-runtime
-          key: orca-node-runtime-mac-arm64-${{ hashFiles('src/shared/node-runtime/node-runtime-pin.ts') }}
+          key: orca-node-runtime-mac-x64-${{ hashFiles('src/shared/node-runtime/node-runtime-pin.ts') }}
 
       - name: Resolve Electron Builder versions
         id: eb-versions
@@ -1481,8 +1481,8 @@ jobs:
           path: |
             ~/Library/Caches/electron
             ~/Library/Caches/electron-builder
-          key: electron-builder-mac-arm64-${{ steps.eb-versions.outputs.versions }}
-          restore-keys: electron-builder-mac-arm64-
+          key: electron-builder-mac-x64-${{ steps.eb-versions.outputs.versions }}
+          restore-keys: electron-builder-mac-x64-
 
       - uses: ./.github/actions/install-node-dependencies
         with:
@@ -1514,7 +1514,7 @@ jobs:
         run: pnpm run build:release
 
       - name: Prepare pinned Node runtime
-        run: node config/scripts/orcad-distribution/prebuilds/pinned-node-downloads.mjs darwin-arm64
+        run: node config/scripts/orcad-distribution/prebuilds/pinned-node-downloads.mjs darwin-x64
 
       - name: Ensure Electron native runtime
         run: node config/scripts/native-build/node-addons/ensure-native-runtime.mjs --runtime=electron
@@ -1525,12 +1525,12 @@ jobs:
           ORCA_REUSE_PREPARED_NATIVE_RUNTIME: '1'
         run: >-
           pnpm exec electron-builder --config config/electron-builder.config.cjs
-          --mac dir --arm64 --publish never
+          --mac dir --x64 --publish never
 
       - name: Verify packaged version
         run: |
           set -euo pipefail
-          app="dist/mac-arm64/Orca.app"
+          app="dist/mac/Orca.app"
           test -d "$app"
           version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
           if [ "$version" != "1.4.312" ]; then
@@ -1541,7 +1541,7 @@ jobs:
       - name: Smoke packaged CLI
         run: >-
           node config/scripts/desktop-distribution/runtime-verification/smoke-packaged-cli.mjs
-          --app-dir=dist/mac-arm64/Orca.app
+          --app-dir=dist/mac/Orca.app
 
   verify:
     name: PR checks passed

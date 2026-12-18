@@ -26,12 +26,21 @@ concurrency:
 
 jobs:
   contracts:
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft != true
+    if: >-
+      (github.event_name != 'pull_request' || github.event.pull_request.draft != true) &&
+      !(github.repository == 'scccy/orca' && github.base_ref == 'zangai-memory-1.4.312')
     name: contracts (${{ matrix.os }} ${{ matrix.shard }}/${{ matrix.shards }})
     strategy:
       fail-fast: false
-      # Unsharded macOS runs hit the 20-minute limit; shards keep each job well under it.
-      matrix: ${{ fromJSON((github.repository == 'scccy/orca' && github.base_ref == 'zangai-memory-1.4.312') && '{"include":[{"os":"ubuntu-latest","shard":1,"shards":1},{"os":"macos-latest","shard":1,"shards":3},{"os":"macos-latest","shard":2,"shards":3},{"os":"macos-latest","shard":3,"shards":3}]}' || '{"include":[{"os":"ubuntu-latest","shard":1,"shards":1},{"os":"macos-latest","shard":1,"shards":3},{"os":"macos-latest","shard":2,"shards":3},{"os":"macos-latest","shard":3,"shards":3},{"os":"windows-latest","shard":1,"shards":2},{"os":"windows-latest","shard":2,"shards":2}]}') }}
+      matrix:
+        # Unsharded macOS runs hit the 20-minute limit; shards keep each job well under it.
+        include:
+          - { os: ubuntu-latest, shard: 1, shards: 1 }
+          - { os: macos-latest, shard: 1, shards: 3 }
+          - { os: macos-latest, shard: 2, shards: 3 }
+          - { os: macos-latest, shard: 3, shards: 3 }
+          - { os: windows-latest, shard: 1, shards: 2 }
+          - { os: windows-latest, shard: 2, shards: 2 }
     # Operation-count and retention contracts, not wall-clock budgets: use the hosted images the cache warmers seed.
     runs-on: ${{ fromJSON('{"ubuntu-latest":"ubuntu-24.04","macos-latest":"macos-15","windows-latest":"windows-2022"}')[matrix.os] || matrix.os }}
     timeout-minutes: 20

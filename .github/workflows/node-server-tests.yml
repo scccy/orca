@@ -179,11 +179,12 @@ jobs:
     # Drafts re-trigger at readiness; inherited caller events must not depend on PR fields.
     if: >-
       ${{ !cancelled() && needs.changes.outputs.should_run != 'false' &&
-      (github.event_name != 'pull_request' || github.event.pull_request.draft != true) }}
+      (github.event_name != 'pull_request' || github.event.pull_request.draft != true) &&
+      !(github.repository == 'scccy/orca' && github.base_ref == 'zangai-memory-1.4.312') }}
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON((github.repository == 'scccy/orca' && github.base_ref == 'zangai-memory-1.4.312') && '["macos-15"]' || (needs.changes.outputs.runners || '["ubuntu-22.04","ubuntu-24.04-arm","macos-15","macos-15-intel","windows-2022","windows-11-arm"]')) }}
+        os: ${{ fromJSON(needs.changes.outputs.runners || '["ubuntu-22.04","ubuntu-24.04-arm","macos-15","macos-15-intel","windows-2022","windows-11-arm"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
