@@ -8,6 +8,12 @@ import type {
   MemoryProviderMigrationPreviewResult,
   PublicMemoryProviderInfo
 } from '../../../../../shared/memory-providers'
+import { LocalizedBlockers, LocalizedCodeText } from './MemoryCodeLabel'
+import {
+  migrationFailureKindLabel,
+  migrationPreviewStatusBadgeInfo,
+  migrationResultStatusBadgeInfo
+} from './memory-provider-status-presentation'
 
 export function targetBankFor(
   bot: Bot | undefined,
@@ -71,20 +77,13 @@ export function MigrationPreviewResults({
                 bots.find((entry) => entry.id === bot.botId),
                 selectedProvider
               )
+              const statusBadge = migrationPreviewStatusBadgeInfo(bot.status, t)
               return (
                 <li key={bot.botId} className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium text-foreground">{bot.botName}</span>
-                    <Badge
-                      variant={
-                        bot.status === 'ready'
-                          ? 'warning'
-                          : bot.status === 'already_migrated'
-                            ? 'compactMuted'
-                            : 'destructive'
-                      }
-                    >
-                      {bot.status}
+                    <Badge variant={statusBadge.variant} title={statusBadge.code}>
+                      <LocalizedCodeText label={statusBadge.label} code={statusBadge.code} />
                     </Badge>
                     {bank ? (
                       <span className="font-mono text-[11px] text-muted-foreground">
@@ -105,7 +104,9 @@ export function MigrationPreviewResults({
                     </p>
                   ) : null}
                   {bot.blockers.length > 0 ? (
-                    <p className="text-destructive">{bot.blockers.join(', ')}</p>
+                    <p className="flex flex-wrap items-center gap-x-1.5 text-destructive">
+                      <LocalizedBlockers blockers={bot.blockers} t={t} />
+                    </p>
                   ) : null}
                   {bot.blockers.includes('migration_incomplete') ? (
                     <p className="text-muted-foreground">
@@ -195,44 +196,45 @@ export function MigrationConfirmResults({
         )}
       </p>
       <ul className="space-y-1.5">
-        {confirmResults.results.map((result) => (
-          <li key={result.botId} className="flex flex-wrap items-center gap-2">
-            <span className="font-medium text-foreground">{result.botName}</span>
-            <Badge
-              variant={
-                result.status === 'migrated'
-                  ? 'success'
-                  : result.status === 'failed'
-                    ? 'destructive'
-                    : 'compactMuted'
-              }
-            >
-              {result.status}
-            </Badge>
-            {typeof result.filesImported === 'number' ? (
-              <span className="text-muted-foreground">
-                {t(
-                  'settings.memory.migrationImportedCount',
-                  '{{files}} file(s) · {{chars}} chars imported',
-                  { files: result.filesImported, chars: result.charsImported ?? 0 }
-                )}
-              </span>
-            ) : null}
-            {result.recallVerification ? (
-              <Badge variant={result.recallVerification.verified ? 'success' : 'destructive'}>
-                {result.recallVerification.verified
-                  ? t('settings.memory.migrationRecallVerified', 'Recall verified')
-                  : t('settings.memory.migrationRecallUnverified', 'Recall not verified')}
+        {confirmResults.results.map((result) => {
+          const resultBadge = migrationResultStatusBadgeInfo(result.status, t)
+          const failure =
+            result.failureKind !== undefined
+              ? migrationFailureKindLabel(result.failureKind, t)
+              : null
+          return (
+            <li key={result.botId} className="flex flex-wrap items-center gap-2">
+              <span className="font-medium text-foreground">{result.botName}</span>
+              <Badge variant={resultBadge.variant} title={resultBadge.code}>
+                <LocalizedCodeText label={resultBadge.label} code={resultBadge.code} />
               </Badge>
-            ) : null}
-            {result.failureKind ? (
-              <span className="font-mono text-destructive">{result.failureKind}</span>
-            ) : null}
-            {result.message ? (
-              <span className="text-muted-foreground">{result.message}</span>
-            ) : null}
-          </li>
-        ))}
+              {typeof result.filesImported === 'number' ? (
+                <span className="text-muted-foreground">
+                  {t(
+                    'settings.memory.migrationImportedCount',
+                    '{{files}} file(s) · {{chars}} chars imported',
+                    { files: result.filesImported, chars: result.charsImported ?? 0 }
+                  )}
+                </span>
+              ) : null}
+              {result.recallVerification ? (
+                <Badge variant={result.recallVerification.verified ? 'success' : 'destructive'}>
+                  {result.recallVerification.verified
+                    ? t('settings.memory.migrationRecallVerified', 'Recall verified')
+                    : t('settings.memory.migrationRecallUnverified', 'Recall not verified')}
+                </Badge>
+              ) : null}
+              {failure ? (
+                <span className="text-destructive" title={failure.code}>
+                  <LocalizedCodeText label={failure.label} code={failure.code} />
+                </span>
+              ) : null}
+              {result.message ? (
+                <span className="text-muted-foreground">{result.message}</span>
+              ) : null}
+            </li>
+          )
+        })}
       </ul>
     </div>
   )

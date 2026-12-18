@@ -3726,6 +3726,32 @@
         "staleTerminals_other": "{{count}} agent terminals use an older MCP setup"
       }
     },
+    "memory": {
+      "blocker": {
+        "migrationInProgress": "Migration is already in progress",
+        "migrationIncomplete": "Migration is incomplete",
+        "migrationStateConflict": "Migration state conflict; preview again to continue",
+        "missingAdminConfig": "Missing admin config: {{key}}",
+        "missingAdminSecret": "Missing admin secret: {{key}}",
+        "missingBotConfig": "Missing bot config: {{key}}",
+        "missingBotSecret": "Missing bot secret: {{key}}",
+        "missingRecall": "Plugin does not support recall",
+        "missingSessionMcp": "Session MCP is unavailable",
+        "missingWrite": "Plugin does not support write",
+        "noBots": "No bots on this host yet",
+        "noSource": "No native memory to migrate",
+        "notAuthorized": "Not authorized",
+        "providerDisabled": "Memory plugin disabled",
+        "providerNotInstalled": "Memory plugin not installed",
+        "sourceUnreadable": "Source memory is unreadable"
+      },
+      "kbDocCount_one": "{{count}} doc",
+      "kbDocCount_other": "{{count}} docs",
+      "kbLinkedBots_one": "{{count}} linked bot",
+      "kbLinkedBots_other": "{{count}} linked bots",
+      "recallHitCount_one": "{{count}} hit",
+      "recallHitCount_other": "{{count}} hits"
+    },
     "navigation": {
       "preferences": "Preferences"
     },
@@ -3831,14 +3857,6 @@
         "problems_one": "1 item needs you before you delete the app.",
         "problems_other": "{{count}} items need you before you delete the app."
       }
-    },
-    "memory": {
-      "kbDocCount_one": "{{count}} doc",
-      "kbDocCount_other": "{{count}} docs",
-      "kbLinkedBots_one": "{{count}} linked bot",
-      "kbLinkedBots_other": "{{count}} linked bots",
-      "recallHitCount_one": "{{count}} hit",
-      "recallHitCount_other": "{{count}} hits"
     }
   },
   "sidebar": {

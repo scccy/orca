@@ -5,6 +5,8 @@ import { useTranslate } from '@/i18n/use-translate'
 import type { RuntimeClientTarget } from '../../../../../shared/remote-runtime/host-catalog/runtime-client-target'
 import { getRuntimeTargetHostId } from '@/runtime/rpc/targets/runtime-client-target'
 import { SettingsGroup } from '../section-layout/SettingsGroup'
+import { LocalizedBlockers } from './MemoryCodeLabel'
+import { migrationStateLabel } from './memory-provider-status-presentation'
 import { useMemoryGlobalTakeover } from './memory-takeover-state'
 
 type MemoryGlobalTakeoverSectionProps = {
@@ -54,31 +56,39 @@ export function MemoryGlobalTakeoverSection({
                   : t('settings.memory.takeoverInactiveBadge', 'Native memory active')}
               </Badge>
               {takeover.blockers.length > 0 ? (
-                <span className="flex items-center gap-1 text-destructive">
+                <span className="flex flex-wrap items-center gap-1 text-destructive">
                   <AlertTriangle className="size-3" />
-                  {takeover.blockers.join(', ')}
+                  <LocalizedBlockers blockers={takeover.blockers} t={t} />
                 </span>
               ) : null}
             </div>
             <ul className="space-y-1.5">
-              {takeover.bots.map((bot) => (
-                <li key={bot.botId} className="flex flex-wrap items-center gap-2">
-                  <span className="font-medium text-foreground">{bot.botName}</span>
-                  <Badge variant={bot.ready ? 'success' : 'warning'}>
-                    {bot.ready
-                      ? t('settings.memory.takeoverBotReady', 'Ready')
-                      : t('settings.memory.takeoverBotNotReady', 'Not ready')}
-                  </Badge>
-                  <span className="text-muted-foreground">
-                    {t('settings.memory.takeoverMigrationState', 'Migration: {{state}}', {
-                      state: bot.migration
-                    })}
-                  </span>
-                  {bot.blockers.length > 0 ? (
-                    <span className="text-destructive">{bot.blockers.join(', ')}</span>
-                  ) : null}
-                </li>
-              ))}
+              {takeover.bots.map((bot) => {
+                const migration = migrationStateLabel(bot.migration, t)
+                return (
+                  <li key={bot.botId} className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium text-foreground">{bot.botName}</span>
+                    <Badge variant={bot.ready ? 'success' : 'warning'}>
+                      {bot.ready
+                        ? t('settings.memory.takeoverBotReady', 'Ready')
+                        : t('settings.memory.takeoverBotNotReady', 'Not ready')}
+                    </Badge>
+                    <span className="text-muted-foreground" title={migration.code}>
+                      <span>
+                        {t('settings.memory.takeoverMigrationState', 'Migration: {{state}}', {
+                          state: migration.label
+                        })}
+                      </span>
+                      <span className="sr-only">{migration.code}</span>
+                    </span>
+                    {bot.blockers.length > 0 ? (
+                      <span className="flex flex-wrap items-center gap-x-1.5 text-destructive">
+                        <LocalizedBlockers blockers={bot.blockers} t={t} />
+                      </span>
+                    ) : null}
+                  </li>
+                )
+              })}
             </ul>
             {needsMigrationAction ? (
               <p className="text-muted-foreground">
