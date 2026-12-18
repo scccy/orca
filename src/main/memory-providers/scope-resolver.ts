@@ -16,6 +16,7 @@ import {
   MEMORY_ROLE_PERMISSIONS,
   memoryLineageRoot,
   resolveProjectKeyForDirectory,
+  roleProjectLinkPermissions,
   type ResolvedBotScope,
   type ResolvedScopeInput,
   type ScopeResolverDeps,
@@ -40,6 +41,11 @@ const NO_PERMISSIONS: MemoryScopePermissions = {
 }
 
 export class ScopeResolver {
+  private readonly projectKeyCache = new Map<
+    string,
+    Promise<{ projectKey: string; repoRoot: string }>
+  >()
+
   constructor(private readonly deps: ScopeResolverDeps) {}
 
   hasExternalMemory(): boolean {
@@ -70,7 +76,23 @@ export class ScopeResolver {
     directory: string,
     fallbackProjectId?: string
   ): Promise<{ projectKey: string; repoRoot: string }> {
-    return resolveProjectKeyForDirectory(this.deps, directory, fallbackProjectId)
+    const cacheKey = `${directory}\0${fallbackProjectId ?? ''}`
+    const cached = this.projectKeyCache.get(cacheKey)
+    if (cached) {
+      return cached
+    }
+    const pending = resolveProjectKeyForDirectory(this.deps, directory, fallbackProjectId).catch(
+      (error: unknown) => {
+        this.projectKeyCache.delete(cacheKey)
+        throw error
+      }
+    )
+    this.projectKeyCache.set(cacheKey, pending)
+    return pending
+  }
+
+  private resolveKey(directory: string): Promise<{ projectKey: string; repoRoot: string }> {
+    return this.resolveProjectKeyForDirectory(directory)
   }
 
   private async resolveBinding(
@@ -113,7 +135,12 @@ export class ScopeResolver {
         )
     }
     const projectInfo = await this.projectIdentity(boundBot, resolvedInput, false)
-    const permissions = await workerDispatchPermissions(this.deps, boundBot, projectInfo.projectKey)
+    const permissions = await workerDispatchPermissions(
+      this.deps,
+      boundBot,
+      projectInfo.projectKey,
+      (directory) => this.resolveKey(directory)
+    )
     if (!permissions && purpose !== 'inspect') {
       return null
     }
@@ -198,7 +225,8 @@ export class ScopeResolver {
       const workerPermissions = await workerDispatchPermissions(
         this.deps,
         bot,
-        projectInfo.projectKey
+        projectInfo.projectKey,
+        (directory) => this.resolveKey(directory)
       )
       if (!workerPermissions) {
         if (purpose !== 'inspect') {
@@ -208,6 +236,14 @@ export class ScopeResolver {
       } else {
         permissions = workerPermissions
       }
+    } else {
+      permissions = await roleProjectLinkPermissions(
+        this.deps,
+        bot,
+        projectInfo.projectKey,
+        permissions,
+        (directory) => this.resolveKey(directory)
+      )
     }
     return { bot, ctx: this.buildScope(bot, resolvedInput, projectInfo, sessionRole, permissions) }
   }

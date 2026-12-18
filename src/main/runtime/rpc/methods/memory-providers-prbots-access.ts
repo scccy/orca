@@ -174,10 +174,10 @@ export async function resolveSharedKnowledge(
   options?: { allowTargetBot?: boolean }
 ): Promise<SharedKnowledgeTarget> {
   const access = await resolveKnowledgeAccess(context, service, params, options)
+  const targetBot = access.targetBot ?? access.bot
   const entry = requireProviderEntry(service, params.providerId)
   const enabled = await service.configStore.isEnabled(params.providerId)
   const auth = await service.registry.resolveAuthFor(params.providerId, access.bot?.id)
-  const targetBot = access.targetBot ?? access.bot
   const targetBinding = await snapshotTargetBinding(service, targetBot, access.projectKey)
   return {
     access,
@@ -189,5 +189,14 @@ export async function resolveSharedKnowledge(
     enabled,
     timeoutMs: entry.recallTimeoutMs,
     targetBinding
+  }
+}
+
+export function assertBotMemoryProvider(bot: Bot, providerId: string): void {
+  const configured = bot.externalMemory?.providerId
+  if (configured && configured !== providerId) {
+    throw new InvalidArgumentError(
+      `Bot "${bot.id}" is configured for memory provider "${configured}", not "${providerId}"`
+    )
   }
 }

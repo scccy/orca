@@ -481,6 +481,7 @@ describe('memoryProviders PRBot authorization revalidation', () => {
         sessionId: string
       ): Promise<void> => {
         const callsBefore = h.fake.calls.length
+        const kbsBefore = h.fake.kbs.size
         const result = await h.call(
           'memoryProviders.syncProjectKb',
           { providerId: 'fake-mem', directory: h.dirA, linkBot: true, ...params },
@@ -488,7 +489,10 @@ describe('memoryProviders PRBot authorization revalidation', () => {
           { sessionId }
         )
         expect(result.ok).toBe(false)
-        expect(h.fake.calls.length).toBe(callsBefore)
+        expect(
+          h.fake.calls.slice(callsBefore).every((call) => call.method === 'listLinkedKBs')
+        ).toBe(true)
+        expect(h.fake.kbs.size).toBe(kbsBefore)
       }
 
       await setDelegation('bot-normal')

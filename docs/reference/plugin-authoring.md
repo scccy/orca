@@ -984,6 +984,17 @@ config file (`prBots`), independent of provider logic:
   bot tools epoch and revokes active worker memory grants for that bot so old MCP tokens cannot
   keep recalling after an unlink. Documents already written to the provider remain; unlink only
   removes recall access for the bot.
+- The PRBot caller and any same-project target Bot must either have no configured
+  `externalMemory.providerId` or use the requested provider. Configuring a Bot for one provider and
+  binding or linking its Bank through another provider is rejected before any provider call, so
+  Bank ownership cannot be mixed across providers.
+- The legacy `memoryProviders.syncProjectKb` host path accepts delegated bots only when the caller
+  is also a trusted, currently authorized PRBot for the derived project. When `directory` is
+  supplied, the host resolves its canonical project key without using the request's `projectKey`
+  as a fallback; an active target Bot must belong to that canonical project key, and an
+  unverifiable or mismatched directory is rejected before `ensureProjectKB`, `ingestProjectDocs`
+  or `linkBotToProjectKB` runs. Host-owner sync keeps its owner path, and an explicit `projectKey`
+  never overrides a directory's identity for delegated calls.
 - The provider SPI keeps the original five required shared-knowledge methods
   (`ensureProjectKB`, `ingestProjectDocs`, `linkBotToProjectKB`, `unlinkBotFromProjectKB`,
   `listLinkedKBs`). Optional document/KB methods are `deleteProjectKB`, `listDocuments`,
@@ -1021,8 +1032,17 @@ linked to another project gets `projectShared: ro` and `sessionScratch: rw` only
 provider-verified (and no `botPrivate`); stale `externalMemory.linkedProjectKeys` entries fail
 closed. A worker without a project binding gets `botPrivate: rw` and `sessionScratch: rw` with no
 project scope. Shared project knowledge remains read-only; worker scopes never gain shared
-knowledge-base administration or PRBot management rights. Session scratch remains isolated per
-worker session.
+knowledge-base administration or PRBot management rights. Normal bot chats use the same
+verified-link intersection: `botProject` is granted only when the chat's own project matches and
+the provider verifies its project link, and `projectShared` is read-only (`ro`) only while the
+link is provider-verified; unverified links, stale `linkedProjectKeys`, unlinked Bots or a changed
+provider fail closed to `none`. A provider link configured with `rw` permission does not widen
+normal Bot or Worker shared-document or KB administration rights. Shared project knowledge
+remains read-only for Bot chat, structured Worker and terminal Worker memory tools; management
+tool names are rejected with 403 before argument or `toolOperations` evaluation, and worker/bot
+scopes never gain shared knowledge-base administration or PRBot management rights through the
+relay or the legacy `memoryProviders.*` entry points. Session scratch remains isolated per worker
+session.
 
 Orca-launched Codex and DSH terminal workers also receive memory tools through a host-issued
 terminal-instance channel. The channel is bound to the real terminal handle, its live process
@@ -1079,9 +1099,12 @@ is decided by the plugin's
 (`manual` disables both automatic before-turn recall and after-turn retention); active recall/write
 tools remain available when automatic behavior is off, and Orca does not schedule memory reads or
 writes at fixed points in a task. This batch covers structured and Orca-launched terminal
-Codex/DSH workers; shared knowledge-base management tool exposure and management tool operations
-remain out of scope. Automated verification uses a fake provider and simulated Codex/DSH terminal
-launches; live Codex/DSH CLI and Electron interop is not verified here. DSH patch files are
+Codex/DSH workers. Shared knowledge-base management tool calls on bot/worker memory tools are
+explicitly refused with 403 `Memory management operations are not available to bot or worker
+memory tools.` rather than exposed; document/KB management stays on the authorized PRBot RPC and
+`orca memory project` paths. Automated verification uses isolated temporary data, a fake memory
+provider and simulated Codex/DSH terminal launches; live Hindsight/plugin service, real Codex/DSH
+CLI, Electron interop and OpenViking integration are not verified here. DSH patch files are
 temporary and removed on terminal cleanup, and channel TTL defaults to 12 hours.
 
 Related host files: `src/main/memory-providers/worker-memory-bindings.ts`,
@@ -1091,10 +1114,13 @@ Related host files: `src/main/memory-providers/worker-memory-bindings.ts`,
 `src/main/memory-providers/memory-provider-service.ts`,
 `src/main/memory-providers/memory-session-mcp-tools.ts`,
 `src/main/memory-providers/memory-runtime-coordinator.ts`,
+`src/main/memory-providers/memory-scope-resolution.ts`,
 `src/main/memory-providers/worker-terminal-memory-channels.ts`,
 `src/main/memory-providers/worker-terminal-memory-ops.ts`,
 `src/main/mcp-servers/terminal/terminal-mcp-dsh-adapter.ts`,
 `src/main/runtime/terminal/launch/worker-terminal-launch-memory.ts`,
+`src/main/runtime/rpc/methods/memory-providers-sync-kb.ts`,
+`src/main/runtime/rpc/methods/memory-providers-sync-identity.ts`,
 `src/main/bots/tool-relay/bot-tool-relay-memory.ts` and
 `src/main/bots/tool-relay/bot-tool-relay-memory-authorize.ts`.
 

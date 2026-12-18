@@ -19,7 +19,7 @@ export const MEMORY_ROLE_PERMISSIONS: Record<MemorySessionRole, MemoryScopePermi
   'bot-chat': {
     botPrivate: 'rw',
     botProject: 'rw',
-    projectShared: 'rw',
+    projectShared: 'ro',
     sessionScratch: 'rw'
   },
   'worker-dispatch': {
@@ -152,12 +152,11 @@ export async function resolveProjectKeyForDirectory(
   }
 }
 
-export async function workerDispatchPermissions(
+export async function botOwnProjectKeys(
   deps: ScopeResolverDeps,
   bot: Bot,
-  projectKey: string | undefined
-): Promise<MemoryScopePermissions | null> {
-  const linkedKeys = new Set(bot.externalMemory?.linkedProjectKeys ?? [])
+  resolveKey?: (directory: string) => Promise<{ projectKey: string; repoRoot: string }>
+): Promise<Set<string>> {
   const ownKeys = new Set<string>()
   if (bot.projectId) {
     ownKeys.add(bot.projectId)
@@ -166,25 +165,63 @@ export async function workerDispatchPermissions(
     const repo = repoId ? deps.getRepo?.(repoId) : undefined
     if (repo?.path) {
       try {
-        const resolved = await resolveProjectKeyForDirectory(deps, repo.path)
+        const resolved = resolveKey
+          ? await resolveKey(repo.path)
+          : await resolveProjectKeyForDirectory(deps, repo.path)
         ownKeys.add(resolved.projectKey)
       } catch {
         // Unreadable project repo still keeps the explicit project id binding.
       }
     }
   }
+  return ownKeys
+}
+
+export async function hasVerifiedProjectLink(
+  deps: ScopeResolverDeps,
+  bot: Bot,
+  projectKey: string | undefined
+): Promise<boolean> {
+  if (!projectKey || !deps.resolveProjectLink) {
+    return false
+  }
+  try {
+    const link = await deps.resolveProjectLink(bot, projectKey)
+    return link === 'ro' || link === 'rw'
+  } catch {
+    return false
+  }
+}
+
+export async function roleProjectLinkPermissions(
+  deps: ScopeResolverDeps,
+  bot: Bot,
+  projectKey: string | undefined,
+  permissions: MemoryScopePermissions,
+  resolveKey?: (directory: string) => Promise<{ projectKey: string; repoRoot: string }>
+): Promise<MemoryScopePermissions> {
+  const ownKeys = await botOwnProjectKeys(deps, bot, resolveKey)
+  const ownMatch = Boolean(projectKey && ownKeys.has(projectKey))
+  const projectLinked = await hasVerifiedProjectLink(deps, bot, projectKey)
+  return {
+    ...permissions,
+    botProject: ownMatch && projectLinked ? permissions.botProject : 'none',
+    projectShared: projectLinked ? permissions.projectShared : 'none'
+  }
+}
+
+export async function workerDispatchPermissions(
+  deps: ScopeResolverDeps,
+  bot: Bot,
+  projectKey: string | undefined,
+  resolveKey?: (directory: string) => Promise<{ projectKey: string; repoRoot: string }>
+): Promise<MemoryScopePermissions | null> {
+  const linkedKeys = new Set(bot.externalMemory?.linkedProjectKeys ?? [])
+  const ownKeys = await botOwnProjectKeys(deps, bot, resolveKey)
   const ownMatch = Boolean(projectKey && ownKeys.has(projectKey))
   const linkedMatch = Boolean(projectKey && linkedKeys.has(projectKey))
-  let verifiedLink = false
-  if (projectKey && deps.resolveProjectLink) {
-    try {
-      const link = await deps.resolveProjectLink(bot, projectKey)
-      verifiedLink = link === 'ro' || link === 'rw'
-    } catch {
-      verifiedLink = false
-    }
-  }
-  const projectLinked = (ownMatch || linkedMatch) && verifiedLink
+  const projectLinked =
+    (ownMatch || linkedMatch) && (await hasVerifiedProjectLink(deps, bot, projectKey))
   const role = MEMORY_ROLE_PERMISSIONS['worker-dispatch']
   return {
     // A linked-only project session points at the shared KB bank, which stays read-only.

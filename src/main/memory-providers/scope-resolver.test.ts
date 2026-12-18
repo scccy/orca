@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Bot } from '../../shared/bot-types'
 import Database from '../sqlite/sync-database'
 import type { OrchestrationDbConnection } from '../runtime/orchestration/db/orchestration-db'
-import { MEMORY_ROLE_PERMISSIONS, ScopeResolver } from './scope-resolver'
+import { ScopeResolver } from './scope-resolver'
 
 const execFileAsync = promisify(execFile)
 
@@ -152,7 +152,12 @@ describe('ScopeResolver', () => {
     expect(symlinkKey.projectKey).toBe(directDir.projectKey)
     expect(botChatScope?.ctx.projectKey).toHaveLength(16)
     expect(botChatScope?.ctx.actorId).toBe('user-alice')
-    expect(botChatScope?.ctx.permissions).toEqual(MEMORY_ROLE_PERMISSIONS['bot-chat'])
+    expect(botChatScope?.ctx.permissions).toEqual({
+      botPrivate: 'rw',
+      botProject: 'none',
+      projectShared: 'none',
+      sessionScratch: 'rw'
+    })
   })
 
   it('falls back deterministically for non-git directories and limits worker permissions to its own private bank without a project binding', async () => {
@@ -219,7 +224,12 @@ describe('ScopeResolver', () => {
       workspaceId: 'folder:folder-bot-1',
       sessionRole: 'look-around'
     })
-    expect(lookAround?.ctx.permissions).toEqual(MEMORY_ROLE_PERMISSIONS['look-around'])
+    expect(lookAround?.ctx.permissions).toEqual({
+      botPrivate: 'ro',
+      botProject: 'none',
+      projectShared: 'none',
+      sessionScratch: 'none'
+    })
     db.close()
   })
 })
