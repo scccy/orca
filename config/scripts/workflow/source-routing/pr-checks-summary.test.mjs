@@ -185,7 +185,7 @@ it('keeps the fork profile pinned to the target repo and arm64 macOS build', () 
   expect(workflow.jobs.verify.steps[0]['continue-on-error']).toBeUndefined()
 
   const desktop = workflow.jobs.macos_desktop_build
-  expect(desktop['runs-on']).toBe('macos-15')
+  expect(desktop['runs-on']).toBe('macos-26')
   const desktopText = JSON.stringify(desktop)
   expect(desktopText).toContain('darwin-arm64')
   expect(desktopText).toContain('--mac dir --arm64 --publish never')
