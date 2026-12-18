@@ -291,7 +291,7 @@ export class MemoryProviderConfigStore {
     return this.migrationOps.cancelMigrationPreviews(providerId, botIds)
   }
 
-  private async mutate(fn: (file: PersistedConfigFile) => boolean | void): Promise<boolean> {
+  async mutate(fn: (file: PersistedConfigFile) => boolean | void): Promise<boolean> {
     return inCredentialFileOrder(`${this.path}.mutation`, async () => {
       const file = await this.readFile()
       if (fn(file) === false) {

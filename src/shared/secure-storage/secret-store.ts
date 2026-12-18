@@ -16,6 +16,10 @@ export type AsyncSecretProtectionAdapter = {
 }
 
 export type SecretStore = {
+  /** Load an existing lazy key before reading sealed data; must not create a new key. */
+  prepareForRead?(): Promise<void>
+  /** Prepare a lazy key before writing; an existing sealed file forbids creating a replacement key. */
+  prepareForWrite?(options: { hasExistingCiphertext: boolean }): Promise<void>
   isEncryptionAvailable(format?: SecretStoreFormat): boolean
   encryptString(plainText: string): Buffer
   /** Seals off the caller's thread where the host can; absent stores seal through encryptString. */

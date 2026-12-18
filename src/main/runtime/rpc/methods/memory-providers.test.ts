@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { Bot } from '../../../../shared/bot-types'
 import type { MemoryProvider } from '../../../../shared/memory-providers/memory-provider-interface'
 import { setSecretStore } from '../../../../shared/secure-storage/secret-store'
+import { defaultMemoryAdminSecretsPath } from '../../../memory-providers/memory-credential-store'
 import { MemoryProviderService } from '../../../memory-providers/memory-provider-service'
 import {
   DESKTOP_RPC_CALLER,
@@ -15,12 +16,25 @@ import { RpcDispatcher } from '../dispatcher'
 import type { OrcaRuntimeService } from '../../orca-runtime'
 import { MEMORY_PROVIDER_METHODS } from './memory-providers'
 
-function installFakeEncryptedSecretStore(): () => void {
+function installFakeEncryptedSecretStore(
+  options: { failPrepare?: boolean; failEncrypt?: boolean } = {}
+): () => void {
   setSecretStore({
     isEncryptionAvailable: () => true,
     describeProtectionGap: () => null,
-    encryptString: (plain) =>
-      Buffer.from(`enc:${Buffer.from(plain, 'utf8').toString('base64')}`, 'utf8'),
+    ...(options.failPrepare
+      ? {
+          prepareForWrite: async () => {
+            throw new Error('keychain preflight denied')
+          }
+        }
+      : {}),
+    encryptString: (plain) => {
+      if (options.failEncrypt) {
+        throw new Error('encryption failed')
+      }
+      return Buffer.from(`enc:${Buffer.from(plain, 'utf8').toString('base64')}`, 'utf8')
+    },
     decryptString: (cipher) =>
       Buffer.from(cipher.toString('utf8').slice(4), 'base64').toString('utf8')
   })
@@ -61,12 +75,14 @@ function makeBot(
 function makeTestProvider(): {
   provider: MemoryProvider
   lastAuthSeen: { adminSecrets: Record<string, string>; botSecrets: Record<string, string> }
+  provisionCalls: () => number
 } {
   const lastAuthSeen: { adminSecrets: Record<string, string>; botSecrets: Record<string, string> } =
     {
       adminSecrets: {},
       botSecrets: {}
     }
+  let provisionCalls = 0
   const provider: MemoryProvider = {
     descriptor: {
       id: 'acme-mem',
@@ -110,6 +126,7 @@ function makeTestProvider(): {
       }
     ],
     provisionBotKey: async (input) => {
+      provisionCalls += 1
       if (!input.adminSecrets?.root_key) {
         throw new Error('missing root_key')
       }
@@ -140,7 +157,7 @@ function makeTestProvider(): {
       ]
     }
   }
-  return { provider, lastAuthSeen }
+  return { provider, lastAuthSeen, provisionCalls: () => provisionCalls }
 }
 
 function makeHarness(userDataPath: string, botsList: Bot[]) {
@@ -313,5 +330,87 @@ describe('memoryProviders RPC methods', () => {
     )
     expect(recall.ok).toBe(true)
     expect(JSON.stringify(recall)).toContain('Remember to run pnpm check:changed')
+  })
+
+  it('refuses admin config updates without half-writing when credential preflight fails', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'orca-mem-rpc-preflight-'))
+    tempDirs.push(dir)
+    resetStore = installFakeEncryptedSecretStore({ failPrepare: true })
+    const { memoryProviders, call } = makeHarness(dir, [])
+    const { provider, provisionCalls } = makeTestProvider()
+    memoryProviders.registry.registerProvider(provider)
+
+    const result = await call(
+      'memoryProviders.updateAdminConfig',
+      {
+        providerId: 'acme-mem',
+        adminConfig: { endpoint: 'http://localhost:8888', root_key: 'rk_live_secret' }
+      },
+      DESKTOP_RPC_CALLER
+    )
+    expect(result.ok).toBe(false)
+    expect(JSON.stringify(result)).toContain('已拒绝修改记忆提供程序管理员配置')
+    const configOnDisk = await readFile(memoryProviders.configStore.path, 'utf8').catch(() => '')
+    expect(configOnDisk).not.toContain('http://localhost:8888')
+    expect(configOnDisk).not.toContain('rk_live_secret')
+    await expect(readFile(defaultMemoryAdminSecretsPath(dir))).rejects.toMatchObject({
+      code: 'ENOENT'
+    })
+    expect(provisionCalls()).toBe(0)
+  })
+
+  it('rolls back non-secret admin config when saving credentials fails', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'orca-mem-rpc-rollback-'))
+    tempDirs.push(dir)
+    resetStore = installFakeEncryptedSecretStore({ failEncrypt: true })
+    const { memoryProviders, call } = makeHarness(dir, [])
+    const { provider } = makeTestProvider()
+    memoryProviders.registry.registerProvider(provider)
+
+    const result = await call(
+      'memoryProviders.updateAdminConfig',
+      {
+        providerId: 'acme-mem',
+        adminConfig: { endpoint: 'http://localhost:8888', root_key: 'rk_live_secret' }
+      },
+      DESKTOP_RPC_CALLER
+    )
+    expect(result.ok).toBe(false)
+    expect(JSON.stringify(result)).toContain('已回滚记忆提供程序管理员配置')
+    const configOnDisk = await readFile(memoryProviders.configStore.path, 'utf8')
+    expect(configOnDisk).not.toContain('http://localhost:8888')
+    expect(configOnDisk).not.toContain('rk_live_secret')
+    const parsedConfig: { providers?: Record<string, unknown> } = JSON.parse(configOnDisk)
+    expect(parsedConfig.providers?.['acme-mem']).toBeUndefined()
+  })
+
+  it('fails authorized bot provisioning before any outbound provider call when preflight fails', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'orca-mem-rpc-provision-'))
+    tempDirs.push(dir)
+    resetStore = installFakeEncryptedSecretStore({ failPrepare: true })
+    const bot = makeBot({
+      id: 'main-bot',
+      name: 'Coordinator',
+      folder: 'coordinator',
+      folderWorkspaceId: 'folder-main',
+      externalMemory: { on: true, providerId: 'acme-mem' }
+    })
+    const { memoryProviders, call } = makeHarness(dir, [bot])
+    const { provider, provisionCalls } = makeTestProvider()
+    memoryProviders.registry.registerProvider(provider)
+
+    const result = await call(
+      'memoryProviders.initializeAuthorizedBots',
+      { providerId: 'acme-mem' },
+      DESKTOP_RPC_CALLER
+    )
+    expect(result.ok).toBe(true)
+    expect(JSON.stringify(result)).toContain('已拒绝调用远端记忆服务或修改本地配置')
+    expect(result).toMatchObject({
+      ok: true,
+      result: { summary: { total: 1, provisioned: 0, failed: 1 } }
+    })
+    expect(provisionCalls()).toBe(0)
+    expect(bot.externalMemory).toEqual({ on: true, providerId: 'acme-mem' })
   })
 })

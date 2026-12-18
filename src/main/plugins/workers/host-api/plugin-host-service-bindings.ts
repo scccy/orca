@@ -10,6 +10,8 @@ import {
 } from '../../../../shared/plugins/contributions/plugin-settings-contribution'
 import { pluginSettingDefaults } from '../../../../shared/plugins/contributions/plugin-settings-values'
 import { PluginSecretsStore, pluginSecretsProtection } from '../../storage/plugin-secrets-store'
+import { createZangaiMemorySecretStore } from '../../../host/zangai-memory-secret-store'
+import type { SecretStore } from '../../../../shared/secure-storage/secret-store'
 import { PluginKvStore } from '../../storage/plugin-storage-store'
 import type { TerminalInputKind } from '../../../../shared/terminal/input/terminal-input-kind'
 import {
@@ -54,6 +56,10 @@ export type PluginRuntimeDelegate = {
 export function bindPluginHostServices(input: {
   delegate: PluginRuntimeDelegate
   pluginsDataDir: string
+  pluginKey?: string
+  userDataPath?: string
+  memoryProviderPlugin?: boolean
+  memorySecretStoreFactory?: (pluginKey: string) => SecretStore | null
   desktop?: PluginDesktopFrameServices | null
   panels?: PluginPanelBridgeServices | null
   renderer?: PluginHostRendererActions | null
@@ -68,6 +74,33 @@ export function bindPluginHostServices(input: {
 }): PluginHostServices {
   const declared = new Map((input.declaredSettings ?? []).map((setting) => [setting.key, setting]))
   const { delegate, pluginsDataDir } = input
+  const memoryStores = new Map<string, SecretStore | null>()
+  const resolveMemoryStore = (key: string): SecretStore | null => {
+    if (!input.memoryProviderPlugin || !input.pluginKey || key !== input.pluginKey) {
+      return null
+    }
+    if (memoryStores.has(key)) {
+      return memoryStores.get(key) ?? null
+    }
+    const store = input.memorySecretStoreFactory
+      ? input.memorySecretStoreFactory(key)
+      : input.userDataPath
+        ? createZangaiMemorySecretStore({
+            userDataPath: input.userDataPath,
+            purpose: `plugin-secrets:${key}`
+          })
+        : null
+    memoryStores.set(key, store)
+    return store
+  }
+  const secretsStoreFor = (key: string): PluginSecretsStore => {
+    const store = resolveMemoryStore(key)
+    return new PluginSecretsStore(
+      pluginsDataDir,
+      key,
+      store ? { secretStore: store, format: 'zangai-memory-keychain-v1' } : undefined
+    )
+  }
   return {
     appearance: input.appearance ?? null,
     editorTypography: input.editorTypography ?? null,
@@ -124,10 +157,15 @@ export function bindPluginHostServices(input: {
       keys: (key) => new PluginKvStore(pluginsDataDir, key, 'storage.json').keys()
     },
     secrets: {
-      get: (key, itemKey) => new PluginSecretsStore(pluginsDataDir, key).get(itemKey),
-      set: (key, itemKey, value) => new PluginSecretsStore(pluginsDataDir, key).set(itemKey, value),
-      delete: (key, itemKey) => new PluginSecretsStore(pluginsDataDir, key).delete(itemKey),
-      protection: () => (pluginSecretsProtection().level === 'os' ? 'os-keyring' : 'unavailable')
+      get: (key, itemKey) => secretsStoreFor(key).get(itemKey),
+      set: (key, itemKey, value) => secretsStoreFor(key).set(itemKey, value),
+      delete: (key, itemKey) => secretsStoreFor(key).delete(itemKey),
+      protection: (key) =>
+        resolveMemoryStore(key)
+          ? 'os-keyring'
+          : pluginSecretsProtection().level === 'os'
+            ? 'os-keyring'
+            : 'unavailable'
     },
     settings: {
       getAll: (key) => ({

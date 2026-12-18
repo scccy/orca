@@ -6,11 +6,8 @@ import {
   defaultMemoryProviderConfigPath,
   MemoryProviderConfigStore
 } from './memory-provider-config-store'
-import {
-  defaultMemoryAdminSecretsPath,
-  defaultMemoryBotSecretsPath,
-  MemoryCredentialStore
-} from './memory-credential-store'
+import type { MemoryCredentialStore } from './memory-credential-store'
+import { createMemoryCredentialStore } from './memory-credential-store-factory'
 import { resolveDispatchBotIdFor, resolveProviderProjectLink } from './memory-provider-bot-identity'
 import type { ProviderLinkBinding } from './memory-provider-bot-identity'
 import { type MemoryProviderPluginHost, MemoryProviderRegistry } from './memory-provider-registry'
@@ -67,10 +64,7 @@ export class MemoryProviderService {
     this.configStore = new MemoryProviderConfigStore(
       defaultMemoryProviderConfigPath(deps.userDataPath)
     )
-    this.credentialStore = new MemoryCredentialStore({
-      adminPath: defaultMemoryAdminSecretsPath(deps.userDataPath),
-      botPath: defaultMemoryBotSecretsPath(deps.userDataPath)
-    })
+    this.credentialStore = createMemoryCredentialStore(deps.userDataPath)
     this.registry = new MemoryProviderRegistry(this.configStore, this.credentialStore)
     this.scopeResolver = new ScopeResolver({
       bots: deps.bots,
@@ -114,6 +108,10 @@ export class MemoryProviderService {
 
   bindPluginService(host: MemoryProviderPluginHost | null): void {
     this.registry.bindPluginService(host)
+  }
+
+  get userDataPath(): string {
+    return this.deps.userDataPath
   }
 
   botFolder(bot: Pick<Bot, 'folder'>): string {

@@ -21,6 +21,8 @@ import { isAgentRpcCaller } from '../callers/rpc-caller-identity'
 import { defineMethod, InvalidArgumentError, notShared, type RpcContext } from '../core'
 import { ownerOnly } from './bots-caller-gates'
 import { buildMemoryProviderRedactionOptions } from './memory-providers-provisioning'
+import { toMemoryCredentialStorageError } from '../../../memory-providers/memory-credential-preflight'
+import { restoreMemoryProviderAdminConfig } from '../../../memory-providers/memory-provider-admin-config-restore'
 
 export function requireProviderEntry(service: MemoryProviderService, providerId: string) {
   const entry = service.registry.getEntry(providerId)
@@ -127,11 +129,51 @@ export const MEMORY_PROVIDER_ADMIN_METHODS = [
         routedSecrets[key] = value
       }
 
-      if (Object.keys(nonSecretUpdates).length > 0) {
-        await service.configStore.updateAdminConfig(params.providerId, nonSecretUpdates, schema)
+      const hasNonSecretUpdates = Object.keys(nonSecretUpdates).length > 0
+      const hasSecretUpdates = Object.keys(routedSecrets).length > 0
+      if (hasSecretUpdates) {
+        try {
+          await service.credentialStore.preflightWrite()
+        } catch (error) {
+          throw toMemoryCredentialStorageError(error, '已拒绝修改记忆提供程序管理员配置')
+        }
       }
-      if (Object.keys(routedSecrets).length > 0) {
-        await service.credentialStore.setAdminSecrets(params.providerId, routedSecrets)
+      const previousAdminConfig = await service.configStore.getAdminConfig(params.providerId)
+      let configUpdated = false
+      if (hasNonSecretUpdates) {
+        await service.configStore.updateAdminConfig(params.providerId, nonSecretUpdates, schema)
+        configUpdated = true
+      }
+      if (hasSecretUpdates) {
+        try {
+          await service.credentialStore.setAdminSecrets(params.providerId, routedSecrets)
+        } catch (error) {
+          let rollbackError: unknown = null
+          if (configUpdated) {
+            try {
+              await service.configStore.mutate((file) =>
+                restoreMemoryProviderAdminConfig(
+                  file,
+                  params.providerId,
+                  previousAdminConfig,
+                  schema
+                )
+              )
+            } catch (restoreError) {
+              rollbackError = restoreError
+            }
+          }
+          if (rollbackError) {
+            throw toMemoryCredentialStorageError(
+              error,
+              '保存凭据失败且管理员配置回滚失败，请检查本地配置'
+            )
+          }
+          throw toMemoryCredentialStorageError(
+            error,
+            configUpdated ? '已回滚记忆提供程序管理员配置' : '保存记忆提供程序凭据失败'
+          )
+        }
       }
       await service.revokeWorkerMemoryProvider(params.providerId, 'provider_config_changed')
       return { provider: await service.registry.getPublicInfo(params.providerId) }

@@ -2,7 +2,11 @@ import { chmod, mkdir, readFile, unlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import * as z from 'zod'
 import { lazyZodSchema } from '../../shared/schema/lazy-zod-schema'
-import { getSecretStore, hasSecretStore } from '../../shared/secure-storage/secret-store'
+import {
+  getSecretStore,
+  hasSecretStore,
+  type SecretStore
+} from '../../shared/secure-storage/secret-store'
 import {
   credentialFileExists,
   inCredentialFileOrder,
@@ -43,8 +47,12 @@ export function defaultMemoryBotSecretsPath(userDataPath: string): string {
 export class MemoryCredentialStore {
   private readonly adminPath: string
   private readonly botPath: string
+  private readonly secretStore?: SecretStore
 
-  constructor(paths: { adminPath: string; botPath: string } | string) {
+  constructor(
+    paths: { adminPath: string; botPath: string } | string,
+    options: { secretStore?: SecretStore } = {}
+  ) {
     if (typeof paths === 'string') {
       this.adminPath = defaultMemoryAdminSecretsPath(paths)
       this.botPath = defaultMemoryBotSecretsPath(paths)
@@ -52,6 +60,22 @@ export class MemoryCredentialStore {
       this.adminPath = paths.adminPath
       this.botPath = paths.botPath
     }
+    this.secretStore = options.secretStore
+  }
+
+  /** Fail before any external call if credentials cannot be sealed or an existing key is unavailable. */
+  async preflightWrite(): Promise<void> {
+    const store = this.resolveStore()
+    await this.readVault(this.adminPath)
+    await this.readVault(this.botPath)
+    if (store.prepareForWrite) {
+      await store.prepareForWrite({
+        hasExistingCiphertext:
+          (await this.hasVaultCiphertext(this.adminPath)) ||
+          (await this.hasVaultCiphertext(this.botPath))
+      })
+    }
+    this.requireSealedStore(store)
   }
 
   async setAdminSecrets(
@@ -149,13 +173,17 @@ export class MemoryCredentialStore {
     })
   }
 
-  private requireSealedStore() {
-    if (!hasSecretStore()) {
+  private resolveStore(): SecretStore {
+    const store = this.secretStore ?? (hasSecretStore() ? getSecretStore() : null)
+    if (!store) {
       throw new Error(
         'OS-backed SecretStore is not initialized; refusing to store memory provider credentials'
       )
     }
-    const store = getSecretStore()
+    return store
+  }
+
+  private requireSealedStore(store: SecretStore = this.resolveStore()) {
     if (!store.isEncryptionAvailable('electron-sync')) {
       throw new Error(
         'OS-backed encryption is unavailable; refusing to store memory provider credentials in plaintext'
@@ -169,6 +197,13 @@ export class MemoryCredentialStore {
     return store
   }
 
+  private async hasVaultCiphertext(filePath: string): Promise<boolean> {
+    if (!(await credentialFileExists(filePath))) {
+      return false
+    }
+    return (await readFile(filePath)).length > 0
+  }
+
   private async readVault(filePath: string): Promise<SecretsVault> {
     if (!(await credentialFileExists(filePath))) {
       return { version: 1, entries: {} }
@@ -177,7 +212,11 @@ export class MemoryCredentialStore {
     if (raw.length === 0) {
       return { version: 1, entries: {} }
     }
-    const store = this.requireSealedStore()
+    const resolved = this.resolveStore()
+    if (resolved.prepareForRead) {
+      await resolved.prepareForRead()
+    }
+    const store = this.requireSealedStore(resolved)
     const decrypted = store.decryptStringAsync
       ? await store.decryptStringAsync(raw, 'electron-sync')
       : store.decryptString(raw)
@@ -199,7 +238,13 @@ export class MemoryCredentialStore {
       }
       return
     }
-    const store = this.requireSealedStore()
+    const store = this.resolveStore()
+    if (store.prepareForWrite) {
+      await store.prepareForWrite({
+        hasExistingCiphertext: await this.hasVaultCiphertext(filePath)
+      })
+    }
+    this.requireSealedStore(store)
     const plaintext = JSON.stringify(vault)
     const sealed = store.encryptStringAsync
       ? await store.encryptStringAsync(plaintext, 'electron-sync')

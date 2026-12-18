@@ -1,5 +1,5 @@
 import { capabilityKinds } from '../../../shared/plugins/capabilities/plugin-capabilities'
-import type { ValidDiscoveredPlugin } from '../discovery/plugin-discovery'
+import { getPluginsDataDir, type ValidDiscoveredPlugin } from '../discovery/plugin-discovery'
 import type { PluginAuditLog } from '../logging/plugin-audit-log'
 import type {
   executePluginHostCallRequest,
@@ -111,7 +111,7 @@ export function resolvePluginServiceHostCallPolicy(input: {
   caller: PluginHostCaller | undefined
   findApprovedPlugin: FindApprovedPlugin
   runtimeDelegate: PluginRuntimeDelegate | null
-  pluginsDataDir: string
+  userDataPath: string
   desktop: PluginDesktopFrameServices | null | undefined
   panels: PluginPanelBridgeServices | null
   /** The service's desktop sinks; each is absent where this Orca has none. */
@@ -127,7 +127,12 @@ export function resolvePluginServiceHostCallPolicy(input: {
       input.runtimeDelegate && hostCallRuntime
         ? hostCallRuntime.bindPluginHostServices({
             delegate: input.runtimeDelegate,
-            pluginsDataDir: input.pluginsDataDir,
+            pluginsDataDir: getPluginsDataDir(input.userDataPath),
+            pluginKey: plugin?.pluginKey ?? input.pluginKey,
+            userDataPath: input.userDataPath,
+            memoryProviderPlugin:
+              Array.isArray(plugin?.manifest.contributes.memoryProviders) &&
+              plugin.manifest.contributes.memoryProviders.length > 0,
             desktop: input.desktop,
             panels: input.panels,
             renderer: getPluginHostRendererActions(),

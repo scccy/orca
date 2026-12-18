@@ -96,7 +96,7 @@ export class PluginService {
         caller,
         findApprovedPlugin: resolveApproved,
         runtimeDelegate: this.runtimeDelegate,
-        pluginsDataDir: getPluginsDataDir(this.options.userDataPath),
+        userDataPath: this.options.userDataPath,
         desktop: this.options.getDesktopFrameServices?.(),
         panels: pluginPanelBridgeServices(this.panelBridge),
         sinks: this.options,

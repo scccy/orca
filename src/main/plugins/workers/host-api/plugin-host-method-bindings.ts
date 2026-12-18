@@ -106,10 +106,14 @@ export type PluginHostServices = {
     get(
       pluginId: string,
       key: string
-    ): { ok: true; value: string | null } | { ok: false; error: string }
-    set(pluginId: string, key: string, value: string): { ok: true } | { ok: false; error: string }
-    delete(pluginId: string, key: string): void
-    protection(): 'os-keyring' | 'unavailable'
+    ): Promise<{ ok: true; value: string | null } | { ok: false; error: string }>
+    set(
+      pluginId: string,
+      key: string,
+      value: string
+    ): Promise<{ ok: true } | { ok: false; error: string }>
+    delete(pluginId: string, key: string): Promise<void>
+    protection(pluginId: string): 'os-keyring' | 'unavailable'
   }
   desktop?: PluginDesktopFrameServices | null
   /** The plugin's open panels and its worker; absent where no panel host runs. */
@@ -234,22 +238,25 @@ const HANDLERS: Record<PluginHostMethodName, BoundPluginHostMethod> = {
     keys: services.storage.keys(pluginId)
   })),
   'secrets.get': bind(api['secrets.get'], async ({ key }, { pluginId, services }) => {
-    const result = services.secrets.get(pluginId, key)
+    const result = await services.secrets.get(pluginId, key)
     if (!result.ok) {
       throw new Error(result.error)
     }
     return { value: result.value }
   }),
   'secrets.set': bind(api['secrets.set'], async ({ key, value }, { pluginId, services }) =>
-    okOrThrow(services.secrets.set(pluginId, key, value))
+    okOrThrow(await services.secrets.set(pluginId, key, value))
   ),
   'secrets.delete': bind(api['secrets.delete'], async ({ key }, { pluginId, services }) => {
-    services.secrets.delete(pluginId, key)
+    await services.secrets.delete(pluginId, key)
     return OK
   }),
-  'secrets.protection': bind(api['secrets.protection'], async (_params, { services }) => ({
-    status: services.secrets.protection()
-  })),
+  'secrets.protection': bind(
+    api['secrets.protection'],
+    async (_params, { pluginId, services }) => ({
+      status: services.secrets.protection(pluginId)
+    })
+  ),
   'settings.get': bind(api['settings.get'], async (_params, { pluginId, services }) => ({
     settings: services.settings.getAll(pluginId)
   })),

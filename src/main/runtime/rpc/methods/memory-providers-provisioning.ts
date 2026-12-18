@@ -26,6 +26,7 @@ import {
   type MemoryProviderCallerAuth,
   type MemoryProviderProvisionScope
 } from './memory-providers-provisioning-binding'
+import { preflightCredentialStorageForProvisioning } from '../../../memory-providers/memory-credential-preflight'
 
 export { buildMemoryProviderRedactionOptions } from './memory-providers-provisioning-binding'
 export type {
@@ -129,6 +130,10 @@ export async function provisionBotForProvider(input: {
       : validateBotBinding(context, bot.id, providerId, scope, input.bindAuthorized))
     return { status: 'already_initialized', configuredKeys: Object.keys(existingSecrets) }
   }
+  await preflightCredentialStorageForProvisioning({
+    service,
+    entry
+  })
   const auth = await service.registry.resolveAuthFor(providerId, bot.id)
   const redaction = buildMemoryProviderRedactionOptions(entry, auth, Object.values(existingSecrets))
   const authorization: MemoryProviderProvisionAuthorization = {
