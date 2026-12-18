@@ -117,7 +117,7 @@ jobs:
           retention-days: 30
 
   containers:
-    if: (github.event_name != 'pull_request' || github.event.pull_request.draft != true) && !(github.repository == 'scccy/orca' && github.base_ref == 'zangai-memory-1.4.312')
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft != true
     name: Container security (${{ matrix.app }})
     runs-on: ubuntu-22.04
     timeout-minutes: 180

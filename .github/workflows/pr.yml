@@ -36,7 +36,7 @@ jobs:
       should_run: ${{ steps.filter.outputs.should_run }}
       reused_run_id: ${{ steps.readiness.outputs.run_id }}
       fork_macos: ${{ steps.profile.outputs.fork_macos }}
-      fork_macos_tests: ${{ steps.readiness.outputs.reused != 'true' && steps.profile.outputs.fork_macos == 'true' }}
+      fork_unit_tests: ${{ steps.readiness.outputs.reused != 'true' && steps.profile.outputs.fork_macos == 'true' }}
       fork_macos_desktop: ${{ steps.readiness.outputs.reused != 'true' && steps.profile.outputs.fork_macos == 'true' }}
       # A proven success masks required work only; advisory routing still uses the full diff.
       mobile_dependencies: ${{ steps.filter.outputs.mobile_dependencies }}
@@ -1363,11 +1363,11 @@ jobs:
             *) echo "node_modules/zod is not in the isolated store"; exit 1 ;;
           esac
 
-  macos_unit_tests:
-    name: macos unit tests
+  fork_unit_tests:
+    name: fork unit tests
     needs: [code_paths]
-    if: needs.code_paths.outputs.fork_macos_tests == 'true'
-    runs-on: macos-15-intel
+    if: needs.code_paths.outputs.fork_unit_tests == 'true'
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     permissions:
       contents: read
@@ -1409,11 +1409,11 @@ jobs:
           set -euo pipefail
           DIFF_BASE="$(node config/scripts/git/pr-diff-base/git-pull-request-diff-base.mjs "$BASE_SHA")"
           git diff --name-only --no-renames --diff-filter=ACDMR "$DIFF_BASE" HEAD \
-            | node config/scripts/workflow/source-routing/pr-fork-macos-tests.mjs > "$RUNNER_TEMP/fork-macos-tests.txt"
-          echo "Fork macOS unit tests:"
-          cat "$RUNNER_TEMP/fork-macos-tests.txt"
+            | node config/scripts/workflow/source-routing/pr-fork-macos-tests.mjs > "$RUNNER_TEMP/fork-unit-tests.txt"
+          echo "Fork unit tests:"
+          cat "$RUNNER_TEMP/fork-unit-tests.txt"
 
-      - name: Run fork macOS unit tests
+      - name: Run fork unit tests
         env:
           NODE_COMPILE_CACHE: ${{ runner.temp }}/orca-node-compile-cache-${{ github.run_id }}-${{ github.run_attempt }}
           ORCA_BACKGROUND_LAUNCH: '1'
@@ -1425,9 +1425,9 @@ jobs:
             if [ -n "$line" ]; then
               tests+=("$line")
             fi
-          done < "$RUNNER_TEMP/fork-macos-tests.txt"
+          done < "$RUNNER_TEMP/fork-unit-tests.txt"
           if [ "${#tests[@]}" -eq 0 ]; then
-            echo "No fork macOS tests selected"
+            echo "No fork unit tests selected"
             exit 1
           fi
           node config/scripts/test-runtime/execution-policy/run-vitest.mjs run \
@@ -1437,7 +1437,7 @@ jobs:
     name: macos desktop build (unsigned)
     needs: [code_paths]
     if: needs.code_paths.outputs.fork_macos_desktop == 'true'
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 90
     permissions:
       contents: read
@@ -1468,7 +1468,7 @@ jobs:
         uses: actions/cache/restore@v5
         with:
           path: ~/Library/Caches/orca-node-runtime
-          key: orca-node-runtime-mac-x64-${{ hashFiles('src/shared/node-runtime/node-runtime-pin.ts') }}
+          key: orca-node-runtime-mac-arm64-${{ hashFiles('src/shared/node-runtime/node-runtime-pin.ts') }}
 
       - name: Resolve Electron Builder versions
         id: eb-versions
@@ -1481,8 +1481,8 @@ jobs:
           path: |
             ~/Library/Caches/electron
             ~/Library/Caches/electron-builder
-          key: electron-builder-mac-x64-${{ steps.eb-versions.outputs.versions }}
-          restore-keys: electron-builder-mac-x64-
+          key: electron-builder-mac-arm64-${{ steps.eb-versions.outputs.versions }}
+          restore-keys: electron-builder-mac-arm64-
 
       - uses: ./.github/actions/install-node-dependencies
         with:
@@ -1514,7 +1514,7 @@ jobs:
         run: pnpm run build:release
 
       - name: Prepare pinned Node runtime
-        run: node config/scripts/orcad-distribution/prebuilds/pinned-node-downloads.mjs darwin-x64
+        run: node config/scripts/orcad-distribution/prebuilds/pinned-node-downloads.mjs darwin-arm64
 
       - name: Ensure Electron native runtime
         run: node config/scripts/native-build/node-addons/ensure-native-runtime.mjs --runtime=electron
@@ -1525,12 +1525,12 @@ jobs:
           ORCA_REUSE_PREPARED_NATIVE_RUNTIME: '1'
         run: >-
           pnpm exec electron-builder --config config/electron-builder.config.cjs
-          --mac dir --x64 --publish never
+          --mac dir --arm64 --publish never
 
       - name: Verify packaged version
         run: |
           set -euo pipefail
-          app="dist/mac/Orca.app"
+          app="dist/mac-arm64/Orca.app"
           test -d "$app"
           version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
           if [ "$version" != "1.4.312" ]; then
@@ -1541,7 +1541,7 @@ jobs:
       - name: Smoke packaged CLI
         run: >-
           node config/scripts/desktop-distribution/runtime-verification/smoke-packaged-cli.mjs
-          --app-dir=dist/mac/Orca.app
+          --app-dir=dist/mac-arm64/Orca.app
 
   verify:
     name: PR checks passed
@@ -1565,7 +1565,7 @@ jobs:
       - package_windows
       - package_windows_tests
       - dependency_isolation
-      - macos_unit_tests
+      - fork_unit_tests
       - macos_desktop_build
     runs-on: ubuntu-slim
     timeout-minutes: 5
@@ -1604,8 +1604,8 @@ jobs:
           PACKAGE_WINDOWS_TESTS_SHOULD_RUN: ${{ needs.code_paths.outputs.package_windows_tests }}
           DEPENDENCY_ISOLATION: ${{ needs.dependency_isolation.result }}
           DEPENDENCY_ISOLATION_SHOULD_RUN: ${{ needs.code_paths.outputs.dependency_isolation }}
-          MACOS_UNIT_TESTS: ${{ needs.macos_unit_tests.result }}
-          MACOS_UNIT_TESTS_SHOULD_RUN: ${{ needs.code_paths.outputs.fork_macos_tests }}
+          FORK_UNIT_TESTS: ${{ needs.fork_unit_tests.result }}
+          FORK_UNIT_TESTS_SHOULD_RUN: ${{ needs.code_paths.outputs.fork_unit_tests }}
           MACOS_DESKTOP_BUILD: ${{ needs.macos_desktop_build.result }}
           MACOS_DESKTOP_BUILD_SHOULD_RUN: ${{ needs.code_paths.outputs.fork_macos_desktop }}
         run: |
@@ -1654,6 +1654,6 @@ jobs:
           check_job package_windows "$PACKAGE_WINDOWS" "$PACKAGE_WINDOWS_SHOULD_RUN"
           check_job package_windows_tests "$PACKAGE_WINDOWS_TESTS" "$PACKAGE_WINDOWS_TESTS_SHOULD_RUN"
           check_job dependency_isolation "$DEPENDENCY_ISOLATION" "$DEPENDENCY_ISOLATION_SHOULD_RUN"
-          check_job macos_unit_tests "$MACOS_UNIT_TESTS" "$MACOS_UNIT_TESTS_SHOULD_RUN"
+          check_job fork_unit_tests "$FORK_UNIT_TESTS" "$FORK_UNIT_TESTS_SHOULD_RUN"
           check_job macos_desktop_build "$MACOS_DESKTOP_BUILD" "$MACOS_DESKTOP_BUILD_SHOULD_RUN"
           exit "$failed"

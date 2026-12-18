@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { expect, it } from 'vitest'
 import {
   FORK_REPOSITORY,
@@ -34,4 +35,33 @@ it('selects changed unit tests and mandatory memory plus locale regressions', ()
   )
   expect(files).toContain('src/shared/bots/bot-memory-updated-note.test.ts')
   expect(files).toEqual([...files].sort())
+})
+
+it('covers S08 authorization and real Chinese and English setting assertions', () => {
+  const review = readFileSync('src/main/memory-providers/worker-memory-review.test.ts', 'utf8')
+  for (const name of [
+    'registerS08T02AuthCases',
+    'registerS08McpContractCases',
+    'registerS08DispatchPermissionCases',
+    'registerS08DispatchCredentialCases'
+  ]) {
+    expect(review).toContain(name)
+  }
+  expect(
+    readFileSync(
+      'src/main/memory-providers/worker-memory-s08-mcp-contract-scope.test-cases.ts',
+      'utf8'
+    )
+  ).toContain('keeps an existing tool server beside the single memory relay server')
+  expect(
+    readFileSync('src/main/memory-providers/worker-memory-s08-t02-auth.test-cases.ts', 'utf8')
+  ).toContain('decouples the user verifier caller from actorId')
+  const settings = readFileSync(
+    'src/renderer/src/components/settings/memory/MemoryProjectKbsSection.test.tsx',
+    'utf8'
+  )
+  expect(settings).toContain("await setRendererUiLanguage('zh')")
+  expect(settings).toContain('/项目 proj-a 尚无已授权的 PRBot/')
+  expect(settings).toContain('/same Bot takes over the same still-running Orca terminal/')
+  expect(settings).toContain('/同一 Bot 在同一个仍在运行的 Orca 终端上接续/')
 })
