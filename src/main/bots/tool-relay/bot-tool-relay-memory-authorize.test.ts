@@ -107,3 +107,47 @@ describe('memory relay management tool refusal', () => {
     })
   })
 })
+
+describe('memory relay MCP protocol method allowlist', () => {
+  const rwScope = scope({
+    botPrivate: 'rw',
+    botProject: 'rw',
+    projectShared: 'ro',
+    sessionScratch: 'rw'
+  })
+
+  function rpc(method: string, params?: Record<string, unknown>): Buffer {
+    return Buffer.from(
+      JSON.stringify({ jsonrpc: '2.0', id: 1, method, ...(params ? { params } : {}) })
+    )
+  }
+
+  it('lets server/discover probes through for MCP version negotiation', () => {
+    authorizeMcpBody(rpc('server/discover', { protocolVersions: ['2025-06-18'] }), rwScope)
+    authorizeMcpBody(rpc('initialize'), rwScope)
+  })
+
+  it('still refuses unknown methods and forbidden tool calls', () => {
+    expect(refusalStatus(() => authorizeMcpBody(rpc('server/unknown'), rwScope))).toEqual({
+      status: 403,
+      message: 'Unsupported memory MCP request.'
+    })
+    expect(
+      refusalStatus(() => authorizeMcpBody(rpc('resources/read', { uri: 'memory://x' }), rwScope))
+    ).toEqual({
+      status: 403,
+      message: 'Unsupported memory MCP request.'
+    })
+    expect(refusalStatus(() => authorizeMcpBody(body('unknown_tool'), rwScope))).toEqual({
+      status: 403,
+      message: 'Memory tool operation is not allowed.'
+    })
+    expect(
+      refusalStatus(() => authorizeMcpBody(body('recall', { bankId: 'other-bank' }), rwScope))
+    ).toEqual({
+      status: 403,
+      message:
+        'Memory tool call cannot override bot, bank, project, knowledge base, or session identity.'
+    })
+  })
+})

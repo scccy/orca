@@ -45,6 +45,7 @@ const FORBIDDEN_ARGUMENT_KEYS = new Set([
 ])
 const SAFE_PROTOCOL_METHODS = new Set([
   'initialize',
+  'server/discover',
   'ping',
   'tools/list',
   'resources/list',
