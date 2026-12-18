@@ -32,14 +32,14 @@ describe('memoryProviders PRBot project knowledge and zero-KB lifecycle', () => 
       const { projectKey } = await h.service.scopeResolver.resolveProjectKeyForDirectory(dirA)
       await h.call(
         'memoryProviders.grantPrBotProject',
-        { botId: 'bot-b', projectKey },
+        { botId: 'bot-a', projectKey },
         DESKTOP_RPC_CALLER
       )
-      const asB = (method: string, params: Record<string, unknown>) =>
-        h.call(method, params, PRBOT_CALLER, { sessionId: CHAT_B })
-      const created = await asB('memoryProviders.createProjectDocument', {
+      const asA = (method: string, params: Record<string, unknown>) =>
+        h.call(method, params, PRBOT_CALLER, { sessionId: CHAT_A })
+      const created = await asA('memoryProviders.createProjectDocument', {
         providerId: 'fake-mem',
-        botId: 'bot-b',
+        botId: 'bot-a',
         projectKey,
         title: 'Shared Handbook',
         content: 'shared knowledge'
@@ -47,23 +47,23 @@ describe('memoryProviders PRBot project knowledge and zero-KB lifecycle', () => 
       expect(created).toMatchObject({ ok: true, result: { supported: true } })
       const docId = documentFromRpc(created).documentId
 
-      const bound = await asB('memoryProviders.bindProjectKb', {
+      const bound = await asA('memoryProviders.bindProjectKb', {
         providerId: 'fake-mem',
-        botId: 'bot-b',
+        botId: 'bot-a',
         projectKey,
         permission: 'ro'
       })
       expect(bound).toMatchObject({
         ok: true,
-        result: { supported: true, bound: true, providerId: 'fake-mem', botId: 'bot-b', projectKey }
+        result: { supported: true, bound: true, providerId: 'fake-mem', botId: 'bot-a', projectKey }
       })
-      expect(h.bots[1]!.externalMemory?.linkedProjectKeys).toContain(projectKey)
-      expect([...h.fake.kbs.values()][0]!.linked.get('bot-b')).toBe('ro')
+      expect(h.bots[0]!.externalMemory?.linkedProjectKeys).toContain(projectKey)
+      expect([...h.fake.kbs.values()][0]!.linked.get('bot-a')).toBe('ro')
 
       const workerBinding = await h.service.bindWorkerMemory({
-        sessionId: 'worker-b-shared',
-        dispatchId: 'dispatch-b',
-        botId: 'bot-b',
+        sessionId: 'worker-a-shared',
+        dispatchId: 'dispatch-a',
+        botId: 'bot-a',
         kind: 'structured',
         agent: 'codex',
         worktreeId: dirA,
@@ -77,19 +77,19 @@ describe('memoryProviders PRBot project knowledge and zero-KB lifecycle', () => 
       })
       expect(linkedTools.servers.length).toBeGreaterThan(0)
 
-      const unbound = await asB('memoryProviders.unbindProjectKb', {
+      const unbound = await asA('memoryProviders.unbindProjectKb', {
         providerId: 'fake-mem',
-        botId: 'bot-b',
+        botId: 'bot-a',
         projectKey
       })
       expect(unbound).toMatchObject({
         ok: true,
-        result: { supported: true, unlinked: true, botId: 'bot-b', projectKey }
+        result: { supported: true, unlinked: true, botId: 'bot-a', projectKey }
       })
-      expect(h.bots[1]!.externalMemory?.linkedProjectKeys ?? []).not.toContain(projectKey)
-      expect([...h.fake.kbs.values()][0]!.linked.has('bot-b')).toBe(false)
+      expect(h.bots[0]!.externalMemory?.linkedProjectKeys ?? []).not.toContain(projectKey)
+      expect([...h.fake.kbs.values()][0]!.linked.has('bot-a')).toBe(false)
 
-      const docAfterUnbind = await asB('memoryProviders.listProjectDocuments', {
+      const docAfterUnbind = await asA('memoryProviders.listProjectDocuments', {
         providerId: 'fake-mem',
         projectKey
       })
@@ -110,7 +110,7 @@ describe('memoryProviders PRBot project knowledge and zero-KB lifecycle', () => 
       expect(unlinkedTools.servers).toEqual([])
       expect(
         await h.service.scopeResolver.resolve(
-          { sessionId: 'worker-b-shared', workspaceId: dirA, launchDirectory: dirA },
+          { sessionId: 'worker-a-shared', workspaceId: dirA, launchDirectory: dirA },
           'runtime'
         )
       ).toBeNull()

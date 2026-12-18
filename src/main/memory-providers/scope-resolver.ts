@@ -16,6 +16,7 @@ import {
   MEMORY_ROLE_PERMISSIONS,
   memoryLineageRoot,
   resolveProjectKeyForDirectory,
+  roleProjectLinkPermissions,
   type ResolvedBotScope,
   type ResolvedScopeInput,
   type ScopeResolverDeps,
@@ -40,6 +41,11 @@ const NO_PERMISSIONS: MemoryScopePermissions = {
 }
 
 export class ScopeResolver {
+  private readonly projectKeyInFlight = new Map<
+    string,
+    Promise<{ projectKey: string; repoRoot: string }>
+  >()
+
   constructor(private readonly deps: ScopeResolverDeps) {}
 
   hasExternalMemory(): boolean {
@@ -54,15 +60,31 @@ export class ScopeResolver {
     if (bots.length === 0 || (purpose !== 'inspect' && !bots.some(configured))) {
       return null
     }
+    const scopeProjectKeys = new Map<string, Promise<{ projectKey: string; repoRoot: string }>>()
+    const resolveKey = (directory: string): Promise<{ projectKey: string; repoRoot: string }> => {
+      const cached = scopeProjectKeys.get(directory)
+      if (cached) {
+        return cached
+      }
+      const pending = resolveProjectKeyForDirectory(this.deps, directory)
+      scopeProjectKeys.set(directory, pending)
+      const clear = (): void => {
+        if (scopeProjectKeys.get(directory) === pending) {
+          scopeProjectKeys.delete(directory)
+        }
+      }
+      void pending.then(undefined, clear)
+      return pending
+    }
     const sessionRecord = this.deps.getSessionRecord?.(input.sessionId)
     const binding = this.deps.getWorkerMemoryBinding?.(
       input.sessionId,
       input.lineageRootId ?? sessionRecord?.lineageRootId
     )
     if (binding) {
-      return this.resolveBinding(binding, input, purpose, bots, sessionRecord)
+      return this.resolveBinding(binding, input, purpose, bots, sessionRecord, resolveKey)
     }
-    return this.resolveUnbound(input, purpose, bots, sessionRecord)
+    return this.resolveUnbound(input, purpose, bots, sessionRecord, resolveKey)
   }
 
   /** Computes canonical projectKey for an explicit directory (used by project KB sync and tests). */
@@ -70,7 +92,20 @@ export class ScopeResolver {
     directory: string,
     fallbackProjectId?: string
   ): Promise<{ projectKey: string; repoRoot: string }> {
-    return resolveProjectKeyForDirectory(this.deps, directory, fallbackProjectId)
+    const cacheKey = `${directory}\0${fallbackProjectId ?? ''}`
+    const pendingInFlight = this.projectKeyInFlight.get(cacheKey)
+    if (pendingInFlight) {
+      return pendingInFlight
+    }
+    const pending = resolveProjectKeyForDirectory(this.deps, directory, fallbackProjectId)
+    this.projectKeyInFlight.set(cacheKey, pending)
+    const clear = (): void => {
+      if (this.projectKeyInFlight.get(cacheKey) === pending) {
+        this.projectKeyInFlight.delete(cacheKey)
+      }
+    }
+    void pending.then(clear, clear)
+    return pending
   }
 
   private async resolveBinding(
@@ -78,7 +113,8 @@ export class ScopeResolver {
     input: ScopeResolverSessionInput,
     purpose: 'inspect' | 'runtime' | 'recall',
     bots: readonly Bot[],
-    sessionRecord: ReturnType<NonNullable<ScopeResolverDeps['getSessionRecord']>>
+    sessionRecord: ReturnType<NonNullable<ScopeResolverDeps['getSessionRecord']>>,
+    resolveKey: (directory: string) => Promise<{ projectKey: string; repoRoot: string }>
   ): Promise<ResolvedBotScope | null> {
     if (!binding.active) {
       return null
@@ -112,8 +148,13 @@ export class ScopeResolver {
           this.deps.getSessionRecord
         )
     }
-    const projectInfo = await this.projectIdentity(boundBot, resolvedInput, false)
-    const permissions = await workerDispatchPermissions(this.deps, boundBot, projectInfo.projectKey)
+    const projectInfo = await this.projectIdentity(boundBot, resolvedInput, false, resolveKey)
+    const permissions = await workerDispatchPermissions(
+      this.deps,
+      boundBot,
+      projectInfo.projectKey,
+      resolveKey
+    )
     if (!permissions && purpose !== 'inspect') {
       return null
     }
@@ -134,7 +175,8 @@ export class ScopeResolver {
     input: ScopeResolverSessionInput,
     purpose: 'inspect' | 'runtime' | 'recall',
     bots: readonly Bot[],
-    sessionRecord: ReturnType<NonNullable<ScopeResolverDeps['getSessionRecord']>>
+    sessionRecord: ReturnType<NonNullable<ScopeResolverDeps['getSessionRecord']>>,
+    resolveKey: (directory: string) => Promise<{ projectKey: string; repoRoot: string }>
   ): Promise<ResolvedBotScope | null> {
     const workspaceId =
       input.workspaceId ??
@@ -191,14 +233,16 @@ export class ScopeResolver {
     const projectInfo = await this.projectIdentity(
       bot,
       resolvedInput,
-      directBot !== null && sessionRole === 'bot-chat'
+      directBot !== null && sessionRole === 'bot-chat',
+      resolveKey
     )
     let permissions = { ...MEMORY_ROLE_PERMISSIONS[sessionRole] }
     if (sessionRole === 'worker-dispatch') {
       const workerPermissions = await workerDispatchPermissions(
         this.deps,
         bot,
-        projectInfo.projectKey
+        projectInfo.projectKey,
+        resolveKey
       )
       if (!workerPermissions) {
         if (purpose !== 'inspect') {
@@ -208,17 +252,30 @@ export class ScopeResolver {
       } else {
         permissions = workerPermissions
       }
+    } else {
+      permissions = await roleProjectLinkPermissions(
+        this.deps,
+        bot,
+        projectInfo.projectKey,
+        permissions,
+        resolveKey
+      )
     }
     return { bot, ctx: this.buildScope(bot, resolvedInput, projectInfo, sessionRole, permissions) }
   }
 
-  private async projectIdentity(bot: Bot, input: ResolvedScopeInput, isBotHome: boolean) {
+  private async projectIdentity(
+    bot: Bot,
+    input: ResolvedScopeInput,
+    isBotHome: boolean,
+    resolveKey: (directory: string) => Promise<{ projectKey: string; repoRoot: string }>
+  ) {
     return resolveProjectIdentityForScope(bot, input, isBotHome, {
       getProjects: this.deps.getProjects,
       getRepo: this.deps.getRepo,
       getFolderWorkspace: this.deps.getFolderWorkspace,
       resolveWorktreePath: this.deps.resolveWorktreePath,
-      resolveProjectKeyForDirectory: (directory) => this.resolveProjectKeyForDirectory(directory)
+      resolveProjectKeyForDirectory: resolveKey
     })
   }
 

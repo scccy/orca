@@ -42,6 +42,90 @@ const SAFE_PROTOCOL_METHODS = new Set([
   'notifications/initialized',
   'notifications/cancelled'
 ])
+const MANAGEMENT_VERBS = new Set([
+  'bind',
+  'unbind',
+  'link',
+  'unlink',
+  'create',
+  'delete',
+  'remove',
+  'update',
+  'edit',
+  'ingest',
+  'ensure',
+  'provision',
+  'sync',
+  'move',
+  'merge',
+  'reset',
+  'clear',
+  'list',
+  'get',
+  'show',
+  'describe',
+  'status'
+])
+const MANAGEMENT_TARGETS = new Set([
+  'kb',
+  'kbs',
+  'knowledge',
+  'knowledgebase',
+  'document',
+  'documents',
+  'doc',
+  'docs',
+  'bank',
+  'banks',
+  'project',
+  'projectkb',
+  'projectkbs'
+])
+const MANAGEMENT_DOCUMENT_TARGETS = new Set(['document', 'documents', 'doc', 'docs'])
+const MANAGEMENT_WRITE_VERBS = [
+  'create',
+  'delete',
+  'remove',
+  'update',
+  'edit',
+  'sync',
+  'bind',
+  'unbind',
+  'link',
+  'unlink',
+  'move',
+  'merge',
+  'reset',
+  'clear',
+  'provision',
+  'ensure',
+  'ingest'
+]
+
+function isManagementTool(name: string): boolean {
+  const words = new Set(
+    name
+      .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter(Boolean)
+  )
+  if (['bind', 'unbind', 'link', 'unlink'].some((word) => words.has(word))) {
+    return true
+  }
+  if (['ingest', 'ensure', 'provision'].some((word) => words.has(word))) {
+    return true
+  }
+  const hasVerb = [...words].some((word) => MANAGEMENT_VERBS.has(word))
+  const hasTarget = [...words].some((word) => MANAGEMENT_TARGETS.has(word))
+  if (!hasVerb || !hasTarget) {
+    return false
+  }
+  if ([...words].some((word) => MANAGEMENT_DOCUMENT_TARGETS.has(word))) {
+    return true
+  }
+  return [...words].some((word) => MANAGEMENT_WRITE_VERBS.includes(word))
+}
 
 function inferToolOperation(name: string): MemoryMcpToolOperation | null {
   if (!Object.hasOwn(BASE_TOOL_OPERATIONS, name)) {
@@ -138,6 +222,12 @@ function authorizeMcpMessage(
   const toolName = call.name
   if (typeof toolName !== 'string' || toolName.length === 0) {
     throw new RelayRefusal(400, 'Memory tool call is missing a tool name.')
+  }
+  if (isManagementTool(toolName)) {
+    throw new RelayRefusal(
+      403,
+      'Memory management operations are not available to bot or worker memory tools.'
+    )
   }
   if (hasForbiddenArgument(call.arguments)) {
     throw new RelayRefusal(
