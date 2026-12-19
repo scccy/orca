@@ -137,4 +137,83 @@ describe('legacy syncProjectKb trusted directory identity', () => {
       await h.cleanup()
     }
   })
+
+  it('rejects owner sync without botId when a custom projectKey targets another directory', async () => {
+    const h = await setupHarness()
+    try {
+      const callsBefore = h.fake.calls.length
+      const customKeyMismatch = await h.call(
+        'memoryProviders.syncProjectKb',
+        {
+          providerId: 'fake-mem',
+          projectKey: 'custom-key',
+          projectName: 'Custom project',
+          directory: h.dirB
+        },
+        DESKTOP_RPC_CALLER
+      )
+      expect(customKeyMismatch.ok).toBe(false)
+      expect(JSON.stringify(customKeyMismatch)).toContain('does not belong to project')
+      expect(h.fake.calls.slice(callsBefore).every((call) => call.method === 'listLinkedKBs')).toBe(
+        true
+      )
+      expect([...h.fake.kbs.values()].some((kb) => kb.projectKey === 'custom-key')).toBe(false)
+
+      const created = await h.call(
+        'memoryProviders.syncProjectKb',
+        {
+          providerId: 'fake-mem',
+          projectName: 'Directory project',
+          directory: h.dirB
+        },
+        DESKTOP_RPC_CALLER
+      )
+      expect(created).toMatchObject({ ok: true })
+      const createdResult = created as {
+        ok: true
+        result: { projectKey: string; created: boolean }
+      }
+      expect(createdResult.result.created).toBe(true)
+      const resolvedKey = createdResult.result.projectKey
+      expect(resolvedKey).not.toBe('custom-key')
+
+      const synced = await h.call(
+        'memoryProviders.syncProjectKb',
+        {
+          providerId: 'fake-mem',
+          projectKey: resolvedKey,
+          projectName: 'Directory project',
+          directory: h.dirB
+        },
+        DESKTOP_RPC_CALLER
+      )
+      expect(synced).toMatchObject({ ok: true })
+      const syncedResult = synced as { ok: true; result: { created: boolean } }
+      expect(syncedResult.result.created).toBe(false)
+
+      const customNoDir = await h.call(
+        'memoryProviders.syncProjectKb',
+        {
+          providerId: 'fake-mem',
+          projectKey: 'custom-key',
+          projectName: 'Custom project'
+        },
+        DESKTOP_RPC_CALLER
+      )
+      expect(customNoDir).toMatchObject({ ok: true })
+      const customResult = customNoDir as {
+        ok: true
+        result: { projectKey: string; ingestedCount: number }
+      }
+      expect(customResult.result.projectKey).toBe('custom-key')
+      expect(customResult.result.ingestedCount).toBe(0)
+      const directoryKb = [...h.fake.kbs.values()].find((kb) => kb.projectKey === resolvedKey)
+      const customKb = [...h.fake.kbs.values()].find((kb) => kb.projectKey === 'custom-key')
+      expect(directoryKb).toBeDefined()
+      expect(customKb).toBeDefined()
+      expect(customKb?.documents.size ?? 0).toBe(0)
+    } finally {
+      await h.cleanup()
+    }
+  })
 })

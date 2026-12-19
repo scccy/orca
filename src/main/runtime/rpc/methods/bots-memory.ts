@@ -6,6 +6,7 @@ import {
   editBotMemoryFact,
   parseBotMemoryFacts
 } from '../../../../shared/bot-memory-lines'
+import { botNativeMemoryOn } from '../../../../shared/bot-types'
 import { quickAddBotMemoryChange } from '../../../../shared/bot-memory-quick-add'
 import {
   BotChat,
@@ -30,7 +31,7 @@ const historyViews = new WeakMap<
 
 function assertNativeMemoryWritable(
   runtime: { memoryProviders?: { isGlobalTakeoverActiveSync(): boolean } },
-  bot: { name: string }
+  bot: { name: string; nativeMemory?: { on: boolean } }
 ): void {
   if (runtime.memoryProviders?.isGlobalTakeoverActiveSync()) {
     throw Object.assign(
@@ -39,6 +40,11 @@ function assertNativeMemoryWritable(
       ),
       { code: 'forbidden' }
     )
+  }
+  if (!botNativeMemoryOn(bot)) {
+    throw Object.assign(new Error(`Native memory is disabled for "${bot.name}".`), {
+      code: 'forbidden'
+    })
   }
 }
 

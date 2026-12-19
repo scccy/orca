@@ -22,6 +22,10 @@ export async function assertSyncDirectoryOwnership(
   identity: SyncDirectoryIdentity
 ): Promise<void> {
   if (!bot) {
+    // Owner sync without a bot target can only verify the directory's canonical project key.
+    if (projectKey !== identity.directoryKey) {
+      throw new InvalidArgumentError(`Directory does not belong to project "${projectKey}"`)
+    }
     return
   }
   const keys = await service.botProjectKeys(bot)

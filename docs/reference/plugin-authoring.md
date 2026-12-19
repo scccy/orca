@@ -950,6 +950,22 @@ config file (`prBots`), independent of provider logic:
   stored authorization. Normal bot-chat permissions do not imply PRBot management rights, and a
   revoked or redispatched session is rejected on replay. Owner/desktop callers may grant and
   revoke PRBots but cannot bypass these PRBot checks to read or mutate project knowledge.
+- `bindProjectKb`/`unbindProjectKb` also accept a local desktop owner caller, proved from the
+  trusted RPC transport context (desktop runtime main-frame call with a window key, no paired
+  device, plugin or teammate caller scope) and gated by `host-admin` + `ownerOnly`. Remote/paired
+  devices, CLI, ordinary bots, workers and plugins are rejected before any provider or config
+  write; a denied caller never falls back to the owner path. The owner path takes explicit
+  `providerId`, `projectKey`, `botId`, an `expectedBankId` and (bind) an existing project KB,
+  verifies the provider is installed, enabled and supports shared knowledge, that the Bot is
+  authorized for that provider, that the KB belongs to the project, and only allows
+  `permission: "ro"`. `expectedBankId` is a consistency precondition only: the host compares it
+  with the Bot's current real provider Bank before any provider write and rejects a mismatch
+  (including a missing value) without calling the provider; it never grants access and the
+  provider write target is always resolved from the Bot's stored configuration, never from the
+  parameter. One provider link/unlink call represents the Bank, and the host updates and revokes
+  worker memory grants for every Bot sharing that Bank in the same provider. It applies the same
+  stale-binding checks during the provider call. Document operations and `deleteProjectKb`
+  remain PRBot-session-only.
 - Project knowledge operations are `createProjectKb`, `listProjectKbs` (agent PRBot path),
   `listProjectDocuments`, `getProjectDocument`, `createProjectDocument`, `updateProjectDocument`,
   `deleteProjectDocument`, `deleteProjectKb`, `bindProjectKb` and `unbindProjectKb`. They take a
@@ -974,10 +990,12 @@ config file (`prBots`), independent of provider logic:
   and `--permission` (and optional `--bot` for bind/unbind targets). The command requires the
   injected Orca agent session id and refuses remote selectors; it is available only from a PRBot's
   own chat session.
-- The memory settings page keeps owner-only listing, grant and revoke controls. It does not run
-  document or Bank-binding operations from the desktop owner session; instead, each project KB
-  offers an entry that opens the authorized project PRBot's existing chat (without sending any
-  command or message), or states that no PRBot, chat session or document capability is available.
+- The memory settings page keeps owner-only listing, grant and revoke controls, and can create a
+  project KB, link or unlink Bot Banks (saving and reading back through the owner path above),
+  and designate or revoke manager PRBots. It does not run document operations from the desktop
+  owner session; document management stays with the project's authorized PRBot chat. Unlinking a
+  Bot Bank never silently changes manager PRBot grants; removing all links offers a separate,
+  explicitly confirmed flow that lists the manager revocations and keeps the knowledge base.
 - `bindProjectKb { botId, permission? }` calls `sharedKnowledge.linkBotToProjectKB` for the same
   project and records the project key in the bot's `externalMemory.linkedProjectKeys`;
   `unbindProjectKb` calls `unlinkBotFromProjectKB` and removes it. Binding/unbinding advances the

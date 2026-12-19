@@ -13,6 +13,7 @@ import { scaleRecord } from '../../agent-session/records/agent-session-scale.tes
 import type { OrcaRuntimeService } from '../../orca-runtime'
 import type { RpcCallerIdentity } from '../callers/rpc-caller-identity'
 import { RpcDispatcher } from '../dispatcher'
+import type { RpcContext } from '../core'
 import { MEMORY_PROVIDER_METHODS } from './memory-providers'
 import {
   CHAT_A,
@@ -213,8 +214,15 @@ export async function setupHarness() {
   const call = async (
     method: string,
     params: Record<string, unknown>,
-    caller: RpcCallerIdentity,
-    options?: { pairedDeviceId?: string; sessionId?: string }
+    caller: RpcCallerIdentity | undefined,
+    options?: {
+      pairedDeviceId?: string
+      sessionId?: string
+      windowKey?: string
+      clientKind?: 'mobile' | 'runtime'
+      plugin?: NonNullable<RpcContext['plugin']>
+      callerScope?: RpcContext['callerScope']
+    }
   ) =>
     dispatcher.dispatch(
       {
@@ -226,7 +234,14 @@ export async function setupHarness() {
           ? { orchestrationCompatibilityEvidence: { agentSessionId: options.sessionId } }
           : {})
       },
-      { caller, ...(options?.pairedDeviceId ? { pairedDeviceId: options.pairedDeviceId } : {}) }
+      {
+        ...(caller ? { caller } : {}),
+        ...(options?.pairedDeviceId ? { pairedDeviceId: options.pairedDeviceId } : {}),
+        ...(options?.windowKey ? { windowKey: options.windowKey } : {}),
+        ...(options?.clientKind ? { clientKind: options.clientKind } : {}),
+        ...(options?.plugin ? { plugin: options.plugin } : {}),
+        ...(options?.callerScope ? { callerScope: options.callerScope } : {})
+      }
     )
   const replaceBot = (botId: string, update: (bot: Bot) => Bot): Bot => {
     const index = bots.findIndex((bot) => bot.id === botId)

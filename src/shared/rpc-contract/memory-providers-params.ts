@@ -254,10 +254,14 @@ export const MemoryProvidersDeleteProjectKbParams = lazyZodSchema(() =>
 export const MemoryProvidersBindProjectKbParams = lazyZodSchema(() =>
   z.object({
     ...knowledgeTargetFields(),
-    permission: z.enum(['ro', 'rw']).optional()
+    permission: z.enum(['ro', 'rw']).optional(),
+    expectedBankId: z.string().min(1).optional()
   })
 )
 
 export const MemoryProvidersUnbindProjectKbParams = lazyZodSchema(() =>
-  z.object(knowledgeTargetFields())
+  z.object({
+    ...knowledgeTargetFields(),
+    expectedBankId: z.string().min(1).optional()
+  })
 )

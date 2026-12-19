@@ -140,6 +140,20 @@ describe('ORCA-41/42 global external memory takeover', () => {
     expect(ready.bots[0].migration).toBe('cancelled')
   })
 
+  it('rejects native memory writes when the bot native memory switch is off', async () => {
+    const bots = [{ ...makeBoundBot('bot-a', 'Bot Alpha', 'alpha'), nativeMemory: { on: false } }]
+    const { call, counters } = await setup({ bots, markers: { 'bot-a': 'alpha marker' } })
+
+    for (const [method, params] of [
+      ['bots.memory.forget', { botId: 'bot-a', fact: 'blocked fact' }],
+      ['bots.memory.edit', { botId: 'bot-a', text: 'blocked edit' }],
+      ['bots.memory.undo', { botId: 'bot-a', id: 'blocked-change' }]
+    ] as const) {
+      expect(expectFail(await call(method, params))).toContain('Native memory is disabled')
+    }
+    expect(counters).toEqual({ forget: 0, change: 0, undo: 0 })
+  })
+
   it('requires every bot ready, then stops native memory while keeping external recall and files', async () => {
     const bots = [
       makeBoundBot('bot-a', 'Bot Alpha', 'alpha'),

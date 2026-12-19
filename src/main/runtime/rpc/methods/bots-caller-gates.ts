@@ -12,6 +12,26 @@ export function ownerOnly(context: RpcContext, refusal: string): void {
   }
 }
 
+/** Transport-proven local Electron window: desktop identity, no paired device, plugin or non-owner scope. */
+export function isLocalDesktopOwnerCaller(context: RpcContext): boolean {
+  return (
+    context.caller?.kind === 'desktop' &&
+    context.pairedDeviceId === undefined &&
+    context.plugin === undefined &&
+    context.clientKind === 'runtime' &&
+    context.windowKey !== undefined &&
+    (context.callerScope === undefined || context.callerScope.kind === 'owner')
+  )
+}
+
+/** Local desktop owner only; never inferred from absent sessions or request fields. */
+export function localDesktopOwnerOnly(context: RpcContext, refusal: string): void {
+  ownerOnly(context, refusal)
+  if (!isLocalDesktopOwnerCaller(context)) {
+    throw new InvalidArgumentError(refusal)
+  }
+}
+
 /** Refuses team-sharing RPCs while the account's team-sharing switch is off. */
 export function requireTeamSharing(): void {
   if (!teamSharingOn()) {

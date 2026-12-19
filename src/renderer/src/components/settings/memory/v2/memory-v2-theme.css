@@ -1,0 +1,74 @@
+/* Scoped V2 memory palette: follows the host theme's semantic AI accent, no global overrides. */
+.v2-memory {
+  --v2-accent: var(--ai-action-accent);
+  --v2-accent-ink: color-mix(in srgb, var(--ai-action-accent) 72%, var(--foreground));
+  --v2-accent-border: color-mix(in srgb, var(--ai-action-accent) 30%, var(--border));
+  --text-link: color-mix(in srgb, var(--ai-action-accent) 78%, var(--foreground));
+  --theme-accent-fill: color-mix(in srgb, var(--ai-action-accent) 78%, var(--foreground));
+  --theme-accent-foreground: var(--primary-foreground);
+}
+
+.v2-memory .v2-accent-ink {
+  color: var(--v2-accent-ink);
+}
+
+.v2-memory .v2-hero,
+.v2-memory .v2-kb-intro {
+  position: relative;
+  isolation: isolate;
+  border-color: var(--v2-accent-border);
+}
+
+.v2-memory .v2-hero {
+  background: linear-gradient(
+    112deg,
+    color-mix(in srgb, var(--ai-action-accent) 10%, var(--card)) 4%,
+    color-mix(in srgb, var(--ai-action-accent) 5%, var(--card)) 56%,
+    color-mix(in srgb, var(--ai-action-accent) 20%, var(--card)) 100%
+  );
+}
+
+.v2-memory .v2-kb-intro {
+  background: linear-gradient(
+    114deg,
+    color-mix(in srgb, var(--ai-action-accent) 11%, var(--card)) 0%,
+    color-mix(in srgb, var(--ai-action-accent) 5%, var(--card)) 62%,
+    color-mix(in srgb, var(--ai-action-accent) 21%, var(--card)) 100%
+  );
+}
+
+.v2-memory .v2-hero::before,
+.v2-memory .v2-kb-intro::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: radial-gradient(
+    color-mix(in srgb, var(--ai-action-accent) 32%, transparent) 1.1px,
+    transparent 1.1px
+  );
+  background-size: 21px 21px;
+  mask-image: linear-gradient(90deg, transparent 4%, #000 44%, #000 100%);
+  opacity: 0.7;
+  z-index: -1;
+}
+
+.v2-memory .v2-hero::after,
+.v2-memory .v2-kb-intro::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(
+      40% 72% at 80% 32%,
+      color-mix(in srgb, var(--ai-action-accent) 24%, transparent),
+      transparent 72%
+    ),
+    radial-gradient(
+      30% 60% at 96% 88%,
+      color-mix(in srgb, var(--ai-action-accent) 16%, transparent),
+      transparent 74%
+    );
+  z-index: -1;
+}

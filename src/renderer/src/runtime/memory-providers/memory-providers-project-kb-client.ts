@@ -70,7 +70,11 @@ export function deleteMemoryProjectKb(
 
 export async function bindMemoryProjectKb(
   target: RuntimeClientTarget,
-  input: ProjectKnowledgeTarget & { botId: string; permission?: 'ro' | 'rw' }
+  input: ProjectKnowledgeTarget & {
+    botId: string
+    permission?: 'ro' | 'rw'
+    expectedBankId?: string
+  }
 ): Promise<MemoryProviderBindProjectKbResult> {
   const result = await call<MemoryProviderBindProjectKbResult>(target, 'bindProjectKb', input)
   emitMemoryProvidersChanged(getRuntimeTargetHostId(target))
@@ -79,7 +83,7 @@ export async function bindMemoryProjectKb(
 
 export async function unbindMemoryProjectKb(
   target: RuntimeClientTarget,
-  input: ProjectKnowledgeTarget & { botId: string }
+  input: ProjectKnowledgeTarget & { botId: string; expectedBankId?: string }
 ): Promise<MemoryProviderUnbindProjectKbResult> {
   const result = await call<MemoryProviderUnbindProjectKbResult>(target, 'unbindProjectKb', input)
   emitMemoryProvidersChanged(getRuntimeTargetHostId(target))

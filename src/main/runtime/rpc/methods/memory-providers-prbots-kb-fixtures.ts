@@ -89,6 +89,7 @@ export type KnowledgeProviderOptions = {
   sharedKnowledgeDocs?: boolean
   includeSharedKnowledge?: boolean
   includeDeleteKb?: boolean
+  uniquePerBotFieldKey?: string
 }
 
 export const PRBOT_CALLER: RpcCallerIdentity = LOCAL_CLI_RPC_CALLER
