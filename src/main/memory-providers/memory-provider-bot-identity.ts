@@ -66,13 +66,19 @@ export async function resolveProviderProjectLink(
 /** Resolves a structured worker's bot only from a real, non-worker creator chat. */
 export function resolveDispatchBotIdFor(
   deps: Pick<ScopeResolverDeps, 'bots' | 'getOrchestrationDb' | 'getSessionRecord'>,
-  dispatchId: string
+  dispatchId: string,
+  options?: { allowSettled?: boolean }
 ): string | null {
   const record = readDispatchRecord(deps, dispatchId)
   if (!record) {
     return null
   }
-  if (record.status !== '' && record.status !== 'pending' && record.status !== 'dispatched') {
+  if (
+    !options?.allowSettled &&
+    record.status !== '' &&
+    record.status !== 'pending' &&
+    record.status !== 'dispatched'
+  ) {
     return null
   }
   return resolveDispatchCreatorBotId(deps, record.creatorOrcaSessionId)

@@ -90,7 +90,7 @@ function bindingMatchesRecord(
     binding.botId === botId &&
     binding.dispatchId === dispatchId &&
     binding.runId === record.runId &&
-    (binding.worktreeId ?? undefined) === (record.worktreeId ?? undefined) &&
+    (!binding.worktreeId || !record.worktreeId || binding.worktreeId === record.worktreeId) &&
     binding.projectKey.length > 0 &&
     binding.providerId.length > 0 &&
     concretePermissions(binding.permissions)

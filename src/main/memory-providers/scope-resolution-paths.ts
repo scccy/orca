@@ -40,15 +40,43 @@ export type ScopeResolutionPathsDeps = {
     input: ResolvedScopeInput,
     isBotHome: boolean,
     resolveKey: ResolveKey
-  ) => Promise<{ projectKey?: string; projectName?: string; repoRoot?: string }>
+  ) => Promise<{
+    projectKey?: string
+    projectName?: string
+    repoRoot?: string
+    worktreeId?: string
+    isMainWorktree?: boolean
+    branch?: string
+  }>
   buildScope: (
     bot: Bot,
     input: ResolvedScopeInput,
-    projectInfo: { projectKey?: string; projectName?: string; repoRoot?: string },
+    projectInfo: {
+      projectKey?: string
+      projectName?: string
+      repoRoot?: string
+      worktreeId?: string
+      isMainWorktree?: boolean
+      branch?: string
+    },
     sessionRole: MemorySessionRole,
     permissions: MemoryScopePermissions,
     identity?: ScopeIdentityFields
   ) => ResolvedBotScope['ctx']
+}
+
+function worktreeIdentityFields(projectInfo: {
+  worktreeId?: string
+  isMainWorktree?: boolean
+  branch?: string
+}): ScopeIdentityFields {
+  return {
+    ...(projectInfo.worktreeId ? { worktreeId: projectInfo.worktreeId } : {}),
+    ...(projectInfo.isMainWorktree !== undefined
+      ? { isMainWorktree: projectInfo.isMainWorktree }
+      : {}),
+    ...(projectInfo.branch ? { branch: projectInfo.branch } : {})
+  }
 }
 
 export async function resolveBoundScope(
@@ -58,12 +86,19 @@ export async function resolveBoundScope(
   purpose: 'inspect' | 'runtime' | 'recall',
   bots: readonly Bot[],
   sessionRecord: ReturnType<NonNullable<ScopeResolverDeps['getSessionRecord']>>,
-  resolveKey: ResolveKey
+  resolveKey: ResolveKey,
+  options?: { allowSettledBinding?: boolean }
 ): Promise<ResolvedBotScope | null> {
   if (!binding.active) {
     return null
   }
-  if (resolveDispatchBotIdFor(paths.deps, binding.dispatchId) !== binding.botId) {
+  if (
+    resolveDispatchBotIdFor(
+      paths.deps,
+      binding.dispatchId,
+      options?.allowSettledBinding ? { allowSettled: true } : undefined
+    ) !== binding.botId
+  ) {
     return null
   }
   const identity = resolveBindingDispatchIdentity(paths.deps, binding)
@@ -97,6 +132,7 @@ export async function resolveBoundScope(
       )
   }
   const projectInfo = await paths.projectIdentity(boundBot, resolvedInput, false, resolveKey)
+  const worktreeIdentity = worktreeIdentityFields(projectInfo)
   const permissions = await workerDispatchPermissions(
     paths.deps,
     boundBot,
@@ -115,7 +151,7 @@ export async function resolveBoundScope(
       projectInfo,
       'worker-dispatch',
       permissions ?? NO_PERMISSIONS,
-      { ...identity, caller: { kind: 'worker', id: input.sessionId } }
+      { ...worktreeIdentity, ...identity, caller: { kind: 'worker', id: input.sessionId } }
     )
   }
 }
@@ -202,6 +238,7 @@ export async function resolveUnboundScope(
     directBot !== null && sessionRole === 'bot-chat',
     resolveKey
   )
+  const worktreeIdentity = worktreeIdentityFields(projectInfo)
   let permissions = { ...MEMORY_ROLE_PERMISSIONS[sessionRole] }
   if (sessionRole === 'worker-dispatch') {
     const workerPermissions = await workerDispatchPermissions(
@@ -230,6 +267,7 @@ export async function resolveUnboundScope(
   return {
     bot,
     ctx: paths.buildScope(bot, resolvedInput, projectInfo, sessionRole, permissions, {
+      ...worktreeIdentity,
       ...dispatchIdentity,
       ...(caller ? { caller } : {})
     })

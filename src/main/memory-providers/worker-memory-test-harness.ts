@@ -8,6 +8,7 @@ import type {
 } from '../../shared/memory-providers/memory-provider-schemas'
 import { folderWorkspaceKey } from '../../shared/workspace/identity/workspace-scope'
 import { BotToolRelay } from '../bots/tool-relay/bot-tool-relay'
+import { DISPATCH_MEMORY_BINDINGS_SCHEMA_SQL } from '../runtime/orchestration/db/schema/migrate-v59'
 import Database from '../sqlite/sync-database'
 import { MemoryProviderService } from './memory-provider-service'
 import {
@@ -101,6 +102,7 @@ export async function setupHarness(options?: {
     );
     CREATE TABLE worker_dispatches (dispatch_id TEXT, worktree_id TEXT, created_at INTEGER);
     CREATE TABLE remote_dispatch_attachments (dispatch_id TEXT, worktree_id TEXT, created_at INTEGER);
+    ${DISPATCH_MEMORY_BINDINGS_SCHEMA_SQL};
   `)
   db.exec(`
     INSERT INTO runs VALUES ('run-a', 'chat-bot-a'), ('run-b', 'chat-bot-b');

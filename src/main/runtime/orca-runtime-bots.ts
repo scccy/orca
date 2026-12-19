@@ -50,7 +50,7 @@ import {
   type ProjectBoundBotMcpScopesSnapshot
 } from '../bots/bot-project-session-context'
 import { createRuntimeMemoryProviderService } from '../memory-providers/runtime-memory-providers'
-import { memoryProviderTerminalIncarnation } from './orca-runtime-memory-host'
+import { memoryProviderTerminalIncarnation, worktreeGitInfo } from './orca-runtime-memory-host'
 
 export abstract class OrcaRuntimeWithBots extends OrcaRuntimeWithBotTeamShare {
   /** Set at construction (orcad: as its account installs); a profile switch publishes another
@@ -378,9 +378,9 @@ export abstract class OrcaRuntimeWithBots extends OrcaRuntimeWithBotTeamShare {
       host: {
         bots: this.bots,
         getStore: () => this.store,
+        getWorktreeGitInfo: (id) => worktreeGitInfo(this.resolvedWorktrees, id),
         getExistingOrchestrationDb: () => this.getExistingOrchestrationDb(),
-        getTerminalProcessIncarnation: (terminalHandle) =>
-          memoryProviderTerminalIncarnation(this, terminalHandle)
+        getTerminalProcessIncarnation: (handle) => memoryProviderTerminalIncarnation(this, handle)
       },
       botsRoot: () => botsRootFolder(),
       defaultActorId: () => this.accountUserId()

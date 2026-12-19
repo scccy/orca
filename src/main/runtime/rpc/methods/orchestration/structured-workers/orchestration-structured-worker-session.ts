@@ -38,21 +38,25 @@ import { createStructuredAgentSessionForWorktree } from '../../structured-sessio
 const handlesBySessionId = new Map<string, string>()
 
 /** Every stop/release/abandon must drop identity and parked mail across the worker's /clear lineage, even after restart lost its binding. */
-export function releaseStructuredWorkerSession(
+export async function releaseStructuredWorkerSession(
   workerSessionId: string | null | undefined,
   runtime?: Pick<OrcaRuntimeService, 'forgetStructuredSessionMail'> & {
     memoryProviders?: Pick<OrcaRuntimeService['memoryProviders'], 'releaseWorkerMemorySession'>
   }
-): void {
+): Promise<void> {
   if (!workerSessionId) {
     return
   }
   const sessions = structuredWorkerSession({ sessionId: workerSessionId }).lineage
   for (const sessionId of sessions) {
-    void runtime?.memoryProviders?.releaseWorkerMemorySession(sessionId, {
-      lineageRootId: workerSessionId,
-      reason: 'released'
-    })
+    try {
+      await runtime?.memoryProviders?.releaseWorkerMemorySession(sessionId, {
+        lineageRootId: workerSessionId,
+        reason: 'released'
+      })
+    } catch (error) {
+      console.warn('[orchestration] failed to release worker memory session:', error)
+    }
   }
   const handle = handlesBySessionId.get(workerSessionId)
   if (handle) {

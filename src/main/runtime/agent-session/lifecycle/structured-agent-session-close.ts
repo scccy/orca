@@ -43,7 +43,7 @@ export type StructuredSessionSurface = {
 export type StructuredAgentSessionCloseOptions = {
   runtime?: StructuredSessionSurfaceRuntime
   surface?: StructuredSessionSurface | null
-  afterClose?: () => void
+  afterClose?: () => void | Promise<void>
   // Last word in the session lane before Stop.
   admitClose?: (work: StructuredAgentSessionCloseWork) => boolean
   /** With admitClose, an accepted person send after this cut-off keeps the chat open. */
@@ -100,7 +100,9 @@ export async function closeStructuredAgentSessionChild(
   } finally {
     // A refused close leaves the live worker's ownership and retry edges intact.
     if (admitted) {
-      options.afterClose?.()
+      await Promise.resolve(options.afterClose?.()).catch((error) =>
+        console.warn('[structured-session] afterClose failed:', error)
+      )
     }
   }
   if (

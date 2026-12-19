@@ -8,6 +8,8 @@ import type { ResolvedBotScope } from './memory-scope-resolution'
 
 export type ScopeIdentityFields = {
   worktreeId?: string
+  isMainWorktree?: boolean
+  branch?: string
   runId?: string
   dispatchId?: string
   caller?: MemoryScopeCaller
@@ -33,6 +35,8 @@ export function buildScopeContext(input: {
     ...(input.projectInfo.projectName ? { projectName: input.projectInfo.projectName } : {}),
     ...(input.projectInfo.repoRoot ? { repoRoot: input.projectInfo.repoRoot } : {}),
     ...(identity.worktreeId ? { worktreeId: identity.worktreeId } : {}),
+    ...(identity.isMainWorktree !== undefined ? { isMainWorktree: identity.isMainWorktree } : {}),
+    ...(identity.branch ? { branch: identity.branch } : {}),
     ...(identity.runId ? { runId: identity.runId } : {}),
     ...(identity.dispatchId ? { dispatchId: identity.dispatchId } : {}),
     ...(identity.caller ? { caller: { ...identity.caller } } : {}),

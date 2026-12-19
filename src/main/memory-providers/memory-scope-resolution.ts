@@ -11,7 +11,11 @@ import type { Project } from '../../shared/project/project-types'
 import type { Repo } from '../../shared/repository/repo-types'
 import type { WorktreeMeta } from '../../shared/worktree/meta-types'
 import type { OrchestrationDbConnection } from '../runtime/orchestration/db/orchestration-db'
-import { activeBotOwner, defaultResolveGitCommonDir } from './scope-project-identity'
+import {
+  activeBotOwner,
+  defaultResolveGitCommonDir,
+  type WorktreeGitInfo
+} from './scope-project-identity'
 import { lookupTrustedWorkerBot } from './trusted-worker-identity'
 import type { WorkerMemoryBinding } from './worker-memory-bindings'
 import type { ProviderLinkBinding } from './memory-provider-bot-identity'
@@ -56,7 +60,9 @@ export type ResolvedScopeInput = ScopeResolverSessionInput & { workspaceId: stri
 
 export type ScopeResolverDeps = {
   bots: () => readonly Bot[]
-  getRepo?: (repoId: string) => Pick<Repo, 'id' | 'displayName' | 'path'> | undefined
+  getRepo?: (
+    repoId: string
+  ) => (Pick<Repo, 'id' | 'displayName' | 'path'> & { kind?: Repo['kind'] }) | undefined
   getProjects?: () => readonly Pick<Project, 'id' | 'displayName' | 'members' | 'sourceRepoIds'>[]
   getWorktreeMeta?: (workspaceId: string) => Pick<WorktreeMeta, 'botOwner'> | undefined
   getFolderWorkspace?: (
@@ -72,6 +78,8 @@ export type ScopeResolverDeps = {
     | undefined
   getOrchestrationDb?: () => OrchestrationDbConnection | null
   resolveWorktreePath?: (workspaceId: string) => string | null | undefined
+  getWorktreeGitInfo?: (workspaceId: string) => WorktreeGitInfo | null | undefined
+  resolveGitWorktreeInfo?: (directory: string) => Promise<WorktreeGitInfo | null>
   resolveGitCommonDir?: (directory: string) => Promise<string | null>
   resolveRealPath?: (directory: string) => Promise<string>
   defaultActorId?: () => string | null | undefined

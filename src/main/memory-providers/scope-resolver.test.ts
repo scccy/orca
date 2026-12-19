@@ -109,6 +109,7 @@ describe('ScopeResolver', () => {
     await execFileAsync('git', ['config', 'user.email', 'test@orca.invalid'], { cwd: mainRepo })
     await execFileAsync('git', ['config', 'user.name', 'Test'], { cwd: mainRepo })
     await execFileAsync('git', ['commit', '--allow-empty', '-m', 'init'], { cwd: mainRepo })
+    await execFileAsync('git', ['branch', '-M', 'main'], { cwd: mainRepo })
     await execFileAsync('git', ['worktree', 'add', '-b', 'feat/child', childWorktree], {
       cwd: mainRepo
     })
@@ -128,7 +129,7 @@ describe('ScopeResolver', () => {
         }
       ],
       getWorktreeMeta: (workspaceId) =>
-        workspaceId === 'repo-1::wt-child'
+        workspaceId === 'repo-1::wt-child' || workspaceId.startsWith('repo-1::')
           ? { botOwner: { installationId: 'inst-1', botId: bot.id, how: 'created' } }
           : undefined,
       defaultActorId: () => 'user-alice'
@@ -144,6 +145,11 @@ describe('ScopeResolver', () => {
       workspaceId: 'repo-1::wt-child',
       launchDirectory: childWorktree
     })
+    const mainWorktreeScope = await resolver.resolve({
+      sessionId: 'worker-sess-main',
+      workspaceId: `repo-1::${mainRepo}`,
+      launchDirectory: mainRepo
+    })
     const directDir = await resolver.resolveProjectKeyForDirectory(mainRepo)
     const symlinkKey = await resolver.resolveProjectKeyForDirectory(symlinkDir)
 
@@ -158,6 +164,15 @@ describe('ScopeResolver', () => {
       projectShared: 'none',
       sessionScratch: 'rw'
     })
+    expect(botChatScope?.ctx.worktreeId).toBeUndefined()
+    expect(botChatScope?.ctx.isMainWorktree).toBeUndefined()
+    expect(botChatScope?.ctx.branch).toBeUndefined()
+    expect(childWorktreeScope?.ctx.worktreeId).toBe('repo-1::wt-child')
+    expect(childWorktreeScope?.ctx.isMainWorktree).toBe(false)
+    expect(childWorktreeScope?.ctx.branch).toBe('feat/child')
+    expect(mainWorktreeScope?.ctx.worktreeId).toBe(`repo-1::${mainRepo}`)
+    expect(mainWorktreeScope?.ctx.isMainWorktree).toBe(true)
+    expect(mainWorktreeScope?.ctx.branch).toBe('main')
   })
 
   it('falls back deterministically for non-git directories and limits worker permissions to its own private bank without a project binding', async () => {

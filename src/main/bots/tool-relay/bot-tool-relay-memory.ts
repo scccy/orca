@@ -37,6 +37,10 @@ function trustedIdentityHeaders(ctx: MemoryScopeRelayGrant['scopeCtx']): Record<
     'x-orca-memory-session-role': ctx.sessionRole,
     ...(ctx.projectKey ? { 'x-orca-memory-project-key': ctx.projectKey } : {}),
     ...(ctx.worktreeId ? { 'x-orca-memory-worktree-id': encodeURIComponent(ctx.worktreeId) } : {}),
+    ...(ctx.isMainWorktree !== undefined
+      ? { 'x-orca-memory-is-main-worktree': ctx.isMainWorktree ? 'true' : 'false' }
+      : {}),
+    ...(ctx.branch ? { 'x-orca-memory-branch': encodeURIComponent(ctx.branch) } : {}),
     ...(ctx.runId ? { 'x-orca-memory-run-id': encodeURIComponent(ctx.runId) } : {}),
     ...(ctx.dispatchId ? { 'x-orca-memory-dispatch-id': encodeURIComponent(ctx.dispatchId) } : {}),
     ...(ctx.caller

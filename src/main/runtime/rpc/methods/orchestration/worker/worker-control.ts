@@ -182,7 +182,7 @@ export const ORCHESTRATION_WORKER_CONTROL_METHODS = [
       const worker = abandoned.worker
       if (abandoned.disposition === 'abandoned') {
         // Only the worker's own Dispatch settles the worker; a side task's parked mail stays.
-        releaseStructuredWorkerSession(
+        await releaseStructuredWorkerSession(
           sessionIdFromStructuredWorkerIncarnation(
             db.getDispatchContextById(params.dispatch)?.process_incarnation
           ),

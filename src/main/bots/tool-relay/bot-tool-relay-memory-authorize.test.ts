@@ -149,5 +149,12 @@ describe('memory relay MCP protocol method allowlist', () => {
       message:
         'Memory tool call cannot override bot, bank, project, knowledge base, or session identity.'
     })
+    for (const forbidden of [{ branch: 'main' }, { isMainWorktree: true }]) {
+      expect(refusalStatus(() => authorizeMcpBody(body('recall', forbidden), rwScope))).toEqual({
+        status: 403,
+        message:
+          'Memory tool call cannot override bot, bank, project, knowledge base, or session identity.'
+      })
+    }
   })
 })

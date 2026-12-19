@@ -32,6 +32,7 @@ export function attachMemoryTurnCompletion(
       outcome?: string
       sessionRole?: MemorySessionRole
     }): Promise<void>
+    trackPendingRetain?<T>(sessionId: string, run: () => Promise<T>): Promise<T>
   },
   host: MemoryTurnCompletionHost,
   options?: MemoryTurnCompletionOptions
@@ -47,7 +48,7 @@ export function attachMemoryTurnCompletion(
       if (!record) {
         return
       }
-      void (async () => {
+      const retain = async () => {
         const reads = await host.journalReads(sessionId)
         const rows = await readTurnEndedItems(reads, turnId, null)
         const messages = extractMemoryTurnMessagesFromItems(rows.items)
@@ -63,7 +64,11 @@ export function attachMemoryTurnCompletion(
           outcome,
           sessionRole: options?.readSessionRole?.(sessionId)
         })
-      })().catch((error: unknown) => {
+      }
+      const run = coordinator.trackPendingRetain
+        ? coordinator.trackPendingRetain(sessionId, retain)
+        : retain()
+      void run.catch((error: unknown) => {
         console.warn('[memory-providers] async turn completion retain failed:', error)
       })
     }

@@ -122,6 +122,7 @@ export class WorkerMemoryHost {
       await this.endWorkerBinding(binding, options?.reason ?? 'released')
       return
     }
+    await this.drainPendingRetains(sessionId, binding?.botId)
     this.host.relay.revokeMemorySession?.(sessionId)
   }
 
@@ -140,6 +141,7 @@ export class WorkerMemoryHost {
       await this.endWorkerBinding(binding, input.reason ?? 'session_ended')
       return
     }
+    await this.drainPendingRetains(sessionId, binding?.botId)
     this.host.relay.revokeMemorySession?.(sessionId)
     await this.host.coordinator.notifySessionLifecycle('end', {
       sessionId,
@@ -244,6 +246,7 @@ export class WorkerMemoryHost {
   }
 
   private async endWorkerBinding(binding: WorkerMemoryBinding, reason: string): Promise<void> {
+    await this.drainPendingRetains(binding.sessionId, binding.botId)
     const bot = this.host.bots().find((entry) => entry.id === binding.botId)
     const lifecycleInput = {
       sessionId: binding.sessionId,
@@ -252,7 +255,9 @@ export class WorkerMemoryHost {
       sessionRole: 'worker-dispatch' as const
     }
     const snapshot = bot
-      ? this.host.scopeResolver.resolve(lifecycleInput, 'runtime').catch(() => null)
+      ? this.host.scopeResolver
+          .resolve(lifecycleInput, 'runtime', { allowSettledBinding: true })
+          .catch(() => null)
       : Promise.resolve(null)
     const revoked = this.bindings.revokeBinding(binding, reason)
     if (!revoked) {
@@ -262,6 +267,18 @@ export class WorkerMemoryHost {
     if (bot) {
       await this.host.coordinator.notifySessionLifecycle('end', lifecycleInput, await snapshot)
     }
+  }
+
+  private async drainPendingRetains(sessionId: string, botId?: string | null): Promise<void> {
+    const bot = botId ? this.host.bots().find((entry) => entry.id === botId) : undefined
+    const providerId = bot?.externalMemory?.providerId
+    const retainTimeoutMs = providerId
+      ? this.host.registry.getEntry(providerId)?.retainTimeoutMs
+      : undefined
+    await this.host.coordinator.waitForPendingRetains(
+      sessionId,
+      Math.min(retainTimeoutMs ?? 5_000, 5_000)
+    )
   }
 
   private terminalHostAccess(): WorkerTerminalMemoryHostAccess {

@@ -9,6 +9,7 @@ import { readAgentSessionRecordStore } from '../runtime/orchestration/addressing
 import { getPluginServiceForRpc } from '../runtime/rpc/methods/plugins/plugin-rpc-slots'
 import { MemoryProviderService } from './memory-provider-service'
 import type { MemoryProviderPluginHost } from './memory-provider-registry'
+import type { WorktreeGitInfo } from './scope-project-identity'
 
 export function adaptPluginServiceForMemoryProviders(
   pluginService: PluginService | null
@@ -28,13 +29,16 @@ export function adaptPluginServiceForMemoryProviders(
 export type RuntimeMemoryProviderHost = {
   bots: { list: () => readonly Bot[] }
   getStore: () => {
-    getRepo: (repoId: string) => Pick<Repo, 'id' | 'displayName' | 'path'> | undefined
+    getRepo: (
+      repoId: string
+    ) => (Pick<Repo, 'id' | 'displayName' | 'path'> & { kind?: Repo['kind'] }) | undefined
     getProjects?: () => readonly Pick<Project, 'id' | 'displayName' | 'members' | 'sourceRepoIds'>[]
     getWorktreeMeta: (workspaceId: string) => Pick<WorktreeMeta, 'botOwner'> | undefined
     getFolderWorkspace?: (
       workspaceId: string
     ) => Pick<FolderWorkspace, 'id' | 'botOwner' | 'folderPath'> | undefined
   } | null
+  getWorktreeGitInfo?: (workspaceId: string) => WorktreeGitInfo | null | undefined
   getExistingOrchestrationDb: () => OrchestrationDbConnection | null
   getTerminalProcessIncarnation?: (terminalHandle: string) => string | null
 }
@@ -58,6 +62,9 @@ export function createRuntimeMemoryProviderService(deps: {
     getOrchestrationDb: () => host.getExistingOrchestrationDb(),
     getTerminalProcessIncarnation: (terminalHandle) =>
       host.getTerminalProcessIncarnation?.(terminalHandle) ?? null,
+    ...(host.getWorktreeGitInfo
+      ? { getWorktreeGitInfo: (workspaceId: string) => host.getWorktreeGitInfo?.(workspaceId) }
+      : {}),
     defaultActorId: deps.defaultActorId
   })
   const pluginService = getPluginServiceForRpc()

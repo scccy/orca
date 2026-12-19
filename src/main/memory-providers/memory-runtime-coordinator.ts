@@ -3,10 +3,7 @@ import { isPromptCommand } from '../../shared/agent-session/lifecycle/stopping/a
 import type { AgentSessionRecord } from '../../shared/agent-session/lifecycle/agent-session-record'
 import { BoundedMap } from '../../shared/collections/bounded-map'
 import { withTimeout } from '../../shared/concurrency/promise-timeout-fallback'
-import type {
-  MemorySessionRole,
-  MemoryTurnMessage
-} from '../../shared/memory-providers/memory-provider-schemas'
+import type { MemorySessionRole } from '../../shared/memory-providers/memory-provider-schemas'
 import type { BotToolRelay } from '../bots/tool-relay/bot-tool-relay'
 import type { DshMemoryGuardInput } from '../dsh/dsh-memory-guard'
 import type { SessionMcpTools } from '../mcp-servers/session-mcp-tools'
@@ -26,6 +23,7 @@ import {
 } from './memory-turn-payloads'
 import type { ResolvedBotScope, ScopeResolver } from './scope-resolver'
 import type { DispatchMemoryBindingRecord } from './memory-dispatch-bindings'
+import { MemoryTurnRetainer, type MemoryTurnRetainInput } from './memory-turn-retainer'
 import {
   attachMemoryTurnCompletion,
   type MemoryTurnCompletionHost,
@@ -40,17 +38,27 @@ export {
 
 export class MemoryRuntimeCoordinator {
   private readonly lifecycleActive = new BoundedMap<string, boolean>({ maxEntries: 2_000 })
-  private readonly retainedTurns = new BoundedMap<string, boolean>({ maxEntries: 4_000 })
+  private readonly turnRetainer: MemoryTurnRetainer
 
   constructor(
     private readonly registry: MemoryProviderRegistry,
     private readonly scopeResolver: ScopeResolver,
     private readonly relay: Pick<BotToolRelay, 'grantMemoryScope'>,
     private readonly recordDispatchBinding?: (binding: DispatchMemoryBindingRecord) => void
-  ) {}
+  ) {
+    this.turnRetainer = new MemoryTurnRetainer(registry, scopeResolver)
+  }
 
   hasExternalMemory(): boolean {
     return this.scopeResolver.hasExternalMemory()
+  }
+
+  trackPendingRetain<T>(sessionId: string, run: () => Promise<T>): Promise<T> {
+    return this.turnRetainer.trackPendingRetain(sessionId, run)
+  }
+
+  waitForPendingRetains(sessionId: string, timeoutMs = 5_000): Promise<void> {
+    return this.turnRetainer.waitForPendingRetains(sessionId, timeoutMs)
   }
 
   async resolveSessionScope(input: {
@@ -127,66 +135,8 @@ export class MemoryRuntimeCoordinator {
     }
   }
 
-  async afterTurnRetain(input: {
-    sessionId: string
-    lineageRootId?: string
-    workspaceId: string
-    launchDirectory?: string
-    turnId: string
-    messages: readonly MemoryTurnMessage[]
-    outcome?: string
-    sessionRole?: MemorySessionRole
-  }): Promise<void> {
-    if (input.messages.length === 0) {
-      return
-    }
-    const resolved = await this.scopeResolver.resolve(
-      {
-        sessionId: input.sessionId,
-        lineageRootId: input.lineageRootId,
-        workspaceId: input.workspaceId,
-        launchDirectory: input.launchDirectory,
-        sessionRole: input.sessionRole
-      },
-      'runtime'
-    )
-    if (!resolved) {
-      return
-    }
-    const ext = resolved.bot.externalMemory
-    if (!ext?.on || !ext.providerId || ext.autoInjectMode === 'manual') {
-      return
-    }
-    const entry = await this.registry.getActiveProvider(ext.providerId)
-    if (!entry || !entry.provider.descriptor.capabilities.autoRetain || !entry.provider.afterTurn) {
-      return
-    }
-    const retainKey = `${input.sessionId}\0${input.turnId}`
-    if (this.retainedTurns.get(retainKey)) {
-      return
-    }
-    this.retainedTurns.set(retainKey, true)
-    try {
-      const auth = await this.registry.resolveAuthFor(ext.providerId, resolved.bot.id)
-      const secretValues = [
-        ...Object.values(auth.adminSecrets),
-        ...Object.values(auth.botSecrets)
-      ].filter((value): value is string => typeof value === 'string')
-      const messages = scrubTurnMessagesWithSecrets(input.messages, secretValues)
-      await withTimeout(
-        entry.provider.afterTurn({
-          ctx: resolved.ctx,
-          turnId: input.turnId,
-          messages,
-          ...(input.outcome ? { outcome: input.outcome } : {}),
-          auth: { ...auth, botConfig: ext.botConfig ?? {} }
-        }),
-        entry.retainTimeoutMs,
-        undefined
-      )
-    } catch (error) {
-      console.warn('[memory-providers] afterTurn retain failed:', error)
-    }
+  afterTurnRetain(input: MemoryTurnRetainInput): Promise<void> {
+    return this.turnRetainer.retain(input)
   }
 
   attachTurnCompletionHost(

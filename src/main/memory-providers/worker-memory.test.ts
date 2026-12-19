@@ -141,6 +141,54 @@ describe('structured worker memory', () => {
     expect(value.state.ends.some((entry) => entry.sessionId === beta.sessionId)).toBe(false)
   })
 
+  it('drains an in-flight turn retain before revoking worker memory access', async () => {
+    const value = await harness()
+    await bind(value, { agent: 'codex', sessionId: 'worker-drain-session' })
+
+    let entered: () => void = () => undefined
+    let release: () => void = () => undefined
+    const enteredPromise = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    const originalAfterTurn = value.provider.afterTurn
+    value.provider.afterTurn = async (input) => {
+      entered()
+      await new Promise<void>((resolve) => {
+        release = resolve
+      })
+      if (originalAfterTurn) {
+        await originalAfterTurn(input)
+      }
+    }
+
+    const retain = value.service.coordinator.afterTurnRetain({
+      sessionId: 'worker-drain-session',
+      workspaceId: value.sharedDir,
+      launchDirectory: value.sharedDir,
+      turnId: 'turn-drain',
+      messages: [{ role: 'user', text: 'remember before release' }]
+    })
+    await enteredPromise
+
+    let releaseSettled = false
+    const releasePromise = value.service
+      .releaseWorkerMemorySession('worker-drain-session', { reason: 'test' })
+      .then(() => {
+        releaseSettled = true
+      })
+    await Promise.resolve()
+    expect(releaseSettled).toBe(false)
+
+    release()
+    await retain
+    await releasePromise
+    expect(value.state.afterTurn).toContainEqual({
+      botId: 'bot-a',
+      turnId: 'turn-drain',
+      messages: 1
+    })
+  })
+
   it('uses trusted dispatch identity and rejects spoofing, overrides, expiry, and revocation', async () => {
     const value = await harness()
     value.upstream.banks.set('bank-bot-a', [

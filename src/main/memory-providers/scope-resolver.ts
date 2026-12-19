@@ -41,7 +41,8 @@ export class ScopeResolver {
 
   async resolve(
     input: ScopeResolverSessionInput,
-    purpose: 'inspect' | 'runtime' | 'recall' = 'inspect'
+    purpose: 'inspect' | 'runtime' | 'recall' = 'inspect',
+    options?: { allowSettledBinding?: boolean }
   ): Promise<ResolvedBotScope | null> {
     const bots = this.deps.bots()
     if (bots.length === 0 || (purpose !== 'inspect' && !bots.some(configured))) {
@@ -70,7 +71,16 @@ export class ScopeResolver {
     )
     const paths = this.paths()
     if (binding) {
-      return resolveBoundScope(paths, binding, input, purpose, bots, sessionRecord, resolveKey)
+      return resolveBoundScope(
+        paths,
+        binding,
+        input,
+        purpose,
+        bots,
+        sessionRecord,
+        resolveKey,
+        options
+      )
     }
     return resolveUnboundScope(paths, input, purpose, bots, sessionRecord, resolveKey)
   }
@@ -117,6 +127,8 @@ export class ScopeResolver {
       getRepo: this.deps.getRepo,
       getFolderWorkspace: this.deps.getFolderWorkspace,
       resolveWorktreePath: this.deps.resolveWorktreePath,
+      getWorktreeGitInfo: this.deps.getWorktreeGitInfo,
+      resolveGitWorktreeInfo: this.deps.resolveGitWorktreeInfo,
       resolveProjectKeyForDirectory: resolveKey
     })
   }
@@ -124,7 +136,14 @@ export class ScopeResolver {
   private buildScope(
     bot: Bot,
     input: ResolvedScopeInput,
-    projectInfo: { projectKey?: string; projectName?: string; repoRoot?: string },
+    projectInfo: {
+      projectKey?: string
+      projectName?: string
+      repoRoot?: string
+      worktreeId?: string
+      isMainWorktree?: boolean
+      branch?: string
+    },
     sessionRole: MemorySessionRole,
     permissions: MemoryScopePermissions,
     identity: Parameters<typeof buildScopeContext>[0]['identity'] = {}

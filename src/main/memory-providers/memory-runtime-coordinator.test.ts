@@ -235,6 +235,80 @@ describe('MemoryRuntimeCoordinator', () => {
     expect(payload).not.toContain('topsecretbearervalue123')
   })
 
+  it('drains pending retains, retries a failed turn, and dedupes a successful one', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'orca-mem-coord-drain-'))
+    tempDirs.push(dir)
+    resetStore = installFakeEncryptedSecretStore()
+
+    const configStore = new MemoryProviderConfigStore(defaultMemoryProviderConfigPath(dir))
+    const credentialStore = new MemoryCredentialStore(dir)
+    const registry = new MemoryProviderRegistry(configStore, credentialStore)
+    const bot = makeBot({
+      externalMemory: { on: true, providerId: 'test-mem' }
+    })
+    const resolver = new ScopeResolver({ bots: () => [bot] })
+    const relay = new BotToolRelay(async () => new Response('{}'))
+    const coordinator = new MemoryRuntimeCoordinator(registry, resolver, relay)
+
+    let entered: (() => void) | null = null
+    let release: (() => void) | null = null
+    let failNext = true
+    const afterTurn = vi.fn(async () => {
+      entered?.()
+      await new Promise<void>((resolve) => {
+        release = resolve
+      })
+      if (failNext) {
+        failNext = false
+        throw new Error('upstream 503')
+      }
+    })
+    registry.registerProvider({
+      descriptor: makeDescriptor(),
+      getStatus: async () => ({ ok: true, state: 'connected' }),
+      describeScopes: async () => [],
+      recall: async () => ({ items: [] }),
+      write: async () => ({ ok: true }),
+      forget: async () => ({ ok: true, removedCount: 0 }),
+      afterTurn
+    })
+    const input = {
+      sessionId: 'sess-drain',
+      workspaceId: 'folder:folder-bot-1',
+      turnId: 'turn-1',
+      messages: [{ role: 'user' as const, text: 'remember this' }]
+    }
+
+    const firstEntered = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    const first = coordinator.afterTurnRetain(input)
+    await firstEntered
+    release!()
+    await first
+    expect(afterTurn).toHaveBeenCalledTimes(1)
+
+    const secondEntered = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    const second = coordinator.afterTurnRetain(input)
+    await secondEntered
+    let drained = false
+    const drain = coordinator.waitForPendingRetains('sess-drain', 1_000).then(() => {
+      drained = true
+    })
+    await Promise.resolve()
+    expect(drained).toBe(false)
+    release!()
+    await drain
+    expect(drained).toBe(true)
+    await second
+    expect(afterTurn).toHaveBeenCalledTimes(2)
+
+    await coordinator.afterTurnRetain(input)
+    expect(afterTurn).toHaveBeenCalledTimes(2)
+  })
+
   it('mints scope-bound BotToolRelay MCP grants without leaking upstream provider secrets into agent env', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'orca-mem-coord-mcp-'))
     tempDirs.push(dir)

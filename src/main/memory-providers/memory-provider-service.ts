@@ -58,9 +58,10 @@ export class MemoryProviderService {
   readonly coordinator: MemoryRuntimeCoordinator
   private readonly relay: MemoryProviderRelay
   private readonly workers: WorkerMemoryHost
-  private readonly dispatchBindings = new DispatchMemoryBindings()
+  private readonly dispatchBindings: DispatchMemoryBindings
 
   constructor(private readonly deps: MemoryProviderServiceDeps) {
+    this.dispatchBindings = new DispatchMemoryBindings(() => deps.getOrchestrationDb?.() ?? null)
     this.configStore = new MemoryProviderConfigStore(
       defaultMemoryProviderConfigPath(deps.userDataPath)
     )
@@ -79,6 +80,8 @@ export class MemoryProviderService {
       resolveWorktreePath: deps.resolveWorktreePath,
       resolveGitCommonDir: deps.resolveGitCommonDir,
       resolveRealPath: deps.resolveRealPath,
+      getWorktreeGitInfo: deps.getWorktreeGitInfo,
+      resolveGitWorktreeInfo: deps.resolveGitWorktreeInfo,
       defaultActorId: deps.defaultActorId,
       resolveProjectLink: (bot, projectKey, binding) =>
         binding

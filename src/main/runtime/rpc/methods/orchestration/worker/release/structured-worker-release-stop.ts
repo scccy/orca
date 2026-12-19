@@ -48,7 +48,7 @@ export async function stopStructuredWorkerForRelease(args: {
   const slept = await sleepChatWorkerForRelease({ ...args, admitClose })
   if (slept === 'slept') {
     // Sleep's receipt proves the stop; the chat stays, so only the binding and parked mail go.
-    releaseStructuredWorkerSession(structured.sessionId, runtime)
+    await releaseStructuredWorkerSession(structured.sessionId, runtime)
     return settleStructuredRelease(args)
   }
   // Once Sleep has judged the admission, it is spent: a close now would skip the turn check.
@@ -188,7 +188,7 @@ export async function releaseFailedPreHandoverStructuredWorker(args: {
       return retainUnproven(outcome.reason ?? 'The structured worker session could not be closed.')
     }
   }
-  releaseStructuredWorkerSession(sessionId, runtime)
+  await releaseStructuredWorkerSession(sessionId, runtime)
   const requested = db.requestWorkerTerminalRelease(dispatchId, { structuredSessionClosed: true })
   if (requested.disposition === 'released' || requested.disposition === 'already_released') {
     await runtime.memoryProviders?.releaseWorkerMemoryDispatch?.(dispatchId, 'worker_released')
