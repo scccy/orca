@@ -106,6 +106,31 @@ describe('memory relay management tool refusal', () => {
       message: 'Memory tool operation is not allowed.'
     })
   })
+
+  it('allows a plugin-declared experience.discard for the main bot verifier and enforces its scope', () => {
+    const operations: MemoryMcpToolOperation[] = [
+      { name: 'experience.discard', access: 'write', scope: 'botPrivate' }
+    ]
+    authorizeMcpBody(body('experience.discard', { documentId: 'doc-1' }), rwScope, operations)
+    const humanScope = scope({
+      botPrivate: 'none',
+      botProject: 'none',
+      projectShared: 'ro',
+      sessionScratch: 'none'
+    })
+    expect(
+      refusalStatus(() =>
+        authorizeMcpBody(
+          body('experience.discard', { documentId: 'doc-1' }),
+          humanScope,
+          operations
+        )
+      )
+    ).toEqual({
+      status: 403,
+      message: 'Memory tool operation is not permitted for this scope.'
+    })
+  })
 })
 
 describe('memory relay MCP protocol method allowlist', () => {

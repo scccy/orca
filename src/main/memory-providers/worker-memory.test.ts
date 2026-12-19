@@ -479,3 +479,34 @@ describe('structured worker memory', () => {
     ).toContain('auto-off-active-write')
   })
 })
+
+describe('ordinary worktree session memory scope', () => {
+  it('relays a percent-encoded branch for non-ASCII branch names with slashes', async () => {
+    const branch = 'feat/中文分支'
+    const worktreeId = 'repo-a::/tmp/orca-wt-cn'
+    const value = await harness({
+      getWorktreeMeta: (workspaceId) =>
+        workspaceId === worktreeId
+          ? { botOwner: { installationId: 'install-1', botId: 'bot-a', how: 'created' } }
+          : undefined,
+      getWorktreeGitInfo: (workspaceId) =>
+        workspaceId === worktreeId ? { isMainWorktree: false, branch } : undefined
+    })
+    const record = {
+      sessionId: 'chat-bot-a',
+      provider: 'codex',
+      location: { workspaceId: worktreeId }
+    }
+    const tools = await value.service.coordinator.resolveSessionMemoryTools(
+      record,
+      value.sharedDir,
+      SessionMcpTools.none,
+      { sessionRole: 'bot-chat' }
+    )
+    expect((await mcpCall(tools, { tool: 'recall', query: 'branch-scope' })).status).toBe(200)
+    const call = value.upstream.calls.at(-1)
+    expect(call?.scope).toMatchObject({ worktreeId, isMainWorktree: false, branch })
+    expect(call?.headers['x-orca-memory-branch']).toBe(encodeURIComponent(branch))
+    expect(call?.headers['x-orca-memory-is-main-worktree']).toBe('false')
+  })
+})

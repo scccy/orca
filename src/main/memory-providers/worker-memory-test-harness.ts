@@ -11,6 +11,7 @@ import { BotToolRelay } from '../bots/tool-relay/bot-tool-relay'
 import { DISPATCH_MEMORY_BINDINGS_SCHEMA_SQL } from '../runtime/orchestration/db/schema/migrate-v59'
 import Database from '../sqlite/sync-database'
 import { MemoryProviderService } from './memory-provider-service'
+import type { ScopeResolverDeps } from './memory-scope-resolution'
 import {
   cleanupWorkerMemoryTestResources,
   installFakeEncryptedSecretStore,
@@ -27,6 +28,8 @@ export async function setupHarness(options?: {
   toolOperations?: MemoryMcpToolOperation[]
   extraTools?: string[]
   authorizeUpstream?: (authorization: string) => boolean
+  getWorktreeMeta?: ScopeResolverDeps['getWorktreeMeta']
+  getWorktreeGitInfo?: ScopeResolverDeps['getWorktreeGitInfo']
 }) {
   const dir = await mkdtemp(join(tmpdir(), 'orca-worker-memory-'))
   const botsRoot = join(dir, 'bots')
@@ -167,6 +170,8 @@ export async function setupHarness(options?: {
     getRepo: (repoId) => repos.get(repoId),
     resolveWorktreePath: (worktreeId) =>
       worktreeId === 'W1' || worktreeId === 'W2' ? sharedDir : undefined,
+    ...(options?.getWorktreeMeta ? { getWorktreeMeta: options.getWorktreeMeta } : {}),
+    ...(options?.getWorktreeGitInfo ? { getWorktreeGitInfo: options.getWorktreeGitInfo } : {}),
     getTerminalProcessIncarnation: (handle) => incarnations.get(handle) ?? null
   })
 
