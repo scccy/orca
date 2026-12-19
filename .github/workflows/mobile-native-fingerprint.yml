@@ -25,7 +25,7 @@ concurrency:
 jobs:
   native-fingerprint:
     name: Mobile native fingerprint
-    if: github.event.pull_request.draft != true
+    if: github.event.pull_request.draft != true && !(github.repository == 'scccy/orca' && github.base_ref == 'zangai-memory-1.4.312')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     continue-on-error: true

@@ -254,7 +254,7 @@ permissions:
 jobs:
   verify:
     name: Mobile verify
-    if: github.event_name == 'pull_request' && github.event.pull_request.draft != true
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft != true && !(github.repository == 'scccy/orca' && github.base_ref == 'zangai-memory-1.4.312')
     # Use ARM for pure Vitest; no x86 native toolchain is needed and Gemfile.lock’s ruby platform supports frozen install.
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 180

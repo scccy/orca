@@ -66,7 +66,7 @@ concurrency:
 
 jobs:
   warm:
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft != true
+    if: (github.event_name != 'pull_request' || github.event.pull_request.draft != true) && !(github.repository == 'scccy/orca' && github.base_ref == 'zangai-memory-1.4.312')
     concurrency:
       group: ci-cache-warmup-linux-x64-ubuntu-24.04-${{ github.event.pull_request.number || github.ref }}
       cancel-in-progress: ${{ github.event_name != 'schedule' }}

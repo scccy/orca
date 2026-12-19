@@ -35,29 +35,32 @@ jobs:
     outputs:
       should_run: ${{ steps.filter.outputs.should_run }}
       reused_run_id: ${{ steps.readiness.outputs.run_id }}
+      fork_macos: ${{ steps.profile.outputs.fork_macos }}
+      fork_unit_tests: ${{ steps.readiness.outputs.reused != 'true' && steps.profile.outputs.fork_macos == 'true' }}
+      fork_macos_desktop: ${{ steps.readiness.outputs.reused != 'true' && steps.profile.outputs.fork_macos == 'true' }}
       # A proven success masks required work only; advisory routing still uses the full diff.
       mobile_dependencies: ${{ steps.filter.outputs.mobile_dependencies }}
       windows_titlebar: ${{ steps.filter.outputs.windows_titlebar }}
-      mobile_web_app: ${{ steps.readiness.outputs.reused != 'true' && steps.filter.outputs.mobile_web_app }}
+      mobile_web_app: ${{ steps.readiness.outputs.reused != 'true' && steps.profile.outputs.fork_macos != 'true' && steps.filter.outputs.mobile_web_app }}
       static_analysis: ${{ steps.readiness.outputs.reused != 'true' && steps.filter.outputs.static_analysis }}
       typecheck: ${{ steps.readiness.outputs.reused != 'true' && steps.filter.outputs.typecheck }}
       xterm_patch_sync: ${{ steps.readiness.outputs.reused != 'true' && steps.filter.outputs.xterm_patch_sync }}
-      test: ${{ steps.readiness.outputs.reused != 'true' && steps.filter.outputs.test }}
+      test: ${{ steps.readiness.outputs.reused != 'true' && steps.profile.outputs.fork_macos != 'true' && steps.filter.outputs.test }}
       relay_integration: ${{ steps.filter.outputs.relay_integration }}
       orcad_browser: ${{ steps.readiness.outputs.reused != 'true' && steps.filter.outputs.orcad_browser }}
-      cross-version-wire: ${{ steps.readiness.outputs.reused != 'true' && steps.filter.outputs.cross-version-wire }}
+      cross-version-wire: ${{ steps.readiness.outputs.reused != 'true' && steps.profile.outputs.fork_macos != 'true' && steps.filter.outputs.cross-version-wire }}
       managed_hook_node18: ${{ steps.readiness.outputs.reused != 'true' && steps.filter.outputs.managed_hook_node18 }}
-      package: ${{ steps.readiness.outputs.reused != 'true' && steps.filter.outputs.package }}
-      package_windows: ${{ steps.readiness.outputs.reused != 'true' && steps.filter.outputs.package_windows }}
-      package_windows_tests: ${{ steps.readiness.outputs.reused != 'true' && steps.filter.outputs.package_windows_tests }}
+      package: ${{ steps.readiness.outputs.reused != 'true' && steps.profile.outputs.fork_macos != 'true' && steps.filter.outputs.package }}
+      package_windows: ${{ steps.readiness.outputs.reused != 'true' && steps.profile.outputs.fork_macos != 'true' && steps.filter.outputs.package_windows }}
+      package_windows_tests: ${{ steps.readiness.outputs.reused != 'true' && steps.profile.outputs.fork_macos != 'true' && steps.filter.outputs.package_windows_tests }}
       dependency_isolation: ${{ steps.readiness.outputs.reused != 'true' && steps.filter.outputs.dependency_isolation }}
-      e2e_should_run: ${{ steps.e2e_filter.outputs.should_run }}
+      e2e_should_run: ${{ steps.profile.outputs.fork_macos != 'true' && steps.e2e_filter.outputs.should_run }}
       test_files: ${{ steps.e2e_filter.outputs.test_files }}
       e2e_build_orcad: ${{ steps.e2e_filter.outputs.build_orcad }}
       e2e_old_release: ${{ steps.e2e_filter.outputs.old_release }}
       e2e_old_release_sha512: ${{ steps.e2e_filter.outputs.old_release_sha512 }}
       e2e_layout_cache_oracle: ${{ steps.e2e_filter.outputs.layout_cache_oracle }}
-      wsl_source_changed: ${{ steps.e2e_filter.outputs.wsl_source_changed }}
+      wsl_source_changed: ${{ steps.profile.outputs.fork_macos != 'true' && steps.e2e_filter.outputs.wsl_source_changed }}
       unit_shards: ${{ steps.unit_matrix.outputs.shards }}
     steps:
       - name: Checkout
@@ -83,6 +86,7 @@ jobs:
             /.oxfmtrc.json
             /config/scripts/workflow/source-routing/pr-package-test-paths.mjs
             /config/scripts/workflow/source-routing/pr-e2e-source-routing.mjs
+            /config/scripts/workflow/source-routing/pr-fork-macos-profile.mjs
             /config/scripts/workflow/pr-admission/pr-ready-check-reuse.mjs
             /config/scripts/ci/unit-selection/ci-unit-matrix.mjs
           sparse-checkout-cone-mode: false
@@ -119,6 +123,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_CHECK_WORKFLOW_SHA: ${{ github.workflow_sha }}
         run: node config/scripts/workflow/pr-admission/pr-ready-check-reuse.mjs
+
+      - name: Resolve fork macOS PR profile
+        id: profile
+        env:
+          PR_REPOSITORY: ${{ github.repository }}
+          PR_BASE_REF: ${{ github.base_ref }}
+        run: node config/scripts/workflow/source-routing/pr-fork-macos-profile.mjs >> "$GITHUB_OUTPUT"
 
       - name: Classify changed paths
         id: filter
@@ -189,6 +200,7 @@ jobs:
         id: unit_matrix
         if: >-
           steps.readiness.outputs.reused != 'true' &&
+          steps.profile.outputs.fork_macos != 'true' &&
           steps.filter.outputs.test == 'true' &&
           !(vars.ORCA_UNIT_SELECTION_MODE == 'selected' && github.event.pull_request.draft == true)
         env:
@@ -1351,6 +1363,186 @@ jobs:
             *) echo "node_modules/zod is not in the isolated store"; exit 1 ;;
           esac
 
+  fork_unit_tests:
+    name: fork unit tests
+    needs: [code_paths]
+    if: needs.code_paths.outputs.fork_unit_tests == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - uses: ./.github/actions/install-node-dependencies
+        with:
+          native-runtime: node
+          node-version: '24'
+          cache-electron-package: 'true'
+
+      - name: Install Electron package binary for tests
+        run: node config/scripts/electron-installation/platform-layout/install-electron-package-binary.mjs
+
+      - name: Find installed Bun
+        id: installed-bun
+        shell: bash
+        run: |
+          bun="$GITHUB_WORKSPACE/node_modules/.bin/bun"
+          if [ -x "$bun" ] && [ "$("$bun" --version)" = "$(cat config/.bun-version)" ]; then
+            echo "$GITHUB_WORKSPACE/node_modules/.bin" >> "$GITHUB_PATH"
+            echo 'found=true' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: steps.installed-bun.outputs.found != 'true'
+        with:
+          bun-version-file: config/.bun-version
+          no-cache: true
+
+      - name: Select changed and mandatory memory regression tests
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          DIFF_BASE="$(node config/scripts/git/pr-diff-base/git-pull-request-diff-base.mjs "$BASE_SHA")"
+          git diff --name-only --no-renames --diff-filter=ACDMR "$DIFF_BASE" HEAD \
+            | node config/scripts/workflow/source-routing/pr-fork-macos-tests.mjs > "$RUNNER_TEMP/fork-unit-tests.txt"
+          echo "Fork unit tests:"
+          cat "$RUNNER_TEMP/fork-unit-tests.txt"
+
+      - name: Run fork unit tests
+        env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/orca-node-compile-cache-${{ github.run_id }}-${{ github.run_attempt }}
+          ORCA_BACKGROUND_LAUNCH: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          tests=()
+          while IFS= read -r line; do
+            if [ -n "$line" ]; then
+              tests+=("$line")
+            fi
+          done < "$RUNNER_TEMP/fork-unit-tests.txt"
+          if [ "${#tests[@]}" -eq 0 ]; then
+            echo "No fork unit tests selected"
+            exit 1
+          fi
+          node config/scripts/test-runtime/execution-policy/run-vitest.mjs run \
+            --config config/vitest.config.ts "${tests[@]}" --maxWorkers=2
+
+  macos_desktop_build:
+    name: macos desktop build (unsigned)
+    needs: [code_paths]
+    if: needs.code_paths.outputs.fork_macos_desktop == 'true'
+    runs-on: macos-26
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      NODE_OPTIONS: --max-old-space-size=4096
+      ORCA_BACKGROUND_LAUNCH: '1'
+      ORCA_CI_MAIN_SOURCEMAPS: '0'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Verify pinned desktop version
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          if [ "$version" != "1.4.312" ]; then
+            echo "Expected pinned desktop version 1.4.312, got $version"
+            exit 1
+          fi
+
+      - name: Locate pinned Node runtime cache
+        shell: bash
+        run: echo "ORCA_NODE_RUNTIME_CACHE_DIR=$HOME/Library/Caches/orca-node-runtime" >> "$GITHUB_ENV"
+
+      - name: Restore pinned Node runtime cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ~/Library/Caches/orca-node-runtime
+          key: orca-node-runtime-mac-arm64-${{ hashFiles('src/shared/node-runtime/node-runtime-pin.ts') }}
+
+      - name: Resolve Electron Builder versions
+        id: eb-versions
+        run: |
+          node -p "const d = require('./package.json').devDependencies; 'versions=electron' + d.electron + '-builder' + d['electron-builder']" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Electron Builder caches
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+          key: electron-builder-mac-arm64-${{ steps.eb-versions.outputs.versions }}
+          restore-keys: electron-builder-mac-arm64-
+
+      - uses: ./.github/actions/install-node-dependencies
+        with:
+          native-runtime: electron
+          node-version: '24'
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            mobile/pnpm-lock.yaml
+          cache-electron-package: 'true'
+
+      - uses: ./.github/actions/install-mobile-dependencies
+
+      - name: Restore macOS native helper cache
+        id: macos-native-helpers
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            native/computer-use-macos/.build/release
+            native/keyboard-layout-macos/.build/release
+            native/menu-bar-macos/.build/release
+            native/notification-status-macos/.build/release
+            native/process-footprint-macos/.build/release
+            native/socket-owner-macos/.build/release
+          key: macos-native-helpers-v3-${{ hashFiles('native/*-macos/**', 'config/scripts/native-build/macos/**', 'config/scripts/native-build/posix/build-provider-exec.mjs', 'resources/build/entitlements.computer-use.mac.plist', 'resources/build/icon.icns') }}
+
+      - name: Build desktop application
+        env:
+          ORCA_REUSE_MACOS_NATIVE_HELPERS: ${{ steps.macos-native-helpers.outputs.cache-hit == 'true' && '1' || '' }}
+        run: pnpm run build:release
+
+      - name: Prepare pinned Node runtime
+        run: node config/scripts/orcad-distribution/prebuilds/pinned-node-downloads.mjs darwin-arm64
+
+      - name: Ensure Electron native runtime
+        run: node config/scripts/native-build/node-addons/ensure-native-runtime.mjs --runtime=electron
+
+      - name: Package unsigned macOS app
+        env:
+          ORCA_LOCAL_BUILD_VERSION: '1.4.312'
+          ORCA_REUSE_PREPARED_NATIVE_RUNTIME: '1'
+        run: >-
+          pnpm exec electron-builder --config config/electron-builder.config.cjs
+          --mac dir --arm64 --publish never
+
+      - name: Verify packaged version
+        run: |
+          set -euo pipefail
+          app="dist/mac-arm64/Orca.app"
+          test -d "$app"
+          version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
+          if [ "$version" != "1.4.312" ]; then
+            echo "Expected packaged version 1.4.312, got $version"
+            exit 1
+          fi
+
+      - name: Smoke packaged CLI
+        run: >-
+          node config/scripts/desktop-distribution/runtime-verification/smoke-packaged-cli.mjs
+          --app-dir=dist/mac-arm64/Orca.app
+
   verify:
     name: PR checks passed
     # Publish an explicit result after every required dependency settles.
@@ -1373,6 +1565,8 @@ jobs:
       - package_windows
       - package_windows_tests
       - dependency_isolation
+      - fork_unit_tests
+      - macos_desktop_build
     runs-on: ubuntu-slim
     timeout-minutes: 5
 
@@ -1410,6 +1604,10 @@ jobs:
           PACKAGE_WINDOWS_TESTS_SHOULD_RUN: ${{ needs.code_paths.outputs.package_windows_tests }}
           DEPENDENCY_ISOLATION: ${{ needs.dependency_isolation.result }}
           DEPENDENCY_ISOLATION_SHOULD_RUN: ${{ needs.code_paths.outputs.dependency_isolation }}
+          FORK_UNIT_TESTS: ${{ needs.fork_unit_tests.result }}
+          FORK_UNIT_TESTS_SHOULD_RUN: ${{ needs.code_paths.outputs.fork_unit_tests }}
+          MACOS_DESKTOP_BUILD: ${{ needs.macos_desktop_build.result }}
+          MACOS_DESKTOP_BUILD_SHOULD_RUN: ${{ needs.code_paths.outputs.fork_macos_desktop }}
         run: |
           if [ "$CODE_PATHS" != "success" ]; then
             exit 1
@@ -1456,4 +1654,6 @@ jobs:
           check_job package_windows "$PACKAGE_WINDOWS" "$PACKAGE_WINDOWS_SHOULD_RUN"
           check_job package_windows_tests "$PACKAGE_WINDOWS_TESTS" "$PACKAGE_WINDOWS_TESTS_SHOULD_RUN"
           check_job dependency_isolation "$DEPENDENCY_ISOLATION" "$DEPENDENCY_ISOLATION_SHOULD_RUN"
+          check_job fork_unit_tests "$FORK_UNIT_TESTS" "$FORK_UNIT_TESTS_SHOULD_RUN"
+          check_job macos_desktop_build "$MACOS_DESKTOP_BUILD" "$MACOS_DESKTOP_BUILD_SHOULD_RUN"
           exit "$failed"
