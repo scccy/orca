@@ -7,10 +7,12 @@ import type {
   MemoryScopePermissions,
   MemorySessionRole
 } from '../../shared/memory-providers/memory-provider-schemas'
+import type { ExternalConversationLink } from '../../shared/connectors/external-conversation-link'
 import type { Project } from '../../shared/project/project-types'
 import type { Repo } from '../../shared/repository/repo-types'
 import type { WorktreeMeta } from '../../shared/worktree/meta-types'
 import type { OrchestrationDbConnection } from '../runtime/orchestration/db/orchestration-db'
+import type { BotConversationActsFor } from '../runtime/orchestration/db/bot-requests/bot-conversation-acts-for-store'
 import {
   activeBotOwner,
   defaultResolveGitCommonDir,
@@ -58,6 +60,10 @@ export type ScopeResolverSessionInput = {
 
 export type ResolvedScopeInput = ScopeResolverSessionInput & { workspaceId: string }
 
+export type ScopeResolverOrchestrationDb = OrchestrationDbConnection & {
+  getBotConversationActsFor?: (sessionId: string) => BotConversationActsFor | undefined
+}
+
 export type ScopeResolverDeps = {
   bots: () => readonly Bot[]
   getRepo?: (
@@ -76,7 +82,8 @@ export type ScopeResolverDeps = {
       }
     | null
     | undefined
-  getOrchestrationDb?: () => OrchestrationDbConnection | null
+  getOrchestrationDb?: () => ScopeResolverOrchestrationDb | null
+  getConversationLinks?: (sessionId: string) => readonly ExternalConversationLink[]
   resolveWorktreePath?: (workspaceId: string) => string | null | undefined
   getWorktreeGitInfo?: (workspaceId: string) => WorktreeGitInfo | null | undefined
   resolveGitWorktreeInfo?: (directory: string) => Promise<WorktreeGitInfo | null>

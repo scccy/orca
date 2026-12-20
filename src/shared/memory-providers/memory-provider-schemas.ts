@@ -5,16 +5,19 @@ import { MEMORY_AUTO_INJECT_MODES, MemoryScopeContextSchema } from './memory-sco
 
 export {
   MEMORY_AUTO_INJECT_MODES,
+  MEMORY_CHAT_VISIBILITIES,
   MEMORY_SCOPE_BINDING_PERMISSIONS,
   MEMORY_SCOPE_CALLER_KINDS,
   MEMORY_SCOPE_PERMISSIONS,
   MEMORY_SESSION_ROLES,
   MemoryScopeBindingSchema,
   MemoryScopeCallerSchema,
+  MemoryChatVisibilitySchema,
   MemoryScopeContextSchema,
   MemoryScopePermissionsSchema,
   MemorySessionRoleSchema,
   type MemoryAutoInjectMode,
+  type MemoryChatVisibility,
   type MemoryScopeBinding,
   type MemoryScopeBindingPermission,
   type MemoryScopeCaller,
@@ -68,6 +71,7 @@ export const MemoryProviderCapabilitiesSchema = lazyZodSchema(() =>
       deepReflect: z.boolean().optional(),
       managedPages: z.boolean().optional(),
       nativeAclIsolation: z.boolean().optional(),
+      sharedChannelIsolation: z.boolean().optional(),
       degradedFallback: z.boolean().optional(),
       nativeMemoryMigration: z.boolean().optional()
     })

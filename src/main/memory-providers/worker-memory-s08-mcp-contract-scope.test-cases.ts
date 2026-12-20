@@ -169,6 +169,8 @@ export function registerMcpScopeCases(harness: HarnessFactory): void {
         'botId',
         'botName',
         'caller',
+        'chatVisibility',
+        'isSharedChannel',
         'lineageRootId',
         'permissions',
         'projectKey',

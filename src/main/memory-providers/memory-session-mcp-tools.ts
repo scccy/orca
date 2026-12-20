@@ -1,5 +1,9 @@
 import type { BotToolServer } from '../../shared/bot-tools'
 import { withTimeout } from '../../shared/concurrency/promise-timeout-fallback'
+import {
+  isRestrictedMemoryChat,
+  providerSupportsSharedChannelIsolation
+} from '../../shared/memory-providers/memory-chat-scope'
 import type {
   MemoryScopeContext,
   MemorySessionRole
@@ -32,6 +36,12 @@ export function sameScopeContext(live: MemoryScopeContext, granted: MemoryScopeC
     live.dispatchId === granted.dispatchId &&
     live.caller?.kind === granted.caller?.kind &&
     live.caller?.id === granted.caller?.id &&
+    live.chatVisibility === granted.chatVisibility &&
+    live.isSharedChannel === granted.isSharedChannel &&
+    live.externalWorkspaceId === granted.externalWorkspaceId &&
+    live.externalChannelId === granted.externalChannelId &&
+    live.requesterId === granted.requesterId &&
+    live.isOwnerRequester === granted.isOwnerRequester &&
     live.permissions.botPrivate === granted.permissions.botPrivate &&
     live.permissions.botProject === granted.permissions.botProject &&
     live.permissions.projectShared === granted.permissions.projectShared &&
@@ -89,6 +99,12 @@ export async function resolveCoordinatorSessionMemoryTools(
   }
   const entry = await deps.registry.getActiveProvider(ext.providerId)
   if (!entry || !entry.provider.getSessionMcpConfig) {
+    return baseTools
+  }
+  if (
+    isRestrictedMemoryChat(resolved.ctx) &&
+    !providerSupportsSharedChannelIsolation(entry.provider.descriptor.capabilities)
+  ) {
     return baseTools
   }
   const auth = await deps.registry.resolveAuthFor(ext.providerId, resolved.bot.id)
@@ -152,6 +168,12 @@ export async function resolveCoordinatorSessionMemoryTools(
       if (!liveEntry || !liveEntry.provider.getSessionMcpConfig) {
         return null
       }
+      if (
+        isRestrictedMemoryChat(live.ctx) &&
+        !providerSupportsSharedChannelIsolation(liveEntry.provider.descriptor.capabilities)
+      ) {
+        return null
+      }
       const liveAuth = await deps.registry.resolveAuthFor(providerId, live.bot.id)
       const liveConfig = await withTimeout(
         liveEntry.provider
@@ -191,6 +213,9 @@ export async function resolveCoordinatorSessionMemoryTools(
       scopeCtx: resolved.ctx,
       upstream,
       normalizeForAntigravity: record.provider === 'antigravity',
+      sharedChannelIsolation: providerSupportsSharedChannelIsolation(
+        entry.provider.descriptor.capabilities
+      ),
       validate: validateScope,
       recheck,
       ...terminalChannelGrant,

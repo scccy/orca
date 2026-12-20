@@ -4,6 +4,7 @@ import type {
   MemoryScopePermissions,
   MemorySessionRole
 } from '../../shared/memory-providers/memory-provider-schemas'
+import type { MemoryChatScope } from '../../shared/memory-providers/memory-chat-scope'
 import type { ResolvedBotScope } from './memory-scope-resolution'
 
 export type ScopeIdentityFields = {
@@ -13,6 +14,7 @@ export type ScopeIdentityFields = {
   runId?: string
   dispatchId?: string
   caller?: MemoryScopeCaller
+  chat?: MemoryChatScope
 }
 
 export function buildScopeContext(input: {
@@ -40,6 +42,22 @@ export function buildScopeContext(input: {
     ...(identity.runId ? { runId: identity.runId } : {}),
     ...(identity.dispatchId ? { dispatchId: identity.dispatchId } : {}),
     ...(identity.caller ? { caller: { ...identity.caller } } : {}),
+    ...(identity.chat
+      ? {
+          chatVisibility: identity.chat.chatVisibility,
+          isSharedChannel: identity.chat.isSharedChannel,
+          ...(identity.chat.externalWorkspaceId
+            ? { externalWorkspaceId: identity.chat.externalWorkspaceId }
+            : {}),
+          ...(identity.chat.externalChannelId
+            ? { externalChannelId: identity.chat.externalChannelId }
+            : {}),
+          ...(identity.chat.requesterId ? { requesterId: identity.chat.requesterId } : {}),
+          ...(identity.chat.isOwnerRequester !== undefined
+            ? { isOwnerRequester: identity.chat.isOwnerRequester }
+            : {})
+        }
+      : {}),
     sessionId: input.session.sessionId,
     lineageRootId,
     sessionRole: input.sessionRole,

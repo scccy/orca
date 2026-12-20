@@ -1,11 +1,16 @@
 import { BoundedMap } from '../../shared/collections/bounded-map'
 import { withTimeout, withTimeoutResult } from '../../shared/concurrency/promise-timeout-fallback'
+import {
+  isRestrictedMemoryChat,
+  providerSupportsSharedChannelIsolation
+} from '../../shared/memory-providers/memory-chat-scope'
 import type {
   MemorySessionRole,
   MemoryTurnMessage
 } from '../../shared/memory-providers/memory-provider-schemas'
 import type { MemoryProviderRegistry } from './memory-provider-registry'
 import { scrubTurnMessagesWithSecrets } from './memory-turn-payloads'
+import { hasAnyMemoryPermission } from './memory-upstream-config-match'
 import type { ScopeResolver } from './scope-resolver'
 
 export type MemoryTurnRetainInput = {
@@ -84,12 +89,21 @@ export class MemoryTurnRetainer {
     if (!resolved) {
       return
     }
+    if (!hasAnyMemoryPermission(resolved.ctx.permissions)) {
+      return
+    }
     const ext = resolved.bot.externalMemory
     if (!ext?.on || !ext.providerId || ext.autoInjectMode === 'manual') {
       return
     }
     const entry = await this.registry.getActiveProvider(ext.providerId)
     if (!entry || !entry.provider.descriptor.capabilities.autoRetain || !entry.provider.afterTurn) {
+      return
+    }
+    if (
+      isRestrictedMemoryChat(resolved.ctx) &&
+      !providerSupportsSharedChannelIsolation(entry.provider.descriptor.capabilities)
+    ) {
       return
     }
     const retainKey = `${input.sessionId}\0${input.turnId}`
