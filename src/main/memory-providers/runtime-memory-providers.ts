@@ -66,7 +66,7 @@ export function createRuntimeMemoryProviderService(deps: {
   const getConversationLinks = (sessionId: string): readonly ExternalConversationLink[] => {
     const store = host.getStore()
     if (!store || !isConversationLinkStore(store)) {
-      return []
+      throw new Error('Conversation link store is unavailable while resolving memory chat scope.')
     }
     return findLinksForSession(store, sessionId).map(({ link }) => link)
   }

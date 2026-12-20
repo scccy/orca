@@ -196,8 +196,16 @@ export function isVerifiedMemoryChatIdentity(chat: MemoryChatScope): boolean {
   return false
 }
 
-export function isRestrictedMemoryChat(chat: MemoryChatScope | undefined): boolean {
-  return Boolean(chat && chat.chatVisibility !== 'private-home')
+export function isRestrictedMemoryChat(
+  chat: { chatVisibility?: MemoryChatVisibility } | undefined
+): boolean {
+  return Boolean(chat?.chatVisibility && chat.chatVisibility !== 'private-home')
+}
+
+export function providerSupportsSharedChannelIsolation(
+  capabilities: { sharedChannelIsolation?: boolean } | undefined
+): boolean {
+  return capabilities?.sharedChannelIsolation === true
 }
 
 export function restrictMemoryPermissionsForChat(

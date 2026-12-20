@@ -1,5 +1,9 @@
 import { BoundedMap } from '../../shared/collections/bounded-map'
 import { withTimeout, withTimeoutResult } from '../../shared/concurrency/promise-timeout-fallback'
+import {
+  isRestrictedMemoryChat,
+  providerSupportsSharedChannelIsolation
+} from '../../shared/memory-providers/memory-chat-scope'
 import type {
   MemorySessionRole,
   MemoryTurnMessage
@@ -94,6 +98,12 @@ export class MemoryTurnRetainer {
     }
     const entry = await this.registry.getActiveProvider(ext.providerId)
     if (!entry || !entry.provider.descriptor.capabilities.autoRetain || !entry.provider.afterTurn) {
+      return
+    }
+    if (
+      isRestrictedMemoryChat(resolved.ctx) &&
+      !providerSupportsSharedChannelIsolation(entry.provider.descriptor.capabilities)
+    ) {
       return
     }
     const retainKey = `${input.sessionId}\0${input.turnId}`

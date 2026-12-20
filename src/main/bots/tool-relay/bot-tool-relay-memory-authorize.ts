@@ -2,6 +2,7 @@ import type {
   MemoryMcpToolOperation,
   MemoryScopeContext
 } from '../../../shared/memory-providers/memory-provider-schemas'
+import { isRestrictedMemoryChat } from '../../../shared/memory-providers/memory-chat-scope'
 import { RelayRefusal } from './bot-tool-relay-requests'
 
 const BASE_TOOL_OPERATIONS: Record<string, MemoryMcpToolOperation['access']> = {
@@ -224,7 +225,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function authorizeMcpMessage(
   message: unknown,
   scopeCtx: MemoryScopeContext,
-  toolOperations?: readonly MemoryMcpToolOperation[]
+  toolOperations: readonly MemoryMcpToolOperation[] | undefined,
+  options: { sharedChannelIsolation?: boolean } | undefined
 ): void {
   if (!isRecord(message)) {
     throw new RelayRefusal(400, 'Memory relay accepts JSON-RPC MCP requests only.')
@@ -232,6 +234,12 @@ function authorizeMcpMessage(
   const rpc = message
   if (rpc.jsonrpc !== '2.0' || typeof rpc.method !== 'string') {
     throw new RelayRefusal(400, 'Memory relay accepts JSON-RPC MCP requests only.')
+  }
+  if (isRestrictedMemoryChat(scopeCtx) && options?.sharedChannelIsolation !== true) {
+    throw new RelayRefusal(
+      403,
+      'Memory tool call is not allowed for a shared-channel scope without provider isolation support.'
+    )
   }
   const method = rpc.method
   if (SAFE_PROTOCOL_METHODS.has(method)) {
@@ -276,7 +284,8 @@ function authorizeMcpMessage(
 export function authorizeMcpBody(
   body: Buffer,
   scopeCtx: MemoryScopeContext,
-  toolOperations?: readonly MemoryMcpToolOperation[]
+  toolOperations?: readonly MemoryMcpToolOperation[],
+  options?: { sharedChannelIsolation?: boolean }
 ): void {
   let parsed: unknown
   try {
@@ -289,6 +298,6 @@ export function authorizeMcpBody(
     throw new RelayRefusal(400, 'Memory relay accepts JSON-RPC MCP requests only.')
   }
   for (const message of messages) {
-    authorizeMcpMessage(message, scopeCtx, toolOperations)
+    authorizeMcpMessage(message, scopeCtx, toolOperations, options)
   }
 }

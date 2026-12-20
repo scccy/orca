@@ -3,6 +3,10 @@ import { isPromptCommand } from '../../shared/agent-session/lifecycle/stopping/a
 import type { AgentSessionRecord } from '../../shared/agent-session/lifecycle/agent-session-record'
 import { BoundedMap } from '../../shared/collections/bounded-map'
 import { withTimeout } from '../../shared/concurrency/promise-timeout-fallback'
+import {
+  isRestrictedMemoryChat,
+  providerSupportsSharedChannelIsolation
+} from '../../shared/memory-providers/memory-chat-scope'
 import type { MemorySessionRole } from '../../shared/memory-providers/memory-provider-schemas'
 import type { BotToolRelay } from '../bots/tool-relay/bot-tool-relay'
 import type { DshMemoryGuardInput } from '../dsh/dsh-memory-guard'
@@ -116,6 +120,12 @@ export class MemoryRuntimeCoordinator {
       !entry ||
       !entry.provider.descriptor.capabilities.autoInject ||
       !entry.provider.beforeTurn
+    ) {
+      return null
+    }
+    if (
+      isRestrictedMemoryChat(resolved.ctx) &&
+      !providerSupportsSharedChannelIsolation(entry.provider.descriptor.capabilities)
     ) {
       return null
     }
@@ -246,6 +256,12 @@ export class MemoryRuntimeCoordinator {
       }
       const entry = await this.registry.getActiveProvider(ext.providerId)
       if (!entry) {
+        return
+      }
+      if (
+        isRestrictedMemoryChat(resolved.ctx) &&
+        !providerSupportsSharedChannelIsolation(entry.provider.descriptor.capabilities)
+      ) {
         return
       }
       const fn = kind === 'start' ? entry.provider.onSessionStart : entry.provider.onSessionEnd

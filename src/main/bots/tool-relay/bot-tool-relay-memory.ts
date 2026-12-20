@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isDeepStrictEqual } from 'node:util'
+import { isRestrictedMemoryChat } from '../../../shared/memory-providers/memory-chat-scope'
 import type { RelayAdmission, RelayCall } from './bot-tool-relay-admission'
 import type { RelayMemoryPath } from './bot-tool-relay-grants'
 import { authorizeMcpBody } from './bot-tool-relay-memory-authorize'
@@ -147,6 +148,15 @@ export async function handleMemoryScopeRequest(deps: {
     }
     throw new RelayRefusal(403, 'Memory scope identity is no longer valid.')
   }
+  if (isRestrictedMemoryChat(liveScopeCtx) && scopeGrant.sharedChannelIsolation !== true) {
+    if (bearer) {
+      store.revokeToken(bearer)
+    }
+    throw new RelayRefusal(
+      403,
+      'Memory tool call is not allowed for a shared-channel scope without provider isolation support.'
+    )
+  }
   const currentGrant = bearer ? store.resolve(bearer) : null
   if (!currentGrant || currentGrant !== scopeGrant) {
     if (bearer) {
@@ -214,9 +224,20 @@ export async function handleMemoryScopeRequest(deps: {
         throw new RelayRefusal(401, 'Memory scope authorization is no longer valid.')
       }
       liveGrant.scopeCtx = rechecked
+      if (isRestrictedMemoryChat(liveGrant.scopeCtx) && liveGrant.sharedChannelIsolation !== true) {
+        if (bearer) {
+          store.revokeToken(bearer)
+        }
+        throw new RelayRefusal(
+          403,
+          'Memory tool call is not allowed for a shared-channel scope without provider isolation support.'
+        )
+      }
     }
     if (body) {
-      authorizeMcpBody(body, liveGrant.scopeCtx, liveGrant.upstream.toolOperations)
+      authorizeMcpBody(body, liveGrant.scopeCtx, liveGrant.upstream.toolOperations, {
+        sharedChannelIsolation: liveGrant.sharedChannelIsolation === true
+      })
     }
     const identityHeaders = trustedIdentityHeaders(liveGrant.scopeCtx)
     const scopeHeaders: Record<string, string> = {

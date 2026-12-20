@@ -22,6 +22,7 @@ export type MemoryScopeRelayGrant = {
   upstream: MemorySessionMcpConfig
   expiresAt: number
   bindingInstanceId?: string
+  sharedChannelIsolation?: boolean
   validate?: () => Promise<MemoryScopeContext | null>
   recheck?: () => Promise<MemoryScopeContext | null>
   channelId?: string
@@ -39,6 +40,7 @@ export class MemoryScopeRelayStore {
     scopeCtx: MemoryScopeContext
     upstream: MemorySessionMcpConfig
     bindingInstanceId?: string
+    sharedChannelIsolation?: boolean
     ttlMs?: number
     validate?: () => Promise<MemoryScopeContext | null>
     recheck?: () => Promise<MemoryScopeContext | null>
@@ -63,6 +65,7 @@ export class MemoryScopeRelayStore {
       upstream: input.upstream,
       expiresAt,
       ...(input.bindingInstanceId ? { bindingInstanceId: input.bindingInstanceId } : {}),
+      ...(input.sharedChannelIsolation ? { sharedChannelIsolation: true } : {}),
       ...(input.validate ? { validate: input.validate } : {}),
       ...(input.recheck ? { recheck: input.recheck } : {}),
       ...(input.channelId ? { channelId: input.channelId } : {}),

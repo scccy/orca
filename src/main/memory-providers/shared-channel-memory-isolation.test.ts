@@ -28,6 +28,10 @@ import {
 import { MemoryCredentialStore } from './memory-credential-store'
 import { MemoryProviderRegistry } from './memory-provider-registry'
 import { MemoryRuntimeCoordinator, ORCA_MEMORY_MCP_TOKEN_ENV } from './memory-runtime-coordinator'
+import {
+  createRuntimeMemoryProviderService,
+  type RuntimeMemoryProviderHost
+} from './runtime-memory-providers'
 import { ScopeResolver } from './scope-resolver'
 
 function installFakeEncryptedSecretStore(): () => void {
@@ -78,7 +82,9 @@ function makeBot(overrides: Partial<Bot> = {}): Bot {
   }
 }
 
-function makeDescriptor(): MemoryProviderDescriptor {
+function makeDescriptor(
+  capabilities: Partial<MemoryProviderDescriptor['capabilities']> = {}
+): MemoryProviderDescriptor {
   return {
     id: 'test-mem',
     pluginId: 'test.mem',
@@ -89,7 +95,8 @@ function makeDescriptor(): MemoryProviderDescriptor {
       autoInject: true,
       autoRetain: true,
       sharedKnowledgeBase: false,
-      autoProvisionBotKey: false
+      autoProvisionBotKey: false,
+      ...capabilities
     },
     adminConfigSchema: [{ key: 'root_key', label: 'Root Key', type: 'string', secret: true }],
     botConfigSchema: [{ key: 'bot_key', label: 'Bot Key', type: 'string', secret: true }]
@@ -163,6 +170,43 @@ function makeResolver(fixture: ChatFixture = {}): ScopeResolver {
 }
 
 describe('shared-channel memory scope isolation', () => {
+  it('fails closed when the conversation link store is unavailable', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'orca-shared-memory-store-'))
+    try {
+      const bot = makeBot()
+      let store: RuntimeMemoryProviderHost['getStore'] extends () => infer S ? S : never = null
+      const service = createRuntimeMemoryProviderService({
+        userDataPath: dir,
+        host: {
+          bots: { list: () => [bot] },
+          getStore: () => store,
+          getExistingOrchestrationDb: () => null
+        },
+        botsRoot: () => dir,
+        defaultActorId: () => null
+      })
+      const resolve = async (): Promise<void> => {
+        const scope = await service.resolveBotScope({ botId: bot.id })
+        expect(scope.ctx.chatVisibility).toBe('unknown')
+        expect(scope.ctx.permissions).toEqual({
+          botPrivate: 'none',
+          botProject: 'none',
+          projectShared: 'none',
+          sessionScratch: 'none'
+        })
+      }
+
+      await resolve()
+      store = {
+        getRepo: () => undefined,
+        getWorktreeMeta: () => undefined
+      }
+      await resolve()
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
   it('keeps an owner private home chat unchanged', async () => {
     const resolver = makeResolver({
       askers: { 'chat-home': [{ kind: 'owner' }], other: [{ kind: 'owner' }] }
@@ -378,7 +422,7 @@ describe('shared-channel memory scope isolation', () => {
       const coordinator = new MemoryRuntimeCoordinator(registry, resolver, relay)
       const capturedBeforeTurn: unknown[] = []
       registry.registerProvider({
-        descriptor: makeDescriptor(),
+        descriptor: makeDescriptor({ sharedChannelIsolation: true }),
         getStatus: async () => ({ ok: true, state: 'connected' }),
         describeScopes: async () => [],
         recall: async () => ({ items: [] }),
@@ -438,6 +482,7 @@ describe('shared-channel memory scope isolation', () => {
       expect(token).toBeTruthy()
       const grant = relay.resolveMemoryScope(token!)
       expect(grant?.scopeCtx.chatVisibility).toBe('shared-channel')
+      expect(grant?.sharedChannelIsolation).toBe(true)
       expect(grant?.scopeCtx.externalWorkspaceId).toBe('T1')
       expect(grant?.scopeCtx.externalChannelId).toBe('C1')
       expect(grant?.scopeCtx.requesterId).toBe('U2')
@@ -473,17 +518,25 @@ describe('shared-channel memory scope isolation', () => {
         params: { name: 'recall', arguments: { query: 'private notes' } }
       })
       expect(() =>
-        authorizeMcpBody(Buffer.from(botprivateRead), grant!.scopeCtx, [
-          { name: 'recall', access: 'read', scope: 'botPrivate' }
-        ])
+        authorizeMcpBody(
+          Buffer.from(botprivateRead),
+          grant!.scopeCtx,
+          [{ name: 'recall', access: 'read', scope: 'botPrivate' }],
+          { sharedChannelIsolation: true }
+        )
       ).toThrow(RelayRefusal)
-      expect(() => authorizeMcpBody(Buffer.from(botprivateRead), grant!.scopeCtx)).toThrow(
-        RelayRefusal
-      )
       expect(() =>
-        authorizeMcpBody(Buffer.from(botprivateRead), grant!.scopeCtx, [
-          { name: 'recall', access: 'read', scope: 'sessionScratch' }
-        ])
+        authorizeMcpBody(Buffer.from(botprivateRead), grant!.scopeCtx, undefined, {
+          sharedChannelIsolation: true
+        })
+      ).toThrow(RelayRefusal)
+      expect(() =>
+        authorizeMcpBody(
+          Buffer.from(botprivateRead),
+          grant!.scopeCtx,
+          [{ name: 'recall', access: 'read', scope: 'sessionScratch' }],
+          { sharedChannelIsolation: true }
+        )
       ).not.toThrow()
       for (const forged of [
         { chatVisibility: 'private-home' },
@@ -501,10 +554,113 @@ describe('shared-channel memory scope isolation', () => {
                 params: { name: 'recall', arguments: { query: 'x', ...forged } }
               })
             ),
-            grant!.scopeCtx
+            grant!.scopeCtx,
+            undefined,
+            { sharedChannelIsolation: true }
           )
         ).toThrow(RelayRefusal)
       }
+      expect(() =>
+        authorizeMcpBody(Buffer.from(botprivateRead), grant!.scopeCtx, [
+          { name: 'recall', access: 'read', scope: 'sessionScratch' }
+        ])
+      ).toThrow(RelayRefusal)
+    } finally {
+      resetStore()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('fails closed for restricted chats when the provider lacks sharedChannelIsolation', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'orca-shared-memory-legacy-'))
+    const resetStore = installFakeEncryptedSecretStore()
+    try {
+      const registry = new MemoryProviderRegistry(
+        new MemoryProviderConfigStore(defaultMemoryProviderConfigPath(dir)),
+        new MemoryCredentialStore(dir)
+      )
+      const resolver = makeResolver({
+        links: { 'slack-thread': [slackThreadLink()] },
+        askers: { 'slack-thread': [askerPerson()] }
+      })
+      const relay = new BotToolRelay(async () => new Response('{}'))
+      const coordinator = new MemoryRuntimeCoordinator(registry, resolver, relay)
+      const beforeTurn = vi.fn(async () => ({ items: [] }))
+      const afterTurn = vi.fn(async (_input: MemoryAfterTurnInput) => undefined)
+      const getSessionMcpConfig = vi.fn(async () => ({
+        transport: 'http' as const,
+        url: 'http://127.0.0.1:41234/mcp',
+        headers: {},
+        name: 'external-memory'
+      }))
+      const onSessionStart = vi.fn(async () => undefined)
+      const onSessionEnd = vi.fn(async () => undefined)
+      registry.registerProvider({
+        descriptor: makeDescriptor(),
+        getStatus: async () => ({ ok: true, state: 'connected' }),
+        describeScopes: async () => [],
+        recall: async () => ({ items: [] }),
+        write: async () => ({ ok: true }),
+        forget: async () => ({ ok: true, removedCount: 0 }),
+        beforeTurn,
+        afterTurn,
+        getSessionMcpConfig,
+        onSessionStart,
+        onSessionEnd
+      })
+
+      const input = {
+        sessionId: 'slack-thread',
+        workspaceId: 'folder:folder-bot-1'
+      }
+      expect(
+        await coordinator.beforeTurnRecall({ ...input, message: userMessage('what do you know?') })
+      ).toBeNull()
+      await coordinator.afterTurnRetain({
+        ...input,
+        turnId: 'turn-1',
+        messages: [{ role: 'user', text: 'hello' }]
+      })
+      await coordinator.notifySessionLifecycle('start', input)
+      await coordinator.notifySessionLifecycle('end', input)
+      const tools = await coordinator.resolveSessionMemoryTools(
+        {
+          sessionId: 'slack-thread',
+          provider: 'claude',
+          location: {
+            workspaceId: 'folder:folder-bot-1',
+            executionHostId: 'local',
+            wslDistro: null,
+            workspaceKind: 'folder'
+          }
+        },
+        dir,
+        SessionMcpTools.none
+      )
+
+      expect(beforeTurn).not.toHaveBeenCalled()
+      expect(afterTurn).not.toHaveBeenCalled()
+      expect(getSessionMcpConfig).not.toHaveBeenCalled()
+      expect(onSessionStart).not.toHaveBeenCalled()
+      expect(onSessionEnd).not.toHaveBeenCalled()
+      expect(tools.servers).toHaveLength(0)
+
+      const scope = await resolver.resolve(input, 'runtime')
+      const read = Buffer.from(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name: 'recall', arguments: { query: 'x' } }
+        })
+      )
+      const operations = [
+        { name: 'recall', access: 'read' as const, scope: 'sessionScratch' as const }
+      ]
+      expect(() => authorizeMcpBody(read, scope!.ctx, operations)).toThrow(RelayRefusal)
+      expect(() =>
+        authorizeMcpBody(read, scope!.ctx, operations, { sharedChannelIsolation: true })
+      ).not.toThrow()
     } finally {
       resetStore()
       await rm(dir, { recursive: true, force: true })

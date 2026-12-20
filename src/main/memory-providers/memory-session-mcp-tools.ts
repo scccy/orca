@@ -1,5 +1,9 @@
 import type { BotToolServer } from '../../shared/bot-tools'
 import { withTimeout } from '../../shared/concurrency/promise-timeout-fallback'
+import {
+  isRestrictedMemoryChat,
+  providerSupportsSharedChannelIsolation
+} from '../../shared/memory-providers/memory-chat-scope'
 import type {
   MemoryScopeContext,
   MemorySessionRole
@@ -97,6 +101,12 @@ export async function resolveCoordinatorSessionMemoryTools(
   if (!entry || !entry.provider.getSessionMcpConfig) {
     return baseTools
   }
+  if (
+    isRestrictedMemoryChat(resolved.ctx) &&
+    !providerSupportsSharedChannelIsolation(entry.provider.descriptor.capabilities)
+  ) {
+    return baseTools
+  }
   const auth = await deps.registry.resolveAuthFor(ext.providerId, resolved.bot.id)
   const upstream = await withTimeout(
     entry.provider
@@ -158,6 +168,12 @@ export async function resolveCoordinatorSessionMemoryTools(
       if (!liveEntry || !liveEntry.provider.getSessionMcpConfig) {
         return null
       }
+      if (
+        isRestrictedMemoryChat(live.ctx) &&
+        !providerSupportsSharedChannelIsolation(liveEntry.provider.descriptor.capabilities)
+      ) {
+        return null
+      }
       const liveAuth = await deps.registry.resolveAuthFor(providerId, live.bot.id)
       const liveConfig = await withTimeout(
         liveEntry.provider
@@ -197,6 +213,9 @@ export async function resolveCoordinatorSessionMemoryTools(
       scopeCtx: resolved.ctx,
       upstream,
       normalizeForAntigravity: record.provider === 'antigravity',
+      sharedChannelIsolation: providerSupportsSharedChannelIsolation(
+        entry.provider.descriptor.capabilities
+      ),
       validate: validateScope,
       recheck,
       ...terminalChannelGrant,
