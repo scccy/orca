@@ -30,7 +30,9 @@ function asciiJson(value: unknown): string {
   )
 }
 
-function trustedIdentityHeaders(ctx: MemoryScopeRelayGrant['scopeCtx']): Record<string, string> {
+export function trustedIdentityHeaders(
+  ctx: MemoryScopeRelayGrant['scopeCtx']
+): Record<string, string> {
   return {
     'x-orca-memory-bot-id': ctx.botId,
     'x-orca-memory-session-id': ctx.sessionId,
@@ -48,11 +50,27 @@ function trustedIdentityHeaders(ctx: MemoryScopeRelayGrant['scopeCtx']): Record<
           'x-orca-memory-caller-kind': ctx.caller.kind,
           'x-orca-memory-caller-id': encodeURIComponent(ctx.caller.id)
         }
+      : {}),
+    ...(ctx.chatVisibility ? { 'x-orca-memory-chat-visibility': ctx.chatVisibility } : {}),
+    ...(ctx.isSharedChannel !== undefined
+      ? { 'x-orca-memory-is-shared-channel': ctx.isSharedChannel ? 'true' : 'false' }
+      : {}),
+    ...(ctx.externalWorkspaceId
+      ? { 'x-orca-memory-external-workspace-id': encodeURIComponent(ctx.externalWorkspaceId) }
+      : {}),
+    ...(ctx.externalChannelId
+      ? { 'x-orca-memory-external-channel-id': encodeURIComponent(ctx.externalChannelId) }
+      : {}),
+    ...(ctx.requesterId
+      ? { 'x-orca-memory-requester-id': encodeURIComponent(ctx.requesterId) }
+      : {}),
+    ...(ctx.isOwnerRequester !== undefined
+      ? { 'x-orca-memory-is-owner-requester': ctx.isOwnerRequester ? 'true' : 'false' }
       : {})
   }
 }
 
-function assertNoClientIdentityOverride(
+export function assertNoClientIdentityOverride(
   req: IncomingMessage,
   providerId: string,
   ctx: MemoryScopeRelayGrant['scopeCtx']

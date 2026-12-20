@@ -6,6 +6,7 @@ import type {
 } from '../../shared/memory-providers/memory-provider-schemas'
 import type { MemoryProviderRegistry } from './memory-provider-registry'
 import { scrubTurnMessagesWithSecrets } from './memory-turn-payloads'
+import { hasAnyMemoryPermission } from './memory-upstream-config-match'
 import type { ScopeResolver } from './scope-resolver'
 
 export type MemoryTurnRetainInput = {
@@ -82,6 +83,9 @@ export class MemoryTurnRetainer {
       { allowSettledBinding: true }
     )
     if (!resolved) {
+      return
+    }
+    if (!hasAnyMemoryPermission(resolved.ctx.permissions)) {
       return
     }
     const ext = resolved.bot.externalMemory

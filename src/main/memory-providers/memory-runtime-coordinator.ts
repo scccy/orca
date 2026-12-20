@@ -9,6 +9,7 @@ import type { DshMemoryGuardInput } from '../dsh/dsh-memory-guard'
 import type { SessionMcpTools } from '../mcp-servers/session-mcp-tools'
 import type { MemoryProviderRegistry } from './memory-provider-registry'
 import { ORCA_MEMORY_MCP_TOKEN_ENV } from './memory-session-mcp-tools'
+import { hasAnyMemoryPermission } from './memory-upstream-config-match'
 import {
   resolveRuntimeSessionMemoryTools,
   type RuntimeSessionMemoryToolsOptions,
@@ -101,6 +102,9 @@ export class MemoryRuntimeCoordinator {
       'recall'
     )
     if (!resolved) {
+      return null
+    }
+    if (!hasAnyMemoryPermission(resolved.ctx.permissions)) {
       return null
     }
     const ext = resolved.bot.externalMemory
@@ -231,6 +235,9 @@ export class MemoryRuntimeCoordinator {
       const resolved =
         preResolved !== undefined ? preResolved : await this.scopeResolver.resolve(input, 'runtime')
       if (!resolved) {
+        return
+      }
+      if (!hasAnyMemoryPermission(resolved.ctx.permissions)) {
         return
       }
       const ext = resolved.bot.externalMemory

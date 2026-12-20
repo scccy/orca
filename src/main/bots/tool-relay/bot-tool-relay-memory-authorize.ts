@@ -44,7 +44,15 @@ const FORBIDDEN_ARGUMENT_KEYS = new Set([
   'actorid',
   'caller',
   'callerid',
-  'callerkind'
+  'callerkind',
+  'chatvisibility',
+  'issharedchannel',
+  'externalworkspaceid',
+  'externalchannelid',
+  'requesterid',
+  'isownerrequester',
+  'chatcontext',
+  'sharedchannel'
 ])
 const SAFE_PROTOCOL_METHODS = new Set([
   'initialize',
@@ -153,10 +161,13 @@ function inferToolOperation(name: string): MemoryMcpToolOperation | null {
   return { name, access }
 }
 
-function scopeAllows(
-  permissions: MemoryScopeContext['permissions'],
-  operation: MemoryMcpToolOperation
-): boolean {
+function scopeAllows(scopeCtx: MemoryScopeContext, operation: MemoryMcpToolOperation): boolean {
+  const permissions = scopeCtx.permissions
+  const restrictedChat =
+    scopeCtx.chatVisibility !== undefined && scopeCtx.chatVisibility !== 'private-home'
+  if (restrictedChat && !operation.scope) {
+    return false
+  }
   const needsWrite = operation.access === 'write'
   if (operation.scope) {
     const permission = permissions[operation.scope]
@@ -257,7 +268,7 @@ function authorizeMcpMessage(
   if (!operation) {
     throw new RelayRefusal(403, 'Memory tool operation is not allowed.')
   }
-  if (!scopeAllows(scopeCtx.permissions, operation)) {
+  if (!scopeAllows(scopeCtx, operation)) {
     throw new RelayRefusal(403, 'Memory tool operation is not permitted for this scope.')
   }
 }

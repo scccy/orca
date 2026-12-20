@@ -32,6 +32,12 @@ export function sameScopeContext(live: MemoryScopeContext, granted: MemoryScopeC
     live.dispatchId === granted.dispatchId &&
     live.caller?.kind === granted.caller?.kind &&
     live.caller?.id === granted.caller?.id &&
+    live.chatVisibility === granted.chatVisibility &&
+    live.isSharedChannel === granted.isSharedChannel &&
+    live.externalWorkspaceId === granted.externalWorkspaceId &&
+    live.externalChannelId === granted.externalChannelId &&
+    live.requesterId === granted.requesterId &&
+    live.isOwnerRequester === granted.isOwnerRequester &&
     live.permissions.botPrivate === granted.permissions.botPrivate &&
     live.permissions.botProject === granted.permissions.botProject &&
     live.permissions.projectShared === granted.permissions.projectShared &&

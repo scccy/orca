@@ -75,6 +75,7 @@ export class MemoryProviderService {
       getFolderWorkspace: deps.getFolderWorkspace,
       getSessionRecord: deps.getSessionRecord,
       getOrchestrationDb: deps.getOrchestrationDb,
+      getConversationLinks: deps.getConversationLinks,
       getWorkerMemoryBinding: (sessionId, lineageRootId) =>
         this.workerBindings.findForSession(sessionId, lineageRootId),
       resolveWorktreePath: deps.resolveWorktreePath,

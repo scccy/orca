@@ -1,10 +1,15 @@
 import type { Bot } from '../../shared/bot-types'
+import type { ExternalConversationLink } from '../../shared/connectors/external-conversation-link'
 import type { FolderWorkspace } from '../../shared/folder-workspaces/folder-workspace-types'
 import type { Project } from '../../shared/project/project-types'
 import type { Repo } from '../../shared/repository/repo-types'
 import type { WorktreeMeta } from '../../shared/worktree/meta-types'
+import {
+  findLinksForSession,
+  type ExternalConversationLinkStore
+} from '../external-conversations/external-conversation-links'
 import type { PluginService } from '../plugins/plugin-service'
-import type { OrchestrationDbConnection } from '../runtime/orchestration/db/orchestration-db'
+import type { ScopeResolverOrchestrationDb } from './memory-scope-resolution'
 import { readAgentSessionRecordStore } from '../runtime/orchestration/addressing/session-lineage/structured-session-lineage'
 import { getPluginServiceForRpc } from '../runtime/rpc/methods/plugins/plugin-rpc-slots'
 import { MemoryProviderService } from './memory-provider-service'
@@ -39,8 +44,16 @@ export type RuntimeMemoryProviderHost = {
     ) => Pick<FolderWorkspace, 'id' | 'botOwner' | 'folderPath'> | undefined
   } | null
   getWorktreeGitInfo?: (workspaceId: string) => WorktreeGitInfo | null | undefined
-  getExistingOrchestrationDb: () => OrchestrationDbConnection | null
+  getExistingOrchestrationDb: () => ScopeResolverOrchestrationDb | null
   getTerminalProcessIncarnation?: (terminalHandle: string) => string | null
+}
+
+type RuntimeStore = NonNullable<ReturnType<RuntimeMemoryProviderHost['getStore']>>
+
+function isConversationLinkStore(
+  store: RuntimeStore
+): store is RuntimeStore & ExternalConversationLinkStore {
+  return 'getAllWorktreeMeta' in store
 }
 
 export function createRuntimeMemoryProviderService(deps: {
@@ -50,6 +63,13 @@ export function createRuntimeMemoryProviderService(deps: {
   defaultActorId: () => string | null
 }): MemoryProviderService {
   const { host } = deps
+  const getConversationLinks = (sessionId: string): readonly ExternalConversationLink[] => {
+    const store = host.getStore()
+    if (!store || !isConversationLinkStore(store)) {
+      return []
+    }
+    return findLinksForSession(store, sessionId).map(({ link }) => link)
+  }
   const service = new MemoryProviderService({
     userDataPath: deps.userDataPath,
     bots: () => host.bots.list(),
@@ -60,6 +80,7 @@ export function createRuntimeMemoryProviderService(deps: {
     getFolderWorkspace: (workspaceId) => host.getStore()?.getFolderWorkspace?.(workspaceId),
     getSessionRecord: (sessionId) => readAgentSessionRecordStore()?.getRecord(sessionId) ?? null,
     getOrchestrationDb: () => host.getExistingOrchestrationDb(),
+    getConversationLinks,
     getTerminalProcessIncarnation: (terminalHandle) =>
       host.getTerminalProcessIncarnation?.(terminalHandle) ?? null,
     ...(host.getWorktreeGitInfo

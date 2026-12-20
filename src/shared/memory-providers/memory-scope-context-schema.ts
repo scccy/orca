@@ -22,6 +22,16 @@ export type MemoryAutoInjectMode = (typeof MEMORY_AUTO_INJECT_MODES)[number]
 export const MEMORY_SCOPE_CALLER_KINDS = ['worker', 'bot', 'user'] as const
 export type MemoryScopeCallerKind = (typeof MEMORY_SCOPE_CALLER_KINDS)[number]
 
+export const MEMORY_CHAT_VISIBILITIES = [
+  'private-home',
+  'shared-channel',
+  'non-owner',
+  'unknown'
+] as const
+export type MemoryChatVisibility = (typeof MEMORY_CHAT_VISIBILITIES)[number]
+
+export const MemoryChatVisibilitySchema = lazyZodSchema(() => z.enum(MEMORY_CHAT_VISIBILITIES))
+
 export const MemoryScopePermissionsSchema = lazyZodSchema(() =>
   z.object({
     botPrivate: z.enum(MEMORY_SCOPE_PERMISSIONS),
@@ -54,6 +64,12 @@ export const MemoryScopeContextSchema = lazyZodSchema(() =>
     runId: z.string().min(1).optional(),
     dispatchId: z.string().min(1).optional(),
     caller: MemoryScopeCallerSchema.optional(),
+    chatVisibility: MemoryChatVisibilitySchema.optional(),
+    isSharedChannel: z.boolean().optional(),
+    externalWorkspaceId: z.string().min(1).optional(),
+    externalChannelId: z.string().min(1).optional(),
+    requesterId: z.string().min(1).optional(),
+    isOwnerRequester: z.boolean().optional(),
     sessionId: z.string().min(1),
     lineageRootId: z.string().min(1),
     sessionRole: z.enum(MEMORY_SESSION_ROLES),

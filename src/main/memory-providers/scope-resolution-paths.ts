@@ -9,6 +9,7 @@ import { folderWorkspaceKey } from '../../shared/workspace/identity/workspace-sc
 import { resolveDispatchBotIdFor } from './memory-provider-bot-identity'
 import { resolveBindingDispatchIdentity } from './memory-dispatch-identity'
 import { hasOrchestratedWorkerSession } from './scope-project-identity'
+import { applyChatIsolation } from './memory-chat-isolation'
 import {
   configured,
   MEMORY_ROLE_PERMISSIONS,
@@ -142,6 +143,15 @@ export async function resolveBoundScope(
   if (!permissions && purpose !== 'inspect') {
     return null
   }
+  const chatIsolation = applyChatIsolation(
+    paths.deps,
+    {
+      sessionId: input.sessionId,
+      ...(resolvedInput.lineageRootId ? { lineageRootId: resolvedInput.lineageRootId } : {}),
+      sessionRole: 'worker-dispatch'
+    },
+    permissions ?? NO_PERMISSIONS
+  )
   return {
     bot: boundBot,
     bindingInstanceId: binding.instanceId,
@@ -150,8 +160,13 @@ export async function resolveBoundScope(
       resolvedInput,
       projectInfo,
       'worker-dispatch',
-      permissions ?? NO_PERMISSIONS,
-      { ...worktreeIdentity, ...identity, caller: { kind: 'worker', id: input.sessionId } }
+      chatIsolation.permissions,
+      {
+        ...worktreeIdentity,
+        ...identity,
+        caller: { kind: 'worker', id: input.sessionId },
+        ...(chatIsolation.chat ? { chat: chatIsolation.chat } : {})
+      }
     )
   }
 }
@@ -264,12 +279,23 @@ export async function resolveUnboundScope(
       resolveKey
     )
   }
+  const chatIsolation = applyChatIsolation(
+    paths.deps,
+    {
+      sessionId: input.sessionId,
+      ...(resolvedInput.lineageRootId ? { lineageRootId: resolvedInput.lineageRootId } : {}),
+      sessionRole
+    },
+    permissions
+  )
+  permissions = chatIsolation.permissions
   return {
     bot,
     ctx: paths.buildScope(bot, resolvedInput, projectInfo, sessionRole, permissions, {
       ...worktreeIdentity,
       ...dispatchIdentity,
-      ...(caller ? { caller } : {})
+      ...(caller ? { caller } : {}),
+      ...(chatIsolation.chat ? { chat: chatIsolation.chat } : {})
     })
   }
 }
